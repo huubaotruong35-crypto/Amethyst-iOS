@@ -258,12 +258,16 @@
                                                size:14.0
                                              weight:UIFontWeightRegular
                                               color:UIColor.secondaryLabelColor];
-    UIButton *graphicsButton = [self buttonWithTitle:@"Configure graphics"
-                                               symbol:@"slider.horizontal.3"
+    UIButton *graphicsButton = [self buttonWithTitle:@"Choose renderer"
+                                               symbol:@"cpu"
                                               primary:NO
                                                action:@selector(openGraphicsSettings:)];
+    UIButton *videoSettingsButton = [self buttonWithTitle:@"More video settings"
+                                                   symbol:@"slider.horizontal.3"
+                                                  primary:NO
+                                                   action:@selector(openVideoSettings:)];
     UIStackView *graphicsStack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        graphicsHeader, self.rendererStatusLabel, graphicsButton
+        graphicsHeader, self.rendererStatusLabel, graphicsButton, videoSettingsButton
     ]];
     graphicsStack.axis = UILayoutConstraintAxisVertical;
     graphicsStack.spacing = 11.0;
@@ -397,6 +401,38 @@
 }
 
 - (void)openGraphicsSettings:(id)sender {
+    NSArray<NSString *> *keys = getRendererKeys(NO);
+    NSArray<NSString *> *names = getRendererNames(NO);
+    if (keys.count == 0 || names.count == 0 || keys.count != names.count) {
+        [self showWarningAlert:@"renderer_unavailable" hasPreference:NO exitWhenCompleted:NO];
+        return;
+    }
+
+    NSString *currentKey = getPrefObject(@"video.renderer");
+    UIAlertController *selector = [UIAlertController
+        alertControllerWithTitle:@"Graphics renderer"
+        message:@"Choose one of the renderer engines bundled with this Z Launcher build. Native renderer updates require a new signed app build."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+
+    for (NSUInteger index = 0; index < keys.count; index++) {
+        NSString *key = keys[index];
+        NSString *name = names[index];
+        UIAlertActionStyle style = [key isEqualToString:currentKey] ? UIAlertActionStyleDestructive : UIAlertActionStyleDefault;
+        NSString *title = [key isEqualToString:currentKey] ? [NSString stringWithFormat:@"✓ %@", name] : name;
+        [selector addAction:[UIAlertAction actionWithTitle:title style:style handler:^(UIAlertAction *action) {
+            setPrefObject(@"video.renderer", key);
+            [self refreshDashboard];
+        }]];
+    }
+
+    [selector addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    selector.popoverPresentationController.sourceView = self.view;
+    selector.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                     self.view.bounds.size.height / 2.0, 1.0, 1.0);
+    [self presentViewController:selector animated:YES completion:nil];
+}
+
+- (void)openVideoSettings:(id)sender {
     [self selectSidebarItemAtIndex:3];
 }
 
