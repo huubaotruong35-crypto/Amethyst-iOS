@@ -1,116 +1,342 @@
-#import <WebKit/WebKit.h>
+#import "authenticator/BaseAuthenticator.h"
 #import "LauncherMenuViewController.h"
+#import "LauncherNavigationController.h"
 #import "LauncherNewsViewController.h"
 #import "LauncherPreferences.h"
+#import "PLProfiles.h"
 #import "utils.h"
 
-@interface LauncherNewsViewController()<WKNavigationDelegate>
+@interface LauncherNewsViewController ()
+@property(nonatomic, strong) UIScrollView *dashboardScrollView;
+@property(nonatomic, strong) UILabel *installationNameLabel;
+@property(nonatomic, strong) UILabel *installationVersionLabel;
+@property(nonatomic, strong) UILabel *accountStatusLabel;
 @end
 
 @implementation LauncherNewsViewController
-WKWebView *webView;
-UIEdgeInsets insets;
 
 - (id)init {
     self = [super init];
-    self.title = localize(@"News", nil);
+    if (self) {
+        self.title = @"Home";
+    }
     return self;
 }
 
 - (NSString *)imageName {
-    return @"MenuNews";
+    return @"house.fill";
 }
 
-- (void)viewDidLoad
-{
+- (UILabel *)labelWithText:(NSString *)text
+                      size:(CGFloat)size
+                    weight:(UIFontWeight)weight
+                     color:(UIColor *)color {
+    UILabel *label = [UILabel new];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.text = text;
+    label.font = [UIFont systemFontOfSize:size weight:weight];
+    label.textColor = color;
+    label.numberOfLines = 0;
+    return label;
+}
+
+- (UIView *)cardWithContent:(UIView *)content {
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    card.layer.cornerRadius = 22.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.borderWidth = 1.0;
+    card.layer.borderColor = UIColor.separatorColor.CGColor;
+
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:content];
+    [NSLayoutConstraint activateConstraints:@[
+        [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
+        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
+        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
+        [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0]
+    ]];
+    return card;
+}
+
+- (UIButton *)buttonWithTitle:(NSString *)title
+                       symbol:(NSString *)symbol
+                      primary:(BOOL)primary
+                       action:(SEL)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    [button setTitle:title forState:UIControlStateNormal];
+    [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    button.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+    button.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+    button.imageEdgeInsets = UIEdgeInsetsMake(0, -6, 0, 6);
+    button.layer.cornerRadius = 14.0;
+    button.layer.cornerCurve = kCACornerCurveContinuous;
+    button.backgroundColor = primary
+        ? [UIColor colorWithRed:0.38 green:0.28 blue:0.84 alpha:1.0]
+        : UIColor.tertiarySystemGroupedBackgroundColor;
+    [button setTitleColor:primary ? UIColor.whiteColor : UIColor.labelColor forState:UIControlStateNormal];
+    button.tintColor = primary ? UIColor.whiteColor : UIColor.labelColor;
+    button.contentEdgeInsets = UIEdgeInsetsMake(13.0, 16.0, 13.0, 16.0);
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)viewDidLoad {
     [super viewDidLoad];
-    
-    CGSize size = CGSizeMake(self.view.frame.size.width, self.view.frame.size.height);
-    insets = UIApplication.sharedApplication.windows.firstObject.safeAreaInsets;
-    
-    NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://wiki.angelauramc.dev/patchnotes/changelogs/IOS.html"]];
 
-    WKWebViewConfiguration *webConfig = [[WKWebViewConfiguration alloc] init];
-    webView = [[WKWebView alloc] initWithFrame:self.view.frame configuration:webConfig];
-    webView.autoresizingMask = UIViewAutoresizingFlexibleHeight | UIViewAutoresizingFlexibleWidth;
-    webView.translatesAutoresizingMaskIntoConstraints = NO;
-    webView.navigationDelegate = self;
-    webView.opaque = NO;
-    [self adjustWebViewForSize:size];
-    webView.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    NSString *javascript = @"var meta = document.createElement('meta');meta.setAttribute('name', 'viewport');meta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no');document.getElementsByTagName('head')[0].appendChild(meta);";
-    WKUserScript *nozoom = [[WKUserScript alloc] initWithSource:javascript injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES];
-    [webView.configuration.userContentController addUserScript:nozoom];
-    [webView.scrollView setShowsHorizontalScrollIndicator:NO];
-    [webView loadRequest:request];
-    [self.view addSubview:webView];
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
 
-    if(!isJailbroken && getPrefBool(@"warnings.limited_ram_warn") && (roundf(NSProcessInfo.processInfo.physicalMemory / 0x1000000) < 3900)) {
-        // "This device has a limited amount of memory available."
+    UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
+    LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
+    self.navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
+    self.navigationItem.rightBarButtonItem = [menu drawAccountButton];
+    self.navigationItem.leftItemsSupplementBackButton = YES;
+
+    self.dashboardScrollView = [UIScrollView new];
+    self.dashboardScrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.dashboardScrollView.alwaysBounceVertical = YES;
+    self.dashboardScrollView.showsVerticalScrollIndicator = NO;
+    [self.view addSubview:self.dashboardScrollView];
+
+    UIStackView *contentStack = [[UIStackView alloc] init];
+    contentStack.translatesAutoresizingMaskIntoConstraints = NO;
+    contentStack.axis = UILayoutConstraintAxisVertical;
+    contentStack.spacing = 16.0;
+    contentStack.alignment = UIStackViewAlignmentFill;
+    [self.dashboardScrollView addSubview:contentStack];
+
+    UILabel *eyebrow = [self labelWithText:@"Z LAUNCHER  •  iOS"
+                                      size:12.0
+                                    weight:UIFontWeightBold
+                                     color:UIColor.secondaryLabelColor];
+    UILabel *headline = [self labelWithText:@"Your Minecraft starts here."
+                                       size:28.0
+                                     weight:UIFontWeightBold
+                                      color:UIColor.labelColor];
+    UILabel *intro = [self labelWithText:@"Minecraft: Java Edition, built around your installations."
+                                    size:15.0
+                                  weight:UIFontWeightRegular
+                                   color:UIColor.secondaryLabelColor];
+
+    UIStackView *headerStack = [[UIStackView alloc] initWithArrangedSubviews:@[eyebrow, headline, intro]];
+    headerStack.axis = UILayoutConstraintAxisVertical;
+    headerStack.spacing = 7.0;
+    [contentStack addArrangedSubview:headerStack];
+
+    UIImageView *installationIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"shippingbox.fill"]];
+    installationIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    installationIcon.tintColor = [UIColor colorWithRed:0.48 green:0.38 blue:0.94 alpha:1.0];
+    [NSLayoutConstraint activateConstraints:@[
+        [installationIcon.widthAnchor constraintEqualToConstant:23.0],
+        [installationIcon.heightAnchor constraintEqualToConstant:23.0]
+    ]];
+
+    UILabel *installationHeading = [self labelWithText:@"CURRENT INSTALLATION"
+                                                   size:12.0
+                                                 weight:UIFontWeightBold
+                                                  color:UIColor.secondaryLabelColor];
+    UIStackView *installationTitleRow = [[UIStackView alloc] initWithArrangedSubviews:@[installationIcon, installationHeading]];
+    installationTitleRow.axis = UILayoutConstraintAxisHorizontal;
+    installationTitleRow.alignment = UIStackViewAlignmentCenter;
+    installationTitleRow.spacing = 9.0;
+
+    self.installationNameLabel = [self labelWithText:@"Loading installation…"
+                                                size:22.0
+                                              weight:UIFontWeightBold
+                                               color:UIColor.labelColor];
+    self.installationVersionLabel = [self labelWithText:@""
+                                                    size:14.0
+                                                  weight:UIFontWeightMedium
+                                                   color:UIColor.secondaryLabelColor];
+    self.accountStatusLabel = [self labelWithText:@""
+                                               size:13.0
+                                             weight:UIFontWeightRegular
+                                              color:UIColor.secondaryLabelColor];
+
+    UIButton *playButton = [self buttonWithTitle:@"Play"
+                                          symbol:@"play.fill"
+                                         primary:YES
+                                          action:@selector(playSelectedInstallation:)];
+    UIButton *versionsButton = [self buttonWithTitle:@"Installations"
+                                               symbol:@"square.stack.3d.up"
+                                              primary:NO
+                                               action:@selector(openInstallations:)];
+
+    UIStackView *buttonRow = [[UIStackView alloc] initWithArrangedSubviews:@[playButton, versionsButton]];
+    buttonRow.axis = UILayoutConstraintAxisHorizontal;
+    buttonRow.spacing = 10.0;
+    buttonRow.distribution = UIStackViewDistributionFillEqually;
+
+    UIStackView *installationStack = [[UIStackView alloc] initWithArrangedSubviews:@[
+        installationTitleRow,
+        self.installationNameLabel,
+        self.installationVersionLabel,
+        self.accountStatusLabel,
+        buttonRow
+    ]];
+    installationStack.translatesAutoresizingMaskIntoConstraints = NO;
+    installationStack.axis = UILayoutConstraintAxisVertical;
+    installationStack.spacing = 13.0;
+    [contentStack addArrangedSubview:[self cardWithContent:installationStack]];
+
+    UILabel *quickActionsTitle = [self labelWithText:@"QUICK ACCESS"
+                                                size:12.0
+                                              weight:UIFontWeightBold
+                                               color:UIColor.secondaryLabelColor];
+    [contentStack addArrangedSubview:quickActionsTitle];
+
+    UIButton *settingsButton = [self buttonWithTitle:@"Settings"
+                                               symbol:@"slider.horizontal.3"
+                                              primary:NO
+                                               action:@selector(openSettings:)];
+    UIButton *controlsButton = [self buttonWithTitle:@"Touch controls"
+                                               symbol:@"gamecontroller"
+                                              primary:NO
+                                               action:@selector(openControls:)];
+    UIStackView *quickActions = [[UIStackView alloc] initWithArrangedSubviews:@[settingsButton, controlsButton]];
+    quickActions.axis = UILayoutConstraintAxisHorizontal;
+    quickActions.spacing = 10.0;
+    quickActions.distribution = UIStackViewDistributionFillEqually;
+    [contentStack addArrangedSubview:quickActions];
+
+    UIImageView *libraryIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"]];
+    libraryIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    libraryIcon.tintColor = [UIColor colorWithRed:0.48 green:0.38 blue:0.94 alpha:1.0];
+    [NSLayoutConstraint activateConstraints:@[
+        [libraryIcon.widthAnchor constraintEqualToConstant:22.0],
+        [libraryIcon.heightAnchor constraintEqualToConstant:22.0]
+    ]];
+    UILabel *libraryTitle = [self labelWithText:@"Content library"
+                                           size:18.0
+                                         weight:UIFontWeightBold
+                                          color:UIColor.labelColor];
+    UIStackView *libraryHeader = [[UIStackView alloc] initWithArrangedSubviews:@[libraryIcon, libraryTitle]];
+    libraryHeader.axis = UILayoutConstraintAxisHorizontal;
+    libraryHeader.alignment = UIStackViewAlignmentCenter;
+    libraryHeader.spacing = 9.0;
+
+    UILabel *libraryDescription = [self labelWithText:@"Modrinth and CurseForge search, modpacks, resource packs, shaders and saves are part of the next implementation stage."
+                                                  size:14.0
+                                                weight:UIFontWeightRegular
+                                                 color:UIColor.secondaryLabelColor];
+    UILabel *libraryStatus = [self labelWithText:@"CONTENT LIBRARY IN DEVELOPMENT"
+                                             size:11.0
+                                           weight:UIFontWeightBold
+                                            color:[UIColor colorWithRed:0.66 green:0.43 blue:0.10 alpha:1.0]];
+    UIStackView *libraryStack = [[UIStackView alloc] initWithArrangedSubviews:@[
+        libraryHeader,
+        libraryDescription,
+        libraryStatus
+    ]];
+    libraryStack.axis = UILayoutConstraintAxisVertical;
+    libraryStack.spacing = 11.0;
+    [contentStack addArrangedSubview:[self cardWithContent:libraryStack]];
+
+    UILabel *runtimeNote = [self labelWithText:@"Z Launcher keeps the existing Java/JVM and native iOS game engine. The new interface is being built for iPhone and iPad."
+                                          size:12.0
+                                        weight:UIFontWeightRegular
+                                         color:UIColor.tertiaryLabelColor];
+    runtimeNote.textAlignment = NSTextAlignmentCenter;
+    [contentStack addArrangedSubview:runtimeNote];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [self.dashboardScrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [self.dashboardScrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.dashboardScrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.dashboardScrollView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
+
+        [contentStack.topAnchor constraintEqualToAnchor:self.dashboardScrollView.contentLayoutGuide.topAnchor constant:22.0],
+        [contentStack.leadingAnchor constraintEqualToAnchor:self.dashboardScrollView.contentLayoutGuide.leadingAnchor constant:20.0],
+        [contentStack.trailingAnchor constraintEqualToAnchor:self.dashboardScrollView.contentLayoutGuide.trailingAnchor constant:-20.0],
+        [contentStack.bottomAnchor constraintEqualToAnchor:self.dashboardScrollView.contentLayoutGuide.bottomAnchor constant:-24.0],
+        [contentStack.widthAnchor constraintEqualToAnchor:self.dashboardScrollView.frameLayoutGuide.widthAnchor constant:-40.0]
+    ]];
+
+    if (!isJailbroken && getPrefBool(@"warnings.limited_ram_warn") &&
+        (roundf(NSProcessInfo.processInfo.physicalMemory / 0x1000000) < 3900)) {
         [self showWarningAlert:@"limited_ram" hasPreference:YES exitWhenCompleted:NO];
     }
-
-    self.navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
-    self.navigationItem.rightBarButtonItem = [sidebarViewController drawAccountButton];
-    self.navigationItem.leftItemsSupplementBackButton = true;
 }
 
--(void)showWarningAlert:(NSString *)key hasPreference:(BOOL)isPreferenced exitWhenCompleted:(BOOL)shouldExit {
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refreshDashboard];
+    UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
+    LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
+    self.navigationItem.rightBarButtonItem = [menu drawAccountButton];
+}
+
+- (void)refreshDashboard {
+    [PLProfiles updateCurrent];
+    NSDictionary *profile = [PLProfiles.current selectedProfile];
+    NSString *profileName = PLProfiles.current.selectedProfileName ?: @"(Default)";
+    NSString *version = profile[@"lastVersionId"] ?: @"latest-release";
+
+    self.installationNameLabel.text = profileName;
+    self.installationVersionLabel.text = [NSString stringWithFormat:@"Minecraft %@", version];
+
+    NSString *username = BaseAuthenticator.current.authData[@"username"];
+    self.accountStatusLabel.text = username.length > 0
+        ? [NSString stringWithFormat:@"Signed in as %@", username]
+        : @"No account selected yet";
+}
+
+- (void)playSelectedInstallation:(id)sender {
+    [(LauncherNavigationController *)self.navigationController launchFromHome];
+}
+
+- (void)openInstallations:(id)sender {
+    [self selectSidebarItemAtIndex:1];
+}
+
+- (void)openSettings:(id)sender {
+    [self selectSidebarItemAtIndex:2];
+}
+
+- (void)openControls:(id)sender {
+    [(LauncherNavigationController *)self.navigationController performSelector:@selector(enterCustomControls)];
+}
+
+- (void)selectSidebarItemAtIndex:(NSUInteger)index {
+    UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
+    LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
+    [menu selectMenuItemAtIndex:index];
+}
+
+- (void)showWarningAlert:(NSString *)key hasPreference:(BOOL)isPreferenced exitWhenCompleted:(BOOL)shouldExit {
     UIAlertController *warning = [UIAlertController
-                                      alertControllerWithTitle:localize([NSString stringWithFormat:@"login.warn.title.%@", key], nil)
-                                      message:localize([NSString stringWithFormat:@"login.warn.message.%@", key], nil)
-                                      preferredStyle:UIAlertControllerStyleAlert];
-    
+        alertControllerWithTitle:localize([NSString stringWithFormat:@"login.warn.title.%@", key], nil)
+        message:localize([NSString stringWithFormat:@"login.warn.message.%@", key], nil)
+        preferredStyle:UIAlertControllerStyleAlert];
+
     UIAlertAction *action;
-    if(isPreferenced) {
-        action = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction * action) {
+    if (isPreferenced) {
+        action = [UIAlertAction actionWithTitle:localize(@"OK", nil)
+                                           style:UIAlertActionStyleDestructive
+                                         handler:^(UIAlertAction *alertAction) {
             setPrefBool([NSString stringWithFormat:@"warnings.%@_warn", key], NO);
         }];
-    } else if(shouldExit) {
-        action = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction * action) {
+    } else if (shouldExit) {
+        action = [UIAlertAction actionWithTitle:localize(@"OK", nil)
+                                           style:UIAlertActionStyleDestructive
+                                         handler:^(UIAlertAction *alertAction) {
             [UIApplication.sharedApplication performSelector:@selector(suspend)];
-            usleep(100*1000);
+            usleep(100 * 1000);
             exit(0);
         }];
     } else {
-        action = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleCancel handler:nil];
+        action = [UIAlertAction actionWithTitle:localize(@"OK", nil)
+                                           style:UIAlertActionStyleCancel
+                                         handler:nil];
     }
+
     warning.popoverPresentationController.sourceView = self.view;
     warning.popoverPresentationController.sourceRect = self.view.bounds;
     [warning addAction:action];
     [self presentViewController:warning animated:YES completion:nil];
-}
-
--(void)scrollViewDidScroll:(UIScrollView *)scrollView
-{
-    if (scrollView.contentOffset.x > 0)
-        scrollView.contentOffset = CGPointMake(0, scrollView.contentOffset.y);
-}
-
-- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator
-{
-    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
-    [self adjustWebViewForSize:size];
-}
-
-- (void)adjustWebViewForSize:(CGSize)size {
-    BOOL isPortrait = size.height > size.width;
-    if (isPortrait) {
-        webView.scrollView.contentInset = UIEdgeInsetsMake(self.navigationController.navigationBar.frame.size.height + insets.top, 0, self.navigationController.navigationBar.frame.size.height + insets.bottom, 0);
-    } else {
-        webView.scrollView.contentInset = UIEdgeInsetsMake(self.navigationController.navigationBar.frame.size.height, 0, self.navigationController.navigationBar.frame.size.height, 0);
-    }
-}
-
-- (void)webView:(WKWebView *)webView 
-decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction 
-decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
-     if (navigationAction.navigationType == WKNavigationTypeLinkActivated) {
-        openLink(self, navigationAction.request.URL);
-        decisionHandler(WKNavigationActionPolicyCancel);
-        return;
-    }
-    decisionHandler(WKNavigationActionPolicyAllow);
 }
 
 @end
