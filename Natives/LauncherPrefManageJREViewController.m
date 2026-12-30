@@ -10,9 +10,12 @@
 #import "utils.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <lzma.h>
-#include <sys/stat.h>
 #include <objc/runtime.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 // 0 is reserved for default pickers
 // INT_MAX is reserved for invalid runtimes
