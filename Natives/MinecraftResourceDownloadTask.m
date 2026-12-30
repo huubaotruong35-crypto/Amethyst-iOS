@@ -346,7 +346,7 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         if (![libraryValue isKindOfClass:NSDictionary.class]) continue;
         NSDictionary *library = libraryValue;
         NSString *name = [library[@"name"] isKindOfClass:NSString.class] ? library[@"name"] : @"";
-        if ([library[@"skip"] boolValue]) {
+        if ([library[@"skip"] respondsToSelector:@selector(boolValue)] && [library[@"skip"] boolValue]) {
             NSLog(@"[MCDL] Skipped library %@", name);
             continue;
         }
@@ -384,7 +384,8 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 
             NSArray *checksums = [library[@"checksums"] isKindOfClass:NSArray.class] ? library[@"checksums"] : @[];
             NSString *preferredChecksum = nil;
-            for (NSUInteger digestLength in @[@128, @64, @40]) {
+            for (NSNumber *digestLengthNumber in @[@128, @64, @40]) {
+                NSUInteger digestLength = digestLengthNumber.unsignedIntegerValue;
                 for (id checksum in checksums) {
                     NSString *normalized = [checksum isKindOfClass:NSString.class] ? ZLNormalizedExpectedDigest(checksum) : nil;
                     if (normalized.length == digestLength) {
@@ -423,7 +424,8 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
                 break;
             }
         }
-        NSUInteger size = [artifact[@"size"] unsignedLongLongValue];
+        NSUInteger size = [artifact[@"size"] respondsToSelector:@selector(unsignedLongLongValue)]
+            ? [artifact[@"size"] unsignedLongLongValue] : 0;
 
         NSURLSessionDownloadTask *task = [self createDownloadTask:url
                                                             size:size
