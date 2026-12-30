@@ -21,7 +21,6 @@ static NSDictionary<NSString *, NSString *> *ZLComputeFileDigests(NSString *path
     CC_SHA256_Init(&sha256);
     CC_SHA512_Init(&sha512);
 
-    BOOL readError = NO;
     while (YES) {
         @autoreleasepool {
             NSData *chunk = [handle readDataOfLength:1024 * 1024];
@@ -30,13 +29,8 @@ static NSDictionary<NSString *, NSString *> *ZLComputeFileDigests(NSString *path
             CC_SHA256_Update(&sha256, chunk.bytes, (CC_LONG)chunk.length);
             CC_SHA512_Update(&sha512, chunk.bytes, (CC_LONG)chunk.length);
         }
-        if (handle.readabilityHandler == nil && handle.fileDescriptor < 0) {
-            readError = YES;
-            break;
-        }
     }
     [handle closeFile];
-    if (readError) return nil;
 
     unsigned char d1[CC_SHA1_DIGEST_LENGTH];
     unsigned char d256[CC_SHA256_DIGEST_LENGTH];
@@ -51,7 +45,7 @@ static NSDictionary<NSString *, NSString *> *ZLComputeFileDigests(NSString *path
     for (NSUInteger i = 0; i < CC_SHA1_DIGEST_LENGTH; i++) [s1 appendFormat:@"%02x", d1[i]];
     for (NSUInteger i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [s256 appendFormat:@"%02x", d256[i]];
     for (NSUInteger i = 0; i < CC_SHA512_DIGEST_LENGTH; i++) [s512 appendFormat:@"%02x", d512[i]];
-    return @{@ "sha1": s1, @ "sha256": s256, @ "sha512": s512};
+    return @{@"sha1": s1, @"sha256": s256, @"sha512": s512};
 }
 
 static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
@@ -329,11 +323,27 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
             NSArray *libParts = [name componentsSeparatedByString:@":"];
             artifact[@"path"] = [NSString stringWithFormat:@"%1$@/%2$@/%3$@/%2$@-%3$@.jar", [libParts[0] stringByReplacingOccurrencesOfString:@"." withString:@"/"], libParts[1], libParts[2]];
             artifact[@"url"] = [NSString stringWithFormat:@"%@%@", prefix, artifact[@"path"]];
-            artifact[@"sha1"] = library[@"checksums"][0];
+            NSArray *checksums = [library[@"checksums"] isKindOfClass:NSArray.class] ? library[@"checksums"] : @[];
+            for (NSString *checksum in checksums) {
+                NSString *normalizedChecksum = ZLNormalizedExpectedDigest(checksum);
+                if (normalizedChecksum.length > 0) {
+                    artifact[normalizedChecksum.length == 128 ? @"sha512" :
+                             normalizedChecksum.length == 64 ? @"sha256" : @"sha1"] = normalizedChecksum;
+                    break;
+                }
+            }
         }
 
         NSString *path = [NSString stringWithFormat:@"%s/libraries/%@", getenv("GAME_DIR"), artifact[@"path"]];
-        NSString *sha = artifact[@"sha1"];
+        NSString *sha = nil;
+        NSArray<NSString *> *hashPreference = @[@"sha512", @"sha256", @"sha1"];
+        for (NSString *algorithm in hashPreference) {
+            id candidate = artifact[algorithm];
+            if ([candidate isKindOfClass:NSString.class] && ZLNormalizedExpectedDigest(candidate)) {
+                sha = candidate;
+                break;
+            }
+        }
         NSUInteger size = [artifact[@"size"] unsignedLongLongValue];
         NSString *url = artifact[@"url"];
         if ([library[@"skip"] boolValue]) {
