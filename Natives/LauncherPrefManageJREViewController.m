@@ -916,7 +916,7 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                 } else if (currFileOff >= currFileSize) {
                     [currFileOut close];
                     currFileOut = nil;
-                    if ([currFileName isEqualToString:@"./release"]) {
+                    if ([currFileName isEqualToString:@"release"]) {
                         msg = [LauncherPrefManageJREViewController validateRuntimeInfo:outPath];
                         if (msg) goto cleanup;
                     }
@@ -924,15 +924,44 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
             } else {
                 memcpy(&currFileHeader, outbuf, sizeof(outbuf));
                 if (currFileHeader.name[0] == '\0') {
-                    // EOF
+                    // End of the tar archive.
                     break;
                 }
-                NSString *absPath = [NSString stringWithFormat:@"%@/%s", outPath, currFileHeader.name];
+
+                size_t nameLength = strnlen(currFileHeader.name, sizeof(currFileHeader.name));
+                NSString *entryName = [[NSString alloc] initWithBytes:currFileHeader.name
+                                                               length:nameLength
+                                                             encoding:NSUTF8StringEncoding];
+                if (entryName.length == 0) {
+                    msg = @"The runtime archive contains an invalid file name.";
+                    goto cleanup;
+                }
+
+                NSString *relativePath = entryName.stringByStandardizingPath;
+                if (relativePath.isAbsolutePath || [relativePath.pathComponents containsObject:@".."]) {
+                    msg = @"The runtime archive contains a path that escapes its install directory.";
+                    goto cleanup;
+                }
+                if ([relativePath isEqualToString:@"."] && currFileHeader.typeflag == '5') {
+                    strm.next_out = outbuf;
+                    strm.avail_out = sizeof(outbuf);
+                    progress.completedUnitCount = strm.total_in;
+                    continue;
+                }
+
+                NSString *rootPath = outPath.stringByStandardizingPath;
+                NSString *absPath = [rootPath stringByAppendingPathComponent:relativePath];
+                NSString *rootPrefix = [rootPath stringByAppendingString:@"/"];
+                if (![absPath hasPrefix:rootPrefix]) {
+                    msg = @"The runtime archive contains an invalid destination path.";
+                    goto cleanup;
+                }
+
                 NSError *error = nil;
                 switch (currFileHeader.typeflag) {
                     case '0':
-                    case '\0': { // File
-                        currFileName = @(currFileHeader.name);
+                    case '\0': { // Regular file
+                        currFileName = relativePath;
                         currFileOff = fileProgress.completedUnitCount = 0;
                         currFileSize = fileProgress.totalUnitCount = strtol(currFileHeader.size, NULL, 8);
                         NSLog(@"[RuntimeUnpack] Extracting %@", currFileName);
@@ -940,27 +969,65 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                             fileCallback(currFileName);
                         });
 
+                        NSString *parentDirectory = absPath.stringByDeletingLastPathComponent;
+                        if (![NSFileManager.defaultManager createDirectoryAtPath:parentDirectory
+                                                      withIntermediateDirectories:YES
+                                                                       attributes:nil
+                                                                            error:&error]) {
+                            msg = error.localizedDescription ?: @"Could not create a runtime directory.";
+                            goto cleanup;
+                        }
                         currFileOut = [NSOutputStream outputStreamToFileAtPath:absPath append:NO];
                         [currFileOut open];
+                        if (currFileOut.streamStatus == NSStreamStatusError) {
+                            msg = currFileOut.streamError.localizedDescription ?: @"Could not open a runtime file for writing.";
+                            goto cleanup;
+                        }
                     } break;
-                    case '2': { // Symlink
-                        symlink(currFileHeader.linkname, currFileHeader.name);
-                        //NSLog(@"%s -> %s", currFileHeader.name, currFileHeader.linkname);
+                    case '2': { // Symbolic link
+                        size_t linkLength = strnlen(currFileHeader.linkname, sizeof(currFileHeader.linkname));
+                        NSString *linkTarget = [[NSString alloc] initWithBytes:currFileHeader.linkname
+                                                                        length:linkLength
+                                                                      encoding:NSUTF8StringEncoding];
+                        if (linkTarget.length == 0 || linkTarget.isAbsolutePath) {
+                            msg = @"The runtime archive contains an invalid symbolic link.";
+                            goto cleanup;
+                        }
+                        NSString *resolvedLink = [[[absPath stringByDeletingLastPathComponent]
+                            stringByAppendingPathComponent:linkTarget] stringByStandardizingPath];
+                        if (![resolvedLink hasPrefix:rootPrefix]) {
+                            msg = @"A runtime symbolic link points outside the install directory.";
+                            goto cleanup;
+                        }
+                        NSString *parentDirectory = absPath.stringByDeletingLastPathComponent;
+                        if (![NSFileManager.defaultManager createDirectoryAtPath:parentDirectory
+                                                      withIntermediateDirectories:YES
+                                                                       attributes:nil
+                                                                            error:&error]) {
+                            msg = error.localizedDescription ?: @"Could not create a symbolic-link directory.";
+                            goto cleanup;
+                        }
+                        if (symlink(linkTarget.UTF8String, absPath.UTF8String) != 0 && errno != EEXIST) {
+                            msg = [NSString stringWithFormat:@"Could not create runtime symbolic link %@.", relativePath];
+                            goto cleanup;
+                        }
                     } break;
-                    case '5': { // Folder
-                        [NSFileManager.defaultManager createDirectoryAtPath:absPath withIntermediateDirectories:YES attributes:nil error:&error];
+                    case '5': { // Directory
+                        [NSFileManager.defaultManager createDirectoryAtPath:absPath
+                                                withIntermediateDirectories:YES
+                                                                 attributes:nil
+                                                                      error:&error];
                         if (error) {
-                            msg = [NSString stringWithFormat:@"%s: %@", currFileHeader.name, error];
+                            msg = [NSString stringWithFormat:@"%@: %@", relativePath, error.localizedDescription];
                             goto cleanup;
                         }
                     } break;
-                    default: // Ignore everything else
-                        if (currFileHeader.typeflag < '0' && currFileHeader.typeflag > '7'
-                        && (currFileHeader.typeflag != 'x' && currFileHeader.typeflag != 'g')) {
-                            msg = [NSString stringWithFormat:@"Invalid typeflag %c", currFileHeader.typeflag];
+                    default:
+                        if (currFileHeader.typeflag != 'x' && currFileHeader.typeflag != 'g') {
+                            msg = [NSString stringWithFormat:@"Unsupported runtime archive entry type: %c", currFileHeader.typeflag];
                             goto cleanup;
                         }
-                        NSLog(@"[RuntimeUnpack] Skipped %s (typeflag %c)", currFileHeader.name, currFileHeader.typeflag);
+                        NSLog(@"[RuntimeUnpack] Skipped metadata header %c", currFileHeader.typeflag);
                         break;
                 }
             }
