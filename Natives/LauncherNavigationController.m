@@ -475,6 +475,14 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     });
 }
 
+- (void)launchFromHome {
+    id sender = self.buttonInstall ?: self.buttonInstallItem;
+    if (sender == nil) {
+        return;
+    }
+    [self performInstallOrShowDetails:sender];
+}
+
 #pragma mark - UIPopoverPresentationControllerDelegate
 - (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller traitCollection:(UITraitCollection *)traitCollection {
     return UIModalPresentationNone;
