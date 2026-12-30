@@ -21,6 +21,10 @@
 @property(nonatomic) BOOL isLoading;
 @property(nonatomic) BOOL cancelledByUser;
 @property(nonatomic, copy) NSString *projectType;
+@property(nonatomic, copy) NSArray<NSDictionary *> *pendingInstallPlan;
+@property(nonatomic, copy) NSString *pendingInstallDirectory;
+@property(nonatomic) NSUInteger pendingInstallPlanIndex;
+@property(nonatomic) BOOL installingDependencyPlan;
 @end
 
 @implementation LauncherContentLibraryViewController
@@ -240,19 +244,27 @@
 }
 
 - (void)showVersionChoicesForProject:(NSDictionary *)project {
+    [self showVersionChoicesForProject:project startingAtIndex:0];
+}
+
+- (void)showVersionChoicesForProject:(NSDictionary *)project startingAtIndex:(NSUInteger)startIndex {
     NSArray<NSDictionary *> *versions = project[@"versionDetails"];
     if (versions.count == 0) {
         [self showError:@"This project does not have a downloadable version yet."];
         return;
     }
+    if (startIndex >= versions.count) startIndex = 0;
 
     UIAlertController *sheet = [UIAlertController
         alertControllerWithTitle:project[@"title"] ?: @"Project versions"
-        message:@"Choose a version. Check the Minecraft version and loader before installing."
+        message:[NSString stringWithFormat:@"Versions %lu–%lu of %lu. Choose a Minecraft version and loader that match your installation.",
+            (unsigned long)(startIndex + 1),
+            (unsigned long)MIN(startIndex + 8, versions.count),
+            (unsigned long)versions.count]
         preferredStyle:UIAlertControllerStyleActionSheet];
 
-    NSUInteger count = MIN(versions.count, 8);
-    for (NSUInteger index = 0; index < count; index++) {
+    NSUInteger endIndex = MIN(startIndex + 8, versions.count);
+    for (NSUInteger index = startIndex; index < endIndex; index++) {
         NSDictionary *version = versions[index];
         NSArray *gameVersions = version[@"game_versions"];
         NSArray *loaders = version[@"loaders"];
@@ -268,6 +280,17 @@
                 return;
             }
             [self confirmInstallFile:file project:project version:version];
+        }]];
+    }
+
+    if (startIndex > 0) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Previous 8 versions…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self showVersionChoicesForProject:project startingAtIndex:startIndex > 8 ? startIndex - 8 : 0];
+        }]];
+    }
+    if (endIndex < versions.count) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Next 8 versions…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self showVersionChoicesForProject:project startingAtIndex:endIndex];
         }]];
     }
 
@@ -296,9 +319,321 @@
     return @"mods";
 }
 
+- (BOOL)isModrinthVersion:(NSDictionary *)candidate
+       compatibleWithGameVersions:(NSArray<NSString *> *)gameVersions
+                           loaders:(NSArray<NSString *> *)loaders {
+    NSArray *candidateGameVersions = [candidate[@"game_versions"] isKindOfClass:NSArray.class] ? candidate[@"game_versions"] : @[];
+    NSArray *candidateLoaders = [candidate[@"loaders"] isKindOfClass:NSArray.class] ? candidate[@"loaders"] : @[];
+
+    BOOL gameMatches = gameVersions.count == 0;
+    for (NSString *gameVersion in gameVersions) {
+        if ([candidateGameVersions containsObject:gameVersion]) {
+            gameMatches = YES;
+            break;
+        }
+    }
+    if (!gameMatches) return NO;
+
+    if (loaders.count == 0 || candidateLoaders.count == 0) return YES;
+    for (NSString *loader in loaders) {
+        if ([candidateLoaders containsObject:loader]) return YES;
+    }
+    return NO;
+}
+
+- (NSDictionary *)primaryFileForModrinthVersion:(NSDictionary *)version {
+    NSArray *files = [version[@"files"] isKindOfClass:NSArray.class] ? version[@"files"] : @[];
+    for (NSDictionary *file in files) {
+        if ([file[@"primary"] boolValue]) return file;
+    }
+    return files.firstObject;
+}
+
+- (BOOL)appendModrinthVersionToInstallPlan:(NSDictionary *)version
+                                     title:(NSString *)title
+                              gameVersions:(NSArray<NSString *> *)gameVersions
+                                   loaders:(NSArray<NSString *> *)loaders
+                           targetDirectory:(NSString *)targetDirectory
+                                   visited:(NSMutableSet<NSString *> *)visited
+                                  plan:(NSMutableArray<NSDictionary *> *)plan
+                             errorMessage:(NSString **)errorMessage {
+    NSString *versionID = [version[@"id"] isKindOfClass:NSString.class] ? version[@"id"] : @"";
+    NSString *projectID = [version[@"project_id"] isKindOfClass:NSString.class] ? version[@"project_id"] : @"";
+    NSString *visitKey = versionID.length > 0 ? versionID : projectID;
+    if (visitKey.length == 0) {
+        if (errorMessage) *errorMessage = @"A required dependency did not include a Modrinth project or version ID.";
+        return NO;
+    }
+    if ([visited containsObject:visitKey]) return YES;
+    [visited addObject:visitKey];
+
+    NSArray *dependencies = [version[@"dependencies"] isKindOfClass:NSArray.class] ? version[@"dependencies"] : @[];
+    for (NSDictionary *dependency in dependencies) {
+        NSString *dependencyType = dependency[@"dependency_type"];
+        if (![dependencyType isEqualToString:@"required"]) continue;
+
+        NSString *dependencyVersionID = [dependency[@"version_id"] isKindOfClass:NSString.class] ? dependency[@"version_id"] : @"";
+        NSString *dependencyProjectID = [dependency[@"project_id"] isKindOfClass:NSString.class] ? dependency[@"project_id"] : @"";
+        NSDictionary *resolvedVersion = nil;
+        self.modrinth.lastError = nil;
+
+        if (dependencyVersionID.length > 0) {
+            resolvedVersion = [self.modrinth getEndpoint:[NSString stringWithFormat:@"version/%@", dependencyVersionID] params:nil];
+            if (![resolvedVersion isKindOfClass:NSDictionary.class]) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Could not fetch required dependency version %@.", dependencyVersionID];
+                return NO;
+            }
+            if (![self isModrinthVersion:resolvedVersion compatibleWithGameVersions:gameVersions loaders:loaders]) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Required dependency %@ does not match the selected Minecraft version or loader.", dependencyVersionID];
+                return NO;
+            }
+        } else if (dependencyProjectID.length > 0) {
+            NSArray *candidateVersions = [self.modrinth getEndpoint:[NSString stringWithFormat:@"project/%@/version", dependencyProjectID] params:nil];
+            if (![candidateVersions isKindOfClass:NSArray.class]) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Could not fetch versions for required dependency %@.", dependencyProjectID];
+                return NO;
+            }
+            for (NSDictionary *candidate in candidateVersions) {
+                if ([self isModrinthVersion:candidate compatibleWithGameVersions:gameVersions loaders:loaders] &&
+                    [self primaryFileForModrinthVersion:candidate] != nil) {
+                    resolvedVersion = candidate;
+                    break;
+                }
+            }
+            if (resolvedVersion == nil) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"No compatible version was found for required dependency %@.", dependencyProjectID];
+                return NO;
+            }
+        } else {
+            if (errorMessage) *errorMessage = @"A required dependency has no project ID or pinned version ID, so it cannot be installed automatically.";
+            return NO;
+        }
+
+        NSDictionary *dependencyProject = nil;
+        if (dependencyProjectID.length > 0) {
+            self.modrinth.lastError = nil;
+            dependencyProject = [self.modrinth getEndpoint:[NSString stringWithFormat:@"project/%@", dependencyProjectID] params:nil];
+        }
+        NSString *dependencyTitle = [dependencyProject[@"title"] isKindOfClass:NSString.class]
+            ? dependencyProject[@"title"] : (dependencyProjectID.length > 0 ? dependencyProjectID : dependencyVersionID);
+
+        if (![self appendModrinthVersionToInstallPlan:resolvedVersion
+                                                title:dependencyTitle
+                                         gameVersions:gameVersions
+                                              loaders:loaders
+                                      targetDirectory:targetDirectory
+                                              visited:visited
+                                                 plan:plan
+                                          errorMessage:errorMessage]) {
+            return NO;
+        }
+    }
+
+    NSDictionary *file = [self primaryFileForModrinthVersion:version];
+    if (![file isKindOfClass:NSDictionary.class]) {
+        if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ has no downloadable file.", title ?: @"A dependency"];
+        return NO;
+    }
+    NSString *filename = [[file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"" lastPathComponent];
+    if (filename.length == 0 || ![filename.pathExtension.lowercaseString isEqualToString:@"jar"]) {
+        if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ is not a downloadable JAR mod.", title ?: filename];
+        return NO;
+    }
+
+    NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
+    NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
+    if ([NSFileManager.defaultManager fileExistsAtPath:targetPath] &&
+        [self verifyDownloadedFileAtPath:targetPath hashes:hashes error:nil]) {
+        return YES;
+    }
+
+    [plan addObject:@{
+        @"file": file,
+        @"title": title ?: filename,
+        @"targetPath": targetPath
+    }];
+    return YES;
+}
+
+- (void)prepareInstallPlanForFile:(NSDictionary *)file
+                          project:(NSDictionary *)project
+                          version:(NSDictionary *)version {
+    NSString *targetDirectory = [[self gameDirectoryForSelectedProfile] stringByAppendingPathComponent:@"mods"];
+    NSMutableArray<NSDictionary *> *plan = [NSMutableArray new];
+    NSMutableSet<NSString *> *visited = [NSMutableSet new];
+    NSArray<NSString *> *gameVersions = [version[@"game_versions"] isKindOfClass:NSArray.class] ? version[@"game_versions"] : @[];
+    NSArray<NSString *> *loaders = [version[@"loaders"] isKindOfClass:NSArray.class] ? version[@"loaders"] : @[];
+    self.navigationItem.prompt = @"Checking required dependencies…";
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *dependencyError = nil;
+        BOOL resolved = [self appendModrinthVersionToInstallPlan:version
+                                                            title:project[@"title"] ?: @"Selected mod"
+                                                     gameVersions:gameVersions
+                                                          loaders:loaders
+                                                  targetDirectory:targetDirectory
+                                                          visited:visited
+                                                             plan:plan
+                                                      errorMessage:&dependencyError];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.navigationItem.prompt = nil;
+            if (!resolved) {
+                [self showError:dependencyError ?: @"Could not resolve this mod's required dependencies."];
+                return;
+            }
+            if (plan.count == 0) {
+                [self showMessage:@"Already installed" message:@"The selected mod and all required dependencies are already installed and passed checksum verification."];
+                return;
+            }
+            [self presentInstallPlan:plan targetDirectory:targetDirectory];
+        });
+    });
+}
+
+- (void)presentInstallPlan:(NSArray<NSDictionary *> *)plan targetDirectory:(NSString *)targetDirectory {
+    NSMutableArray<NSString *> *lines = [NSMutableArray new];
+    for (NSDictionary *item in plan) {
+        NSDictionary *file = item[@"file"];
+        [lines addObject:[NSString stringWithFormat:@"• %@", item[@"title"] ?: file[@"filename"] ?: @"Mod"]];
+    }
+    NSString *message = [NSString stringWithFormat:@"Z Launcher will install %lu required file(s), in dependency order:\n\n%@\n\nMinecraft version and loader compatibility were checked before downloading.",
+        (unsigned long)plan.count, [lines componentsJoinedByString:@"\n"]];
+    UIAlertController *confirmation = [UIAlertController
+        alertControllerWithTitle:@"Install mod and dependencies?"
+        message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Install" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        self.pendingInstallPlan = plan;
+        self.pendingInstallDirectory = targetDirectory;
+        self.pendingInstallPlanIndex = 0;
+        self.cancelledByUser = NO;
+        self.installingDependencyPlan = YES;
+
+        self.downloadAlert = [UIAlertController
+            alertControllerWithTitle:@"Installing mods"
+            message:@"Preparing downloads…"
+            preferredStyle:UIAlertControllerStyleAlert];
+        __weak typeof(self) weakSelf = self;
+        [self.downloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *cancelAction) {
+            weakSelf.cancelledByUser = YES;
+            [weakSelf.activeDownloadTask cancel];
+        }]];
+        [self presentViewController:self.downloadAlert animated:YES completion:^{
+            [self downloadNextInstallPlanItem];
+        }];
+    }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
+}
+
+- (void)downloadNextInstallPlanItem {
+    if (!self.installingDependencyPlan || self.cancelledByUser) {
+        [self finishDownloadWithTitle:nil message:nil];
+        self.pendingInstallPlan = nil;
+        self.installingDependencyPlan = NO;
+        return;
+    }
+
+    if (self.pendingInstallPlanIndex >= self.pendingInstallPlan.count) {
+        NSUInteger installedCount = self.pendingInstallPlan.count;
+        self.pendingInstallPlan = nil;
+        self.installingDependencyPlan = NO;
+        [self finishDownloadWithTitle:@"Installation complete"
+                               message:[NSString stringWithFormat:@"Installed and verified %lu mod file(s), including required dependencies.", (unsigned long)installedCount]];
+        return;
+    }
+
+    NSDictionary *entry = self.pendingInstallPlan[self.pendingInstallPlanIndex];
+    NSDictionary *file = entry[@"file"];
+    NSString *filename = [entry[@"targetPath"] lastPathComponent];
+    NSURL *downloadURL = [NSURL URLWithString:file[@"url"] ?: @""];
+    if (downloadURL == nil || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
+        self.pendingInstallPlan = nil;
+        self.installingDependencyPlan = NO;
+        [self finishDownloadWithTitle:@"Install stopped" message:[NSString stringWithFormat:@"%@ returned an invalid HTTPS URL.", filename]];
+        return;
+    }
+
+    NSString *status = [NSString stringWithFormat:@"Downloading %lu of %lu: %@",
+        (unsigned long)(self.pendingInstallPlanIndex + 1),
+        (unsigned long)self.pendingInstallPlan.count,
+        filename];
+    self.downloadAlert.message = status;
+
+    __weak typeof(self) weakSelf = self;
+    self.activeDownloadTask = [[NSURLSession sharedSession] downloadTaskWithURL:downloadURL
+        completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        if (strongSelf.cancelledByUser || error.code == NSURLErrorCancelled) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                strongSelf.pendingInstallPlan = nil;
+                strongSelf.installingDependencyPlan = NO;
+                [strongSelf finishDownloadWithTitle:nil message:nil];
+            });
+            return;
+        }
+
+        if (error != nil ||
+            ![response isKindOfClass:NSHTTPURLResponse.class] ||
+            ((NSHTTPURLResponse *)response).statusCode < 200 ||
+            ((NSHTTPURLResponse *)response).statusCode >= 300 ||
+            location == nil) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                strongSelf.pendingInstallPlan = nil;
+                strongSelf.installingDependencyPlan = NO;
+                [strongSelf finishDownloadWithTitle:@"Install stopped"
+                                             message:[NSString stringWithFormat:@"Could not download %@: %@",
+                                                filename,
+                                                error.localizedDescription ?: @"The server returned an invalid response."]];
+            });
+            return;
+        }
+
+        NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
+        NSString *verificationError = nil;
+        if (![strongSelf verifyDownloadedFileAtPath:location.path hashes:hashes error:&verificationError]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                strongSelf.pendingInstallPlan = nil;
+                strongSelf.installingDependencyPlan = NO;
+                [strongSelf finishDownloadWithTitle:@"Checksum verification failed"
+                                             message:[NSString stringWithFormat:@"%@ was not installed. %@",
+                                                filename, verificationError ?: @"The provider did not supply a valid supported checksum."]];
+            });
+            return;
+        }
+
+        NSError *installError = nil;
+        NSString *targetPath = entry[@"targetPath"];
+        if (![strongSelf installDownloadedFileAtURL:location toPath:targetPath error:&installError]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                strongSelf.pendingInstallPlan = nil;
+                strongSelf.installingDependencyPlan = NO;
+                [strongSelf finishDownloadWithTitle:@"Install stopped"
+                                             message:[NSString stringWithFormat:@"Could not safely install %@: %@",
+                                                filename, installError.localizedDescription ?: @"File operation failed."]];
+            });
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            strongSelf.activeDownloadTask = nil;
+            strongSelf.pendingInstallPlanIndex += 1;
+            [strongSelf downloadNextInstallPlanItem];
+        });
+    }];
+    [self.activeDownloadTask resume];
+}
+
 - (void)confirmInstallFile:(NSDictionary *)file
                    project:(NSDictionary *)project
                    version:(NSDictionary *)version {
+    if ([self.projectType isEqualToString:@"mod"]) {
+        [self prepareInstallPlanForFile:file project:project version:version];
+        return;
+    }
+
     NSString *rawFilename = [file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"";
     NSString *filename = rawFilename.lastPathComponent;
     if (filename.length == 0 || [filename isEqualToString:@"."] || [filename isEqualToString:@".."] ||
@@ -307,15 +642,13 @@
         return;
     }
     NSString *extension = filename.pathExtension.lowercaseString;
-    BOOL validFile = [self.projectType isEqualToString:@"mod"]
-        ? [extension isEqualToString:@"jar"]
-        : [extension isEqualToString:@"zip"];
+    BOOL validFile = [self.projectType isEqualToString:@"resourcepack"]
+        ? [extension isEqualToString:@"zip"]
+        : [self.projectType isEqualToString:@"shader"] ? [extension isEqualToString:@"zip"] : NO;
 
     if (!validFile) {
-        [self showError:[NSString stringWithFormat:@"The provider file is %@, but %@ projects need a %@ file.",
-            extension.length ? extension : @"unknown type",
-            self.projectType,
-            [self.projectType isEqualToString:@"mod"] ? @"JAR" : @"ZIP"]];
+        [self showError:[NSString stringWithFormat:@"The provider file is %@, but %@ projects need a ZIP file.",
+            extension.length ? extension : @"unknown type", self.projectType]];
         return;
     }
 
@@ -325,8 +658,7 @@
 
     BOOL fileAlreadyExists = [NSFileManager.defaultManager fileExistsAtPath:targetPath];
     NSString *confirmationTitle = fileAlreadyExists ? @"Replace existing file?" : @"Install this file?";
-    NSString *confirmationMessage = [NSString stringWithFormat:@"%@\n\nDestination: %@",
-        filename, targetDirectory];
+    NSString *confirmationMessage = [NSString stringWithFormat:@"%@\n\nDestination: %@", filename, targetDirectory];
     UIAlertController *confirmation = [UIAlertController
         alertControllerWithTitle:confirmationTitle
         message:confirmationMessage
