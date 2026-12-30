@@ -29,7 +29,7 @@
 
     NSDictionary *params = @{
         @"facets": facetString,
-        @"query": [searchFilters[@"name"] stringByReplacingOccurrencesOfString:@" " withString:@"+"],
+        @"query": searchFilters[@"name"] ?: @"",
         @"limit": @(limit),
         @"index": searchFilters[@"sort"] ?: @"relevance",
         @"offset": @(modrinthSearchResult.count)
@@ -91,7 +91,10 @@
         [names addObject:version[@"name"] ?: version[@"version_number"] ?: @"Version"];
         [mcNames addObject:gameVersions.firstObject ?: @"Unknown"];
         [urls addObject:selectedFile[@"url"] ?: @""];
-        [hashes addObject:fileHashes[@"sha1"] ?: @""];
+        NSString *preferredHash = [fileHashes[@"sha512"] isKindOfClass:NSString.class] ? fileHashes[@"sha512"] :
+            ([fileHashes[@"sha256"] isKindOfClass:NSString.class] ? fileHashes[@"sha256"] :
+             ([fileHashes[@"sha1"] isKindOfClass:NSString.class] ? fileHashes[@"sha1"] : @""));
+        [hashes addObject:preferredHash];
         [sizes addObject:selectedFile[@"size"] ?: @0];
 
         [versionDetails addObject:@{
