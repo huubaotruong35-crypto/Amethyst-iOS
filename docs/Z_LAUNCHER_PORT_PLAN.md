@@ -53,13 +53,18 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - No claim of a successful IPA build until a real iOS build completes.
 
 ### Phase 2: iOS UI foundation
-- Build the Z Launcher navigation shell and dashboard with UIKit.
-- Establish reusable cards, spacing, typography, colors, icons, empty states, loading states, and dark/light themes.
-- Match the reference screen hierarchy and interaction flow while making controls work correctly on iPhone and iPad.
+- [x] Build the first Z Launcher navigation shell and dashboard with UIKit.
+- [x] Add a native home card for the selected installation and connect its Play button to the existing Amethyst launch flow.
+- [x] Add a native content-library screen with project-type tabs and search.
+- [ ] Refine reusable cards, spacing, typography, colors, icons, loading states, empty states, and dark/light themes.
+- [ ] Match the remaining reference screen hierarchy and interaction flow while validating iPhone and iPad layouts.
 
 ### Phase 3: content catalog and installation pipeline
-- Implement provider clients, search/filter models, pagination, project detail screens, file selection, dependency resolution, downloads, validation, and safe installation into the selected Minecraft instance.
-- Add retries, cancellation, checksums where available, and clear error reporting.
+- [x] Reuse the existing Modrinth v2 search client and add project-type filtering for mods, resource packs, and shaders.
+- [x] Add version choices and direct file installation into the selected profile content folders, with HTTPS-only downloads and SHA-1 verification when provided.
+- [ ] Add loader/game-version compatibility filtering, required dependency resolution, download progress/retry handling, and installed-content management.
+- [ ] Implement CurseForge after confirming its API-key and distribution requirements.
+- [ ] Expand modpack/resource/shader/save workflows to the same depth as the reference launcher.
 
 ### Phase 4: parity and device validation
 - Test the complete flow on iOS: launch vanilla, create an instance, install a loader, browse/install a mod, manage resource packs, shaders, and saves, then launch the game.
