@@ -463,7 +463,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
     __block BOOL finished = NO;
     __block dispatch_source_t jitTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    NSTimeInterval deadline = NSDate.timeIntervalSince1970 + 180.0;
+    NSTimeInterval deadline = [NSDate date].timeIntervalSince1970 + 180.0;
 
     UIAlertAction *cancel = [UIAlertAction actionWithTitle:localize(@"Cancel", nil)
                                                      style:UIAlertActionStyleCancel
@@ -493,7 +493,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             [alert dismissViewControllerAnimated:YES completion:^{
                 if (handler) handler();
             }];
-        } else if (NSDate.timeIntervalSince1970 >= deadline) {
+        } else if ([NSDate date].timeIntervalSince1970 >= deadline) {
             finished = YES;
             dispatch_source_cancel(jitTimer);
             jitTimer = nil;
