@@ -445,7 +445,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                 scriptDataString = [@"&script-data=" stringByAppendingString:[scriptData base64EncodedStringWithOptions:0]];
             }
         }
-        NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"stikjit://enable-jit?bundle-id=%@&pid=%d%@",
+        NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"stikdebug://enable-jit?bundle-id=%@&pid=%d%@",
             NSBundle.mainBundle.bundleIdentifier, getpid(), scriptDataString]];
         [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
     } else {
@@ -509,6 +509,17 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     [self invokeAfterJITEnabled:^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
+
+        if (!isJITEnabled(false)) {
+            UIAlertController *notReady = [UIAlertController
+                alertControllerWithTitle:@"JIT is not enabled"
+                message:@"The developer debug option skipped the wait, but iOS has not granted JIT to Z Launcher. Minecraft may fail to start."
+                preferredStyle:UIAlertControllerStyleAlert];
+            [notReady addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+            [strongSelf presentViewController:notReady animated:YES completion:nil];
+            return;
+        }
+
         [strongSelf fetchRemoteVersionList];
         [strongSelf reloadProfileList];
 
