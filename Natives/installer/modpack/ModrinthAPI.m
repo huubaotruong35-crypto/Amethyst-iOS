@@ -10,12 +10,20 @@
 
 - (NSMutableArray *)searchModWithFilters:(NSDictionary<NSString *, NSString *> *)searchFilters previousPageResult:(NSMutableArray *)modrinthSearchResult {
     int limit = 50;
+    self.lastError = nil;
 
     NSMutableString *facetString = [NSMutableString new];
     [facetString appendString:@"["];
-    [facetString appendFormat:@"[\"project_type:%@\"]", searchFilters[@"isModpack"].boolValue ? @"modpack" : @"mod"];
+    NSString *projectType = searchFilters[@"projectType"];
+    if (projectType.length == 0) {
+        projectType = [searchFilters[@"isModpack"] boolValue] ? @"modpack" : @"mod";
+    }
+    [facetString appendFormat:@"[\"project_type:%@\"]", projectType];
     if (searchFilters[@"mcVersion"].length > 0) {
         [facetString appendFormat:@",[\"versions:%@\"]", searchFilters[@"mcVersion"]];
+    }
+    if (searchFilters[@"loader"].length > 0) {
+        [facetString appendFormat:@",[\"categories:%@\"]", searchFilters[@"loader"]];
     }
     [facetString appendString:@"]"];
 
@@ -23,7 +31,7 @@
         @"facets": facetString,
         @"query": [searchFilters[@"name"] stringByReplacingOccurrencesOfString:@" " withString:@"+"],
         @"limit": @(limit),
-        @"index": @"relevance",
+        @"index": searchFilters[@"sort"] ?: @"relevance",
         @"offset": @(modrinthSearchResult.count)
     };
     NSDictionary *response = [self getEndpoint:@"search" params:params];
@@ -40,7 +48,10 @@
             @"id": hit[@"project_id"],
             @"title": hit[@"title"],
             @"description": hit[@"description"],
-            @"imageUrl": hit[@"icon_url"]
+            @"imageUrl": hit[@"icon_url"],
+            @"downloads": hit[@"downloads"] ?: @0,
+            @"author": hit[@"author"] ?: @"",
+            @"projectType": hit[@"project_type"] ?: @"mod"
         }.mutableCopy];
     }
     self.reachedLastPage = result.count >= [response[@"total_hits"] unsignedLongValue];
@@ -48,29 +59,57 @@
 }
 
 - (void)loadDetailsOfMod:(NSMutableDictionary *)item {
+    self.lastError = nil;
     NSArray *response = [self getEndpoint:[NSString stringWithFormat:@"project/%@/version", item[@"id"]] params:nil];
-    if (!response) {
+    if (![response isKindOfClass:NSArray.class]) {
         return;
     }
-    NSArray<NSString *> *names = [response valueForKey:@"name"];
-    NSMutableArray<NSString *> *mcNames = [NSMutableArray new];
-    NSMutableArray<NSString *> *urls = [NSMutableArray new];
-    NSMutableArray<NSString *> *hashes = [NSMutableArray new];
-    NSMutableArray<NSString *> *sizes = [NSMutableArray new];
-    [response enumerateObjectsUsingBlock:
-  ^(NSDictionary *version, NSUInteger i, BOOL *stop) {
-        NSDictionary *file = [version[@"files"] firstObject];
-        mcNames[i] = [version[@"game_versions"] firstObject];
-        sizes[i] = file[@"size"];
-        urls[i] = file[@"url"];
-        NSDictionary *hashesMap = file[@"hashes"];
-        hashes[i] = hashesMap[@"sha1"] ?: [NSNull null];
-    }];
+
+    NSMutableArray *names = [NSMutableArray new];
+    NSMutableArray *mcNames = [NSMutableArray new];
+    NSMutableArray *urls = [NSMutableArray new];
+    NSMutableArray *hashes = [NSMutableArray new];
+    NSMutableArray *sizes = [NSMutableArray new];
+    NSMutableArray *versionDetails = [NSMutableArray new];
+
+    for (NSDictionary *version in response) {
+        NSArray *files = [version[@"files"] isKindOfClass:NSArray.class] ? version[@"files"] : @[];
+        NSDictionary *selectedFile = nil;
+        for (NSDictionary *candidate in files) {
+            if ([candidate[@"primary"] boolValue]) {
+                selectedFile = candidate;
+                break;
+            }
+        }
+        if (selectedFile == nil) selectedFile = files.firstObject;
+        if (![selectedFile isKindOfClass:NSDictionary.class]) continue;
+
+        NSArray *gameVersions = [version[@"game_versions"] isKindOfClass:NSArray.class] ? version[@"game_versions"] : @[];
+        NSArray *loaders = [version[@"loaders"] isKindOfClass:NSArray.class] ? version[@"loaders"] : @[];
+        NSDictionary *fileHashes = [selectedFile[@"hashes"] isKindOfClass:NSDictionary.class] ? selectedFile[@"hashes"] : @{};
+
+        [names addObject:version[@"name"] ?: version[@"version_number"] ?: @"Version"];
+        [mcNames addObject:gameVersions.firstObject ?: @"Unknown"];
+        [urls addObject:selectedFile[@"url"] ?: @""];
+        [hashes addObject:fileHashes[@"sha1"] ?: [NSNull null]];
+        [sizes addObject:selectedFile[@"size"] ?: @0];
+
+        [versionDetails addObject:@{
+            @"name": version[@"name"] ?: @"Version",
+            @"version_number": version[@"version_number"] ?: @"",
+            @"game_versions": gameVersions,
+            @"loaders": loaders,
+            @"dependencies": version[@"dependencies"] ?: @[],
+            @"primaryFile": selectedFile
+        }];
+    }
+
     item[@"versionNames"] = names;
     item[@"mcVersionNames"] = mcNames;
     item[@"versionSizes"] = sizes;
     item[@"versionUrls"] = urls;
     item[@"versionHashes"] = hashes;
+    item[@"versionDetails"] = versionDetails;
     item[@"versionDetailsLoaded"] = @(YES);
 }
 
