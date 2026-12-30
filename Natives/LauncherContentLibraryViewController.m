@@ -284,31 +284,40 @@
 
 - (void)reloadInstalledContent {
     if (!self.showingInstalledContent) return;
-    NSString *directory = [self installedContentDirectory];
+    NSString *activeDirectory = [self installedContentDirectory];
+    NSString *disabledDirectory = [activeDirectory stringByAppendingString:@".disabled"];
     [self.installedEntries removeAllObjects];
 
-    NSError *error = nil;
-    NSArray<NSString *> *names = directory.length > 0
-        ? [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:&error]
-        : @[];
     NSString *query = self.searchController.searchBar.text.lowercaseString ?: @"";
+    NSArray<NSDictionary *> *sources = @[
+        @{@"directory": activeDirectory ?: @"", @"disabled": @NO},
+        @{@"directory": disabledDirectory ?: @"", @"disabled": @YES}
+    ];
 
-    for (NSString *name in names) {
-        if (name.length == 0 || [name hasPrefix:@"."]) continue;
-        if (query.length > 0 && [name.lowercaseString rangeOfString:query].location == NSNotFound) continue;
+    for (NSDictionary *source in sources) {
+        NSString *directory = source[@"directory"];
+        if (directory.length == 0) continue;
+        NSError *error = nil;
+        NSArray<NSString *> *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:&error];
+        if (names.count == 0) continue;
 
-        NSString *path = [directory stringByAppendingPathComponent:name];
-        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
-        if (attributes == nil) continue;
+        for (NSString *name in names) {
+            if (name.length == 0 || [name hasPrefix:@"."]) continue;
+            if (query.length > 0 && [name.lowercaseString rangeOfString:query].location == NSNotFound) continue;
 
-        BOOL isDirectory = [attributes[NSFileType] isEqualToString:NSFileTypeDirectory];
-        [self.installedEntries addObject:@{
-            @"name": name,
-            @"path": path,
-            @"isDirectory": @(isDirectory),
-            @"size": attributes[NSFileSize] ?: @0,
-            @"disabled": @([name.lowercaseString hasSuffix:@".disabled"])
-        }];
+            NSString *path = [directory stringByAppendingPathComponent:name];
+            NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+            if (attributes == nil) continue;
+
+            BOOL isDirectory = [attributes[NSFileType] isEqualToString:NSFileTypeDirectory];
+            [self.installedEntries addObject:@{
+                @"name": name,
+                @"path": path,
+                @"isDirectory": @(isDirectory),
+                @"size": attributes[NSFileSize] ?: @0,
+                @"disabled": source[@"disabled"]
+            }];
+        }
     }
 
     [self.installedEntries sortUsingComparator:^NSComparisonResult(NSDictionary *left, NSDictionary *right) {
@@ -317,36 +326,33 @@
 
     [self.tableView reloadData];
     [self updateEmptyState];
-    if (error && ![error.domain isEqualToString:NSCocoaErrorDomain] && self.viewIfLoaded.window) {
-        [self showError:error.localizedDescription];
-    }
 }
 
 - (void)showInstalledContentActionsForEntry:(NSDictionary *)entry {
     NSString *name = entry[@"name"];
     NSString *path = entry[@"path"];
-    NSString *directory = path.stringByDeletingLastPathComponent;
-    NSString *standardDirectory = directory.stringByStandardizingPath;
+    NSString *activeDirectory = [self installedContentDirectory];
+    NSString *disabledDirectory = [activeDirectory stringByAppendingString:@".disabled"];
+    BOOL disabled = [entry[@"disabled"] boolValue];
+
+    NSString *sourceDirectory = disabled ? disabledDirectory : activeDirectory;
+    NSString *targetDirectory = disabled ? activeDirectory : disabledDirectory;
+    NSString *standardSource = sourceDirectory.stringByStandardizingPath;
     NSString *standardPath = path.stringByStandardizingPath;
-    NSString *prefix = [standardDirectory stringByAppendingString:@"/"];
-    if (![standardPath hasPrefix:prefix]) {
-        [self showError:@"The selected file is outside the current content folder."];
+    NSString *prefix = [standardSource stringByAppendingString:@"/"];
+    if (activeDirectory.length == 0 || ![standardPath hasPrefix:prefix]) {
+        [self showError:@"The selected item is outside the current profile content folders."];
         return;
     }
 
-    BOOL disabled = [entry[@"disabled"] boolValue];
-    NSString *targetName = disabled
-        ? [name substringToIndex:name.length - @".disabled".length]
-        : [name stringByAppendingString:@".disabled"];
-    NSString *targetPath = [directory stringByAppendingPathComponent:targetName];
-
+    NSString *targetPath = [targetDirectory stringByAppendingPathComponent:name];
     UIAlertController *sheet = [UIAlertController
         alertControllerWithTitle:name
-        message:[NSString stringWithFormat:@"%@\n%@", disabled ? @"This item is disabled." : @"This item is installed.", directory]
+        message:[NSString stringWithFormat:@"%@\n%@", disabled ? @"This item is disabled." : @"This item is enabled.", sourceDirectory]
         preferredStyle:UIAlertControllerStyleActionSheet];
 
-    if ([[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileType] isEqualToString:NSFileTypeDirectory]) {
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Open folder in Files…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    if ([entry[@"isDirectory"] boolValue]) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Export folder…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [self exportInstalledEntryAtPath:path];
         }]];
     }
@@ -354,12 +360,20 @@
     NSString *toggleTitle = disabled ? @"Enable" : @"Disable";
     [sheet addAction:[UIAlertAction actionWithTitle:toggleTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         if ([NSFileManager.defaultManager fileExistsAtPath:targetPath]) {
-            [self showError:@"A file with the target name already exists. Nothing was changed."];
+            [self showError:@"An item with the same name already exists in the destination folder. Nothing was changed."];
             return;
         }
-        NSError *renameError = nil;
-        if (![NSFileManager.defaultManager moveItemAtPath:path toPath:targetPath error:&renameError]) {
-            [self showError:renameError.localizedDescription ?: @"Could not change this content file."];
+        NSError *directoryError = nil;
+        if (![NSFileManager.defaultManager createDirectoryAtPath:targetDirectory
+                                     withIntermediateDirectories:YES
+                                                      attributes:nil
+                                                           error:&directoryError]) {
+            [self showError:directoryError.localizedDescription ?: @"Could not prepare the destination folder."];
+            return;
+        }
+        NSError *moveError = nil;
+        if (![NSFileManager.defaultManager moveItemAtPath:path toPath:targetPath error:&moveError]) {
+            [self showError:moveError.localizedDescription ?: @"Could not change this content item's state."];
             return;
         }
         [self reloadInstalledContent];
@@ -368,7 +382,7 @@
     [sheet addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         UIAlertController *confirm = [UIAlertController
             alertControllerWithTitle:@"Delete installed content?"
-            message:[NSString stringWithFormat:@"%@ will be removed from this profile's %@ folder.", name, self.targetFolderName]
+            message:[NSString stringWithFormat:@"%@ will be removed from this profile.", name]
             preferredStyle:UIAlertControllerStyleAlert];
         [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
         [confirm addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *confirmAction) {
@@ -478,7 +492,7 @@
         BOOL disabled = [entry[@"disabled"] boolValue];
         BOOL isDirectory = [entry[@"isDirectory"] boolValue];
         unsigned long long size = [entry[@"size"] unsignedLongLongValue];
-        installedCell.textLabel.text = disabled ? [name stringByDeletingPathExtension] : name;
+        installedCell.textLabel.text = name;
         installedCell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@",
             disabled ? @"Disabled" : @"Enabled",
             isDirectory ? @"Folder" : [NSByteCountFormatter stringFromByteCount:(long long)size countStyle:NSByteCountFormatterCountStyleFile]];
