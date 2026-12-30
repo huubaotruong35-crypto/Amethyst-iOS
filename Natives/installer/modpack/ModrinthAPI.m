@@ -91,7 +91,7 @@
         [names addObject:version[@"name"] ?: version[@"version_number"] ?: @"Version"];
         [mcNames addObject:gameVersions.firstObject ?: @"Unknown"];
         [urls addObject:selectedFile[@"url"] ?: @""];
-        [hashes addObject:fileHashes[@"sha1"] ?: [NSNull null]];
+        [hashes addObject:fileHashes[@"sha1"] ?: @""];
         [sizes addObject:selectedFile[@"size"] ?: @0];
 
         [versionDetails addObject:@{
