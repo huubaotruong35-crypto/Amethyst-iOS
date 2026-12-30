@@ -73,7 +73,7 @@ static WFWorkflowProgressView* currentProgressView;
     self.sortedJavaVersions = @[@(DEFAULT_JRE)].mutableCopy;
 
     self.selectedRTTags = @[@"1_16_5_older", @"1_17_newer", @"execute_jar"];
-    self.selectedRuntimes = getPrefObject(@"java.java_homes");
+    self.selectedRuntimes = [getPrefObject(@"java.java_homes") mutableCopy] ?: [NSMutableDictionary new];
 
     NSString *internalPath = [NSString stringWithFormat:@"%@/java_runtimes", NSBundle.mainBundle.bundlePath];
     NSString *externalPath = [NSString stringWithFormat:@"%s/java_runtimes", getenv("AME_HOME")];
@@ -103,7 +103,8 @@ static WFWorkflowProgressView* currentProgressView;
     [nav setInteractionEnabled:NO forDownloading:NO];
 
     [url startAccessingSecurityScopedResource];
-    NSUInteger xzSize = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil].fileSize;
+    NSDictionary *xzAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil];
+    NSUInteger xzSize = [xzAttributes[NSFileSize] unsignedIntegerValue];
     NSProgress *totalProgress = [NSProgress progressWithTotalUnitCount:xzSize];
     NSProgress *fileProgress = [NSProgress progressWithTotalUnitCount:0];
     nav.progressViewMain.observedProgress = totalProgress;
@@ -196,7 +197,7 @@ static WFWorkflowProgressView* currentProgressView;
 
 - (void)confirmDownloadRuntimeVersion:(NSInteger)majorVersion {
     if (self.runtimeDownloadInProgress) {
-        [self showRuntimeDownloadResultWithTitle:@"A runtime download is already running"
+        [self finishRuntimeDownloadWithTitle:@"A runtime download is already running"
                                          message:@"Finish or cancel the current download before starting another one."];
         return;
     }
@@ -222,7 +223,7 @@ static WFWorkflowProgressView* currentProgressView;
     };
     NSURL *downloadURL = [NSURL URLWithString:runtimeURLs[@(majorVersion)] ?: @""];
     if (!downloadURL || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
-        [self showRuntimeDownloadResultWithTitle:@"Invalid runtime source"
+        [self finishRuntimeDownloadWithTitle:@"Invalid runtime source"
                                          message:@"The configured runtime source is not a valid HTTPS URL."];
         return;
     }
@@ -399,7 +400,8 @@ static WFWorkflowProgressView* currentProgressView;
     NSString *stagingPath = [runtimeRoot stringByAppendingPathComponent:
         [NSString stringWithFormat:@".%@.incoming-%@", runtimeName, NSUUID.UUID.UUIDString]];
 
-    unsigned long long archiveSize = [fileManager attributesOfItemAtPath:tarXZPath error:nil].fileSize;
+    NSDictionary *archiveAttributes = [fileManager attributesOfItemAtPath:tarXZPath error:nil];
+    unsigned long long archiveSize = [archiveAttributes[NSFileSize] unsignedLongLongValue];
     NSProgress *unpackProgress = [NSProgress progressWithTotalUnitCount:(NSInteger)MIN(archiveSize, (unsigned long long)NSIntegerMax)];
     self.runtimeUnpackProgress = unpackProgress;
     NSProgress *fileProgress = [NSProgress progressWithTotalUnitCount:0];
@@ -683,7 +685,7 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    if (editingStyle != UITableViewCellEditingStyleDelete) return;
+    if (editingStyle != UITableViewCellEditingStyleDelete || indexPath.section >= self.sortedJavaVersions.count) return;
 
     UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
     NSString *title = localize(@"preference.title.confirm", nil);
@@ -710,6 +712,7 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
 
 - (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath
 {
+    if (indexPath.section >= self.sortedJavaVersions.count) return UITableViewCellEditingStyleNone;
     NSNumber *version = self.sortedJavaVersions[indexPath.section];
     NSString *name = self.javaRuntimes[version][indexPath.row];
     BOOL isInternal = [objc_getAssociatedObject(name, @"internalJRE") boolValue];
@@ -724,16 +727,22 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
 #pragma mark Version parser
 
 - (NSString *)javaVersionForPath:(NSString *)path {
-    path = [path stringByAppendingPathComponent:@"release"];
-    NSError *error;
-    NSString *content = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&error];
-    if (error) {
-        return [NSString stringWithFormat:@"Error: %@", error.localizedDescription];
+    NSString *releasePath = [path stringByAppendingPathComponent:@"release"];
+    NSError *error = nil;
+    NSString *content = [NSString stringWithContentsOfFile:releasePath encoding:NSUTF8StringEncoding error:&error];
+    if (error || content.length == 0) {
+        return [NSString stringWithFormat:@"Error: %@", error.localizedDescription ?: @"Invalid release file"];
     }
 
-    content = [content componentsSeparatedByString:@"JAVA_VERSION=\""][1];
-    content = [content componentsSeparatedByString:@"\""][0];
-    return content;
+    for (NSString *line in [content componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if (![line hasPrefix:@"JAVA_VERSION="]) continue;
+        NSString *version = [line substringFromIndex:@"JAVA_VERSION=".length];
+        if (version.length >= 2 && [version hasPrefix:@"\""] && [version hasSuffix:@"\""]) {
+            version = [version substringWithRange:NSMakeRange(1, version.length - 2)];
+        }
+        if (version.length > 0) return version;
+    }
+    return @"Error: JAVA_VERSION is missing";
 }
 
 - (NSNumber *)majorVersionForFullVersion:(NSString *)version {
@@ -803,21 +812,28 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
 #pragma mark Extract tar.xz
 
 + (NSDictionary *)parseRuntimeInfo:(NSString *)path {
-    NSError *error;
-
+    NSError *error = nil;
     NSString *releaseFile = [path stringByAppendingPathComponent:@"release"];
     NSString *content = [NSString stringWithContentsOfFile:releaseFile encoding:NSUTF8StringEncoding error:&error];
-    if (error) {
-        return @{@"Error": error.localizedDescription};
+    if (error || content.length == 0) {
+        return @{@"Error": error.localizedDescription ?: @"The runtime release file is empty."};
     }
 
     NSMutableDictionary *dict = [NSMutableDictionary new];
     for (NSString *line in [content componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
-        if (line.length > 0) {
-            NSArray *keyValue = [[line substringToIndex:line.length-1] componentsSeparatedByString:@"=\""];
-            dict[keyValue[0]] = keyValue[1];
+        if (line.length == 0) continue;
+        NSRange separator = [line rangeOfString:@"="];
+        if (separator.location == NSNotFound || separator.location == 0 || separator.location + 1 >= line.length) continue;
+
+        NSString *key = [line substringToIndex:separator.location];
+        NSString *value = [line substringFromIndex:separator.location + 1];
+        if (value.length >= 2 && [value hasPrefix:@"\""] && [value hasSuffix:@"\""]) {
+            value = [value substringWithRange:NSMakeRange(1, value.length - 2)];
         }
+        dict[key] = value;
     }
+
+    if (dict.count == 0) return @{@"Error": @"The runtime release file contains no valid metadata."};
     return dict;
 }
 
