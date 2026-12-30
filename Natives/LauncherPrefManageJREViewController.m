@@ -100,6 +100,12 @@ static WFWorkflowProgressView* currentProgressView;
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
+    const char *home = getenv("AME_HOME");
+    if (home == NULL) {
+        showDialog(localize(@"Error", nil), @"The launcher data directory is not available.");
+        return;
+    }
+
     LauncherNavigationController *nav = (id)self.navigationController;
     [nav setInteractionEnabled:NO forDownloading:NO];
 
@@ -111,7 +117,7 @@ static WFWorkflowProgressView* currentProgressView;
     nav.progressViewMain.observedProgress = totalProgress;
     nav.progressViewSub.observedProgress = fileProgress;
 
-    NSString *runtimeRoot = [NSString stringWithFormat:@"%s/java_runtimes", getenv("AME_HOME")];
+    NSString *runtimeRoot = [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@"java_runtimes"];
     NSString *runtimeName = url.path.length > 7
         ? [[url.path substringToIndex:url.path.length - 7] lastPathComponent]
         : @"";
@@ -588,9 +594,12 @@ static WFWorkflowProgressView* currentProgressView;
             name];
         [NSFileManager.defaultManager nr_getAllocatedSize:&folderSize ofDirectoryAtURL:[NSURL fileURLWithPath:directory] error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ - %@",
-                [self javaVersionForPath:directory],
-                [NSByteCountFormatter stringFromByteCount:folderSize countStyle:NSByteCountFormatterCountStyleMemory]];
+            NSIndexPath *currentIndexPath = [self.tableView indexPathForCell:cell];
+            if ([currentIndexPath isEqual:indexPath]) {
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ - %@",
+                    [self javaVersionForPath:directory],
+                    [NSByteCountFormatter stringFromByteCount:folderSize countStyle:NSByteCountFormatterCountStyleMemory]];
+            }
         });
     });
 
@@ -710,9 +719,21 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
     UIAlertController *confirmAlert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleActionSheet];
     confirmAlert.popoverPresentationController.sourceView = cell;
     confirmAlert.popoverPresentationController.sourceRect = cell.bounds;
+    NSNumber *runtimeMajor = self.sortedJavaVersions[indexPath.section];
+    NSString *runtimeName = self.javaRuntimes[runtimeMajor][indexPath.row];
     UIAlertAction *ok = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
-        NSError *error;
-        NSString *directory = [NSString stringWithFormat:@"%s/java_runtimes/%@", getenv("AME_HOME"), cell.textLabel.text];
+        NSString *selectedRuntime = self.selectedRuntimes[runtimeMajor.stringValue];
+        if ([selectedRuntime isEqualToString:runtimeName] || [selectedRuntime isEqualToString:@"internal"]) {
+            showDialog(localize(@"Error", nil), @"This Java runtime is currently selected. Choose another runtime before deleting it.");
+            return;
+        }
+        const char *home = getenv("AME_HOME");
+        if (home == NULL) {
+            showDialog(localize(@"Error", nil), @"The launcher data directory is not available.");
+            return;
+        }
+        NSError *error = nil;
+        NSString *directory = [[[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@"java_runtimes"] stringByAppendingPathComponent:runtimeName];
         [NSFileManager.defaultManager removeItemAtPath:directory error:&error];
         if(!error) {
             [self removeRuntimeAtIndexPath:indexPath];
@@ -917,6 +938,7 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
     NSMutableDictionary<NSString *, NSNumber *> *directoryModes = [NSMutableDictionary new];
     mode_t currFileMode = 0644;
     NSUInteger currFileOff, currFileSize;
+    NSUInteger skippedMetadataBlocks = 0;
 
     while (!progress.cancelled) {
         if (strm.avail_in == 0 && inFile.hasBytesAvailable) {
@@ -962,6 +984,14 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                     }
                 }
             } else {
+                if (skippedMetadataBlocks > 0) {
+                    skippedMetadataBlocks--;
+                    strm.next_out = outbuf;
+                    strm.avail_out = sizeof(outbuf);
+                    progress.completedUnitCount = strm.total_in;
+                    continue;
+                }
+
                 memcpy(&currFileHeader, outbuf, sizeof(outbuf));
                 if (currFileHeader.name[0] == '\0') {
                     // End of the tar archive.
@@ -1026,6 +1056,14 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                             msg = currFileOut.streamError.localizedDescription ?: @"Could not open a runtime file for writing.";
                             goto cleanup;
                         }
+                        if (currFileSize == 0) {
+                            [currFileOut close];
+                            currFileOut = nil;
+                            if (chmod(absPath.fileSystemRepresentation, currFileMode) != 0) {
+                                msg = [NSString stringWithFormat:@"Could not preserve runtime file permissions for %@.", relativePath];
+                                goto cleanup;
+                            }
+                        }
                     } break;
                     case '2': { // Symbolic link
                         size_t linkLength = strnlen(currFileHeader.linkname, sizeof(currFileHeader.linkname));
@@ -1068,13 +1106,18 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                         if (directoryMode == 0) directoryMode = 0755;
                         directoryModes[absPath] = @(directoryMode);
                     } break;
-                    default:
-                        if (currFileHeader.typeflag != 'x' && currFileHeader.typeflag != 'g') {
-                            msg = [NSString stringWithFormat:@"Unsupported runtime archive entry type: %c", currFileHeader.typeflag];
+                    case 'x':
+                    case 'g': { // PAX extended metadata: skip its 512-byte padded payload.
+                        unsigned long long metadataSize = strtoull(currFileHeader.size, NULL, 8);
+                        if (metadataSize > (unsigned long long)NSUIntegerMax - 511ULL) {
+                            msg = @"The runtime archive contains an invalid extended metadata size.";
                             goto cleanup;
                         }
-                        NSLog(@"[RuntimeUnpack] Skipped metadata header %c", currFileHeader.typeflag);
-                        break;
+                        skippedMetadataBlocks = (NSUInteger)((metadataSize + 511ULL) / 512ULL);
+                    } break;
+                    default:
+                        msg = [NSString stringWithFormat:@"Unsupported runtime archive entry type: %c", currFileHeader.typeflag];
+                        goto cleanup;
                 }
             }
 
