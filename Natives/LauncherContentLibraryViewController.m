@@ -12,6 +12,10 @@
 @interface LauncherContentLibraryViewController ()
 @property(nonatomic, strong) UISearchController *searchController;
 @property(nonatomic, strong) UISegmentedControl *typeSelector;
+@property(nonatomic, strong) UIButton *gameVersionFilterButton;
+@property(nonatomic, strong) UIButton *loaderFilterButton;
+@property(nonatomic, copy) NSString *gameVersionFilter;
+@property(nonatomic, copy) NSString *loaderFilter;
 @property(nonatomic, strong) ModrinthAPI *modrinth;
 @property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *results;
 @property(nonatomic, strong) NSURLSessionDownloadTask *activeDownloadTask;
@@ -70,18 +74,49 @@
     self.navigationItem.searchController = self.searchController;
     self.definesPresentationContext = YES;
 
+    self.gameVersionFilter = @"";
+    self.loaderFilter = @"";
+
     self.typeSelector = [[UISegmentedControl alloc] initWithItems:@[@"Mods", @"Modpacks", @"Resource packs", @"Shaders"]];
     self.typeSelector.selectedSegmentIndex = 0;
     [self.typeSelector addTarget:self action:@selector(changeContentType:) forControlEvents:UIControlEventValueChanged];
 
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 54.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 104.0)];
+    header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.typeSelector.translatesAutoresizingMaskIntoConstraints = NO;
     [header addSubview:self.typeSelector];
+
+    self.gameVersionFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.loaderFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    for (UIButton *filterButton in @[self.gameVersionFilterButton, self.loaderFilterButton]) {
+        filterButton.translatesAutoresizingMaskIntoConstraints = NO;
+        filterButton.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+        filterButton.layer.cornerRadius = 10.0;
+        filterButton.layer.borderWidth = 1.0;
+        filterButton.layer.borderColor = UIColor.separatorColor.CGColor;
+        filterButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        filterButton.contentEdgeInsets = UIEdgeInsetsMake(9.0, 8.0, 9.0, 8.0);
+        [filterButton setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
+        filterButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+        [header addSubview:filterButton];
+    }
+    [self.gameVersionFilterButton addTarget:self action:@selector(openGameVersionFilter:) forControlEvents:UIControlEventTouchUpInside];
+    [self.loaderFilterButton addTarget:self action:@selector(openLoaderFilter:) forControlEvents:UIControlEventTouchUpInside];
     [NSLayoutConstraint activateConstraints:@[
         [self.typeSelector.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
         [self.typeSelector.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
-        [self.typeSelector.centerYAnchor constraintEqualToAnchor:header.centerYAnchor]
+        [self.typeSelector.topAnchor constraintEqualToAnchor:header.topAnchor constant:8.0],
+        [self.typeSelector.heightAnchor constraintEqualToConstant:32.0],
+        [self.gameVersionFilterButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
+        [self.gameVersionFilterButton.trailingAnchor constraintEqualToAnchor:header.centerXAnchor constant:-5.0],
+        [self.gameVersionFilterButton.topAnchor constraintEqualToAnchor:self.typeSelector.bottomAnchor constant:8.0],
+        [self.loaderFilterButton.leadingAnchor constraintEqualToAnchor:header.centerXAnchor constant:5.0],
+        [self.loaderFilterButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
+        [self.loaderFilterButton.topAnchor constraintEqualToAnchor:self.typeSelector.bottomAnchor constant:8.0],
+        [self.gameVersionFilterButton.heightAnchor constraintEqualToConstant:40.0],
+        [self.loaderFilterButton.heightAnchor constraintEqualToConstant:40.0]
     ]];
+    [self updateFilterButtonTitles];
     self.tableView.tableHeaderView = header;
 
     [self updateEmptyState];
@@ -114,6 +149,71 @@
     [self loadSearchResultsWithPreviousPage:NO];
 }
 
+- (void)updateFilterButtonTitles {
+    NSString *versionTitle = self.gameVersionFilter.length > 0
+        ? [NSString stringWithFormat:@"Version: %@", self.gameVersionFilter]
+        : @"Version: Any";
+    NSString *loaderTitle = self.loaderFilter.length > 0
+        ? [NSString stringWithFormat:@"Loader: %@", self.loaderFilter.capitalizedString]
+        : @"Loader: Any";
+    [self.gameVersionFilterButton setTitle:versionTitle forState:UIControlStateNormal];
+    [self.loaderFilterButton setTitle:loaderTitle forState:UIControlStateNormal];
+}
+
+- (void)openGameVersionFilter:(id)sender {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Minecraft version"
+        message:@"Enter an exact version such as 1.20.1. Leave blank to show every version."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"1.20.1";
+        field.text = self.gameVersionFilter;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        self.gameVersionFilter = @"";
+        [self updateFilterButtonTitles];
+        [self loadSearchResultsWithPreviousPage:NO];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Apply" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *version = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        self.gameVersionFilter = version ?: @"";
+        [self updateFilterButtonTitles];
+        [self loadSearchResultsWithPreviousPage:NO];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)openLoaderFilter:(id)sender {
+    NSArray<NSDictionary *> *options = @[
+        @{@"title": @"Any loader", @"value": @""},
+        @{@"title": @"Fabric", @"value": @"fabric"},
+        @{@"title": @"Forge", @"value": @"forge"},
+        @{@"title": @"NeoForge", @"value": @"neoforge"},
+        @{@"title": @"Quilt", @"value": @"quilt"},
+        @{@"title": @"LiteLoader", @"value": @"liteloader"},
+        @{@"title": @"OptiFine", @"value": @"optifine"}
+    ];
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:@"Mod loader"
+        message:@"Filter projects by the loader category on Modrinth."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary *option in options) {
+        [sheet addAction:[UIAlertAction actionWithTitle:option[@"title"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            self.loaderFilter = option[@"value"];
+            [self updateFilterButtonTitles];
+            [self loadSearchResultsWithPreviousPage:NO];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.loaderFilterButton;
+    sheet.popoverPresentationController.sourceRect = self.loaderFilterButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
 - (void)presentModpackBrowser {
     ModpackInstallViewController *browser = [ModpackInstallViewController new];
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:browser];
@@ -141,11 +241,13 @@
         return;
     }
 
-    NSDictionary *filters = @{
-        @"name": query.length > 0 ? query : @" ",
+    NSMutableDictionary *filters = [@{
+        @"name": query,
         @"projectType": self.projectType ?: @"mod",
         @"sort": @"relevance"
-    };
+    } mutableCopy];
+    if (self.gameVersionFilter.length > 0) filters[@"mcVersion"] = self.gameVersionFilter;
+    if (self.loaderFilter.length > 0) filters[@"loader"] = self.loaderFilter;
     NSMutableArray *previousResults = previousPage ? self.results.mutableCopy : nil;
     self.isLoading = YES;
     [self updateEmptyState];
