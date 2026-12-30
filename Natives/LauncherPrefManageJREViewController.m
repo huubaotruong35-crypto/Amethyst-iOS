@@ -1,5 +1,5 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#import <UnzipKit/UnzipKit.h>
+#import "UnzipKit.h"
 #import "WFWorkflowProgressView.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -197,8 +197,7 @@ static WFWorkflowProgressView* currentProgressView;
 
 - (void)confirmDownloadRuntimeVersion:(NSInteger)majorVersion {
     if (self.runtimeDownloadInProgress) {
-        [self finishRuntimeDownloadWithTitle:@"A runtime download is already running"
-                                         message:@"Finish or cancel the current download before starting another one."];
+        showDialog(localize(@"Error", nil), @"A runtime download is already running. Finish or cancel it before starting another one.");
         return;
     }
 
@@ -223,8 +222,7 @@ static WFWorkflowProgressView* currentProgressView;
     };
     NSURL *downloadURL = [NSURL URLWithString:runtimeURLs[@(majorVersion)] ?: @""];
     if (!downloadURL || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
-        [self finishRuntimeDownloadWithTitle:@"Invalid runtime source"
-                                         message:@"The configured runtime source is not a valid HTTPS URL."];
+        showDialog(localize(@"Error", nil), @"The configured runtime source is not a valid HTTPS URL.");
         return;
     }
 
