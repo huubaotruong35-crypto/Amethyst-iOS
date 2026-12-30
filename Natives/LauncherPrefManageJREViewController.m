@@ -1,4 +1,5 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <UnzipKit/UnzipKit.h>
 #import "WFWorkflowProgressView.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -38,6 +39,11 @@ static WFWorkflowProgressView* currentProgressView;
 @property(nonatomic) NSMutableDictionary<NSString *, NSString *> *selectedRuntimes;
 @property(nonatomic) UIMenu* currentMenu;
 @property(nonatomic, weak) NSIndexPath* installingIndexPath;
+@property(nonatomic, strong) NSURLSessionDownloadTask *runtimeDownloadTask;
+@property(nonatomic, strong) UIAlertController *runtimeDownloadAlert;
+@property(nonatomic, strong) NSProgress *runtimeUnpackProgress;
+@property(nonatomic) NSInteger downloadingRuntimeVersion;
+@property(nonatomic) BOOL runtimeDownloadInProgress;
 @end
 
 @implementation LauncherPrefManageJREViewController
@@ -144,13 +150,296 @@ static WFWorkflowProgressView* currentProgressView;
     });
 }
 
+#pragma mark Remote Java runtimes
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForDownloadRuntimeAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier = @"DownloadRuntimeCell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (cell == nil) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
+    }
+
+    NSArray<NSNumber *> *versions = @[@8, @17, @21, @25];
+    NSInteger majorVersion = versions[indexPath.row].integerValue;
+    NSUInteger installedCount = self.javaRuntimes[@(majorVersion)].count;
+    cell.textLabel.text = [NSString stringWithFormat:@"Java %ld", (long)majorVersion];
+    cell.detailTextLabel.text = installedCount > 0
+        ? [NSString stringWithFormat:@"Installed · %lu runtime(s)", (unsigned long)installedCount]
+        : @"Download iOS ARM64 runtime";
+    cell.accessoryType = installedCount > 0 ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    return cell;
+}
+
+- (void)confirmDownloadRuntimeVersion:(NSInteger)majorVersion {
+    if (self.runtimeDownloadInProgress) {
+        [self showRuntimeDownloadResultWithTitle:@"A runtime download is already running"
+                                         message:@"Finish or cancel the current download before starting another one."];
+        return;
+    }
+
+    UIAlertController *confirmation = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:@"Download Java %ld?", (long)majorVersion]
+        message:@"The iOS ARM64 runtime package may be large. It will be unpacked into Z Launcher’s runtime folder and checked before it is added to the list."
+        preferredStyle:UIAlertControllerStyleAlert];
+
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Download" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self beginDownloadRuntimeVersion:majorVersion];
+    }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
+}
+
+- (void)beginDownloadRuntimeVersion:(NSInteger)majorVersion {
+    NSDictionary<NSNumber *, NSString *> *runtimeURLs = @{
+        @8: @"https://assets.angelauramc.dev/openjdk/ios-arm64/jre8-ios-aarch64.zip",
+        @17: @"https://assets.angelauramc.dev/openjdk/ios-arm64/jre17-ios-aarch64.zip",
+        @21: @"https://assets.angelauramc.dev/openjdk/ios-arm64/jre21-ios-aarch64.zip",
+        @25: @"https://assets.angelauramc.dev/openjdk/ios-arm64/jre25-ios-aarch64.zip"
+    };
+    NSURL *downloadURL = [NSURL URLWithString:runtimeURLs[@(majorVersion)] ?: @""];
+    if (!downloadURL || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
+        [self showRuntimeDownloadResultWithTitle:@"Invalid runtime source"
+                                         message:@"The configured runtime source is not a valid HTTPS URL."];
+        return;
+    }
+
+    self.runtimeDownloadInProgress = YES;
+    self.downloadingRuntimeVersion = majorVersion;
+    self.runtimeUnpackProgress = nil;
+    self.runtimeDownloadAlert = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:@"Downloading Java %ld", (long)majorVersion]
+        message:@"Connecting to the runtime server…"
+        preferredStyle:UIAlertControllerStyleAlert];
+
+    __weak typeof(self) weakSelf = self;
+    [self.runtimeDownloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        weakSelf.runtimeUnpackProgress.cancelled = YES;
+        [weakSelf.runtimeDownloadTask cancel];
+    }]];
+    [self presentViewController:self.runtimeDownloadAlert animated:YES completion:nil];
+
+    self.runtimeDownloadTask = [[NSURLSession sharedSession] downloadTaskWithURL:downloadURL
+        completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        if (error != nil) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                BOOL cancelled = error.code == NSURLErrorCancelled;
+                [strongSelf finishRuntimeDownloadWithTitle:cancelled ? nil : @"Runtime download failed"
+                                                    message:cancelled ? nil : (error.localizedDescription ?: @"The download did not complete.")];
+            });
+            return;
+        }
+
+        if (![response isKindOfClass:NSHTTPURLResponse.class] ||
+            ((NSHTTPURLResponse *)response).statusCode < 200 ||
+            ((NSHTTPURLResponse *)response).statusCode >= 300 ||
+            location == nil) {
+            NSInteger statusCode = [response isKindOfClass:NSHTTPURLResponse.class]
+                ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [strongSelf finishRuntimeDownloadWithTitle:@"Runtime download failed"
+                                                    message:[NSString stringWithFormat:@"The runtime server returned HTTP %ld.", (long)statusCode]];
+            });
+            return;
+        }
+
+        NSString *zipPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"zlauncher-java-%ld-%@.zip", (long)majorVersion, NSUUID.UUID.UUIDString]];
+        NSError *copyError = nil;
+        if (![NSFileManager.defaultManager copyItemAtURL:location toURL:[NSURL fileURLWithPath:zipPath] error:&copyError]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [strongSelf finishRuntimeDownloadWithTitle:@"Runtime download failed"
+                                                    message:copyError.localizedDescription ?: @"Could not save the downloaded runtime package."];
+            });
+            return;
+        }
+
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            NSString *installError = [strongSelf installRuntimeArchiveAtPath:zipPath majorVersion:majorVersion];
+            [NSFileManager.defaultManager removeItemAtPath:zipPath error:nil];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (installError.length > 0) {
+                    [strongSelf finishRuntimeDownloadWithTitle:@"Runtime installation failed" message:installError];
+                } else {
+                    NSString *versionKey = [NSString stringWithFormat:@"%ld", (long)majorVersion];
+                    if (strongSelf.selectedRuntimes[versionKey].length == 0) {
+                        strongSelf.selectedRuntimes[versionKey] = [NSString stringWithFormat:@"java-%ld-openjdk", (long)majorVersion];
+                        setPrefObject(@"java.java_homes", strongSelf.selectedRuntimes);
+                    }
+                    [strongSelf addRuntimePath:[NSString stringWithFormat:@"%s/java_runtimes/java-%ld-openjdk",
+                        getenv("AME_HOME"), (long)majorVersion] markInternal:NO];
+                    [strongSelf.tableView reloadData];
+                    [strongSelf finishRuntimeDownloadWithTitle:@"Java runtime installed"
+                                                        message:[NSString stringWithFormat:@"Java %ld is ready. Select it in the installed runtime section when configuring a Minecraft profile.", (long)majorVersion]];
+                }
+            });
+        });
+    }];
+    [self.runtimeDownloadTask resume];
+}
+
+- (NSString *)installRuntimeArchiveAtPath:(NSString *)zipPath majorVersion:(NSInteger)majorVersion {
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    NSString *unpackDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"zlauncher-java-unpack-%@", NSUUID.UUID.UUIDString]];
+    NSError *fileError = nil;
+    if (![fileManager createDirectoryAtPath:unpackDirectory withIntermediateDirectories:YES attributes:nil error:&fileError]) {
+        return fileError.localizedDescription ?: @"Could not create a temporary runtime folder.";
+    }
+
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:zipPath error:&fileError];
+    if (!archive) {
+        [fileManager removeItemAtPath:unpackDirectory error:nil];
+        return fileError.localizedDescription ?: @"The runtime ZIP package could not be opened.";
+    }
+
+    NSArray<NSString *> *archiveNames = [archive listFilenames:&fileError];
+    if (fileError || archiveNames.count == 0) {
+        [fileManager removeItemAtPath:unpackDirectory error:nil];
+        return fileError.localizedDescription ?: @"The runtime ZIP package is empty.";
+    }
+
+    BOOL hasRuntimeArchive = NO;
+    for (NSString *entryName in archiveNames) {
+        NSString *normalizedName = entryName.stringByStandardizingPath;
+        if (normalizedName.isAbsolutePath || [normalizedName.pathComponents containsObject:@".."]) {
+            [fileManager removeItemAtPath:unpackDirectory error:nil];
+            return @"The runtime ZIP contains an unsafe file path and was rejected.";
+        }
+        if ([entryName.lowercaseString hasSuffix:@".tar.xz"]) hasRuntimeArchive = YES;
+    }
+    if (!hasRuntimeArchive) {
+        [fileManager removeItemAtPath:unpackDirectory error:nil];
+        return @"The ZIP did not contain the expected .tar.xz runtime archive.";
+    }
+
+    if (![archive extractFilesTo:unpackDirectory overwrite:NO error:&fileError]) {
+        [fileManager removeItemAtPath:unpackDirectory error:nil];
+        return fileError.localizedDescription ?: @"Could not unpack the runtime ZIP package.";
+    }
+
+    NSString *tarXZPath = nil;
+    NSDirectoryEnumerator *enumerator = [fileManager enumeratorAtPath:unpackDirectory];
+    for (NSString *relativePath in enumerator) {
+        if ([relativePath.lowercaseString hasSuffix:@".tar.xz"] &&
+            ([relativePath.lowercaseString containsString:[NSString stringWithFormat:@"jre%ld", (long)majorVersion]] || tarXZPath == nil)) {
+            tarXZPath = [unpackDirectory stringByAppendingPathComponent:relativePath];
+            if ([relativePath.lowercaseString containsString:[NSString stringWithFormat:@"jre%ld", (long)majorVersion]]) break;
+        }
+    }
+
+    if (tarXZPath.length == 0) {
+        [fileManager removeItemAtPath:unpackDirectory error:nil];
+        return @"No compatible iOS ARM64 runtime archive was found inside the ZIP.";
+    }
+
+    const char *home = getenv("AME_HOME");
+    if (!home) {
+        [fileManager removeItemAtPath:unpackDirectory error:nil];
+        return @"The launcher data directory is not available.";
+    }
+    NSString *runtimeRoot = [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@"java_runtimes"];
+    if (![fileManager createDirectoryAtPath:runtimeRoot withIntermediateDirectories:YES attributes:nil error:&fileError]) {
+        [fileManager removeItemAtPath:unpackDirectory error:nil];
+        return fileError.localizedDescription ?: @"Could not create the Java runtime folder.";
+    }
+
+    NSString *runtimeName = [NSString stringWithFormat:@"java-%ld-openjdk", (long)majorVersion];
+    NSString *finalPath = [runtimeRoot stringByAppendingPathComponent:runtimeName];
+    NSString *stagingPath = [runtimeRoot stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".%@.incoming-%@", runtimeName, NSUUID.UUID.UUIDString]];
+
+    unsigned long long archiveSize = [fileManager attributesOfItemAtPath:tarXZPath error:nil].fileSize;
+    NSProgress *unpackProgress = [NSProgress progressWithTotalUnitCount:(NSInteger)MIN(archiveSize, (unsigned long long)NSIntegerMax)];
+    self.runtimeUnpackProgress = unpackProgress;
+    NSProgress *fileProgress = [NSProgress progressWithTotalUnitCount:0];
+
+    NSString *extractError = [LauncherPrefManageJREViewController extractTarXZ:tarXZPath
+        to:stagingPath
+        progress:unpackProgress
+        fileProgress:fileProgress
+        fileCallback:^(NSString *name) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.runtimeDownloadAlert) {
+                    self.runtimeDownloadAlert.message = [NSString stringWithFormat:@"Installing %@…", name ?: @"runtime files"];
+                }
+            });
+        }];
+
+    [fileManager removeItemAtPath:unpackDirectory error:nil];
+    if (extractError.length > 0 || unpackProgress.cancelled) {
+        [fileManager removeItemAtPath:stagingPath error:nil];
+        return unpackProgress.cancelled ? @"Runtime installation was cancelled." : extractError;
+    }
+
+    NSDictionary *runtimeInfo = [LauncherPrefManageJREViewController parseRuntimeInfo:stagingPath];
+    NSString *reportedVersion = runtimeInfo[@"JAVA_VERSION"];
+    NSNumber *reportedMajor = [self majorVersionForFullVersion:reportedVersion ?: @""];
+    if ([runtimeInfo[@"OS_NAME"] isEqualToString:@"Darwin"] == NO ||
+        [runtimeInfo[@"OS_ARCH"] isEqualToString:@"aarch64"] == NO ||
+        reportedMajor.integerValue != majorVersion) {
+        [fileManager removeItemAtPath:stagingPath error:nil];
+        return [NSString stringWithFormat:@"The downloaded package is not a Java %ld Darwin ARM64 runtime.", (long)majorVersion];
+    }
+
+    NSError *commitError = nil;
+    NSString *backupPath = [finalPath stringByAppendingFormat:@".backup-%@", NSUUID.UUID.UUIDString];
+    BOOL hadPreviousRuntime = [fileManager fileExistsAtPath:finalPath];
+    if (hadPreviousRuntime && ![fileManager moveItemAtPath:finalPath toPath:backupPath error:&commitError]) {
+        [fileManager removeItemAtPath:stagingPath error:nil];
+        return commitError.localizedDescription ?: @"Could not preserve the previous runtime.";
+    }
+
+    if (![fileManager moveItemAtPath:stagingPath toPath:finalPath error:&commitError]) {
+        if (hadPreviousRuntime) {
+            NSError *restoreError = nil;
+            [fileManager moveItemAtPath:backupPath toPath:finalPath error:&restoreError];
+            if (restoreError) NSLog(@"[ZLauncher] Runtime rollback failed: %@", restoreError.localizedDescription);
+        }
+        [fileManager removeItemAtPath:stagingPath error:nil];
+        return commitError.localizedDescription ?: @"Could not activate the downloaded Java runtime.";
+    }
+
+    if (hadPreviousRuntime) [fileManager removeItemAtPath:backupPath error:nil];
+    return nil;
+}
+
+- (void)finishRuntimeDownloadWithTitle:(NSString *)title message:(NSString *)message {
+    self.runtimeDownloadTask = nil;
+    self.runtimeUnpackProgress = nil;
+    self.runtimeDownloadInProgress = NO;
+    UIAlertController *alert = self.runtimeDownloadAlert;
+    self.runtimeDownloadAlert = nil;
+
+    void (^presentResult)(void) = ^{
+        [self.tableView reloadData];
+        if (title.length > 0 && self.viewIfLoaded.window != nil) {
+            UIAlertController *result = [UIAlertController alertControllerWithTitle:title
+                                                                              message:message ?: @""
+                                                                       preferredStyle:UIAlertControllerStyleAlert];
+            [result addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:result animated:YES completion:nil];
+        }
+    };
+
+    if (alert.presentingViewController) {
+        [alert dismissViewControllerAnimated:YES completion:presentResult];
+    } else {
+        presentResult();
+    }
+}
+
 #pragma mark Table view
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return self.sortedJavaVersions.count;
+    return self.sortedJavaVersions.count + 1;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == self.sortedJavaVersions.count) return @"Download Java runtimes";
     NSNumber *version = self.sortedJavaVersions[section];
     switch (self.sortedJavaVersions[section].intValue) {
         case DEFAULT_JRE: return localize(@"preference.manage_runtime.header.default", nil);
@@ -160,6 +449,9 @@ static WFWorkflowProgressView* currentProgressView;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == self.sortedJavaVersions.count) {
+        return @"Java 8, 17, 21 and 25 packages for iOS ARM64. The launcher checks the runtime platform and Java major version after extraction.";
+    }
     switch (self.sortedJavaVersions[section].intValue) {
         case DEFAULT_JRE: return localize(@"preference.manage_runtime.footer.default", nil);
         case 8: return localize(@"preference.manage_runtime.footer.java8", nil);
@@ -169,11 +461,15 @@ static WFWorkflowProgressView* currentProgressView;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section == self.sortedJavaVersions.count) return 4;
     return self.javaRuntimes[self.sortedJavaVersions[section]].count;
 }
 
 - (UITableViewCell *)tableView:(nonnull UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
+    if (indexPath.section == self.sortedJavaVersions.count) {
+        return [self tableView:tableView cellForDownloadRuntimeAtIndexPath:indexPath];
+    }
     switch (indexPath.section) {
         case 0: return [self tableView:tableView cellForDefaultRowAtIndexPath:indexPath];
         default: return [self tableView:tableView cellForRuntimeRowAtIndexPath:indexPath];
@@ -251,6 +547,20 @@ static WFWorkflowProgressView* currentProgressView;
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
+    if (indexPath.section == self.sortedJavaVersions.count) {
+        NSArray<NSNumber *> *downloadableVersions = @[@8, @17, @21, @25];
+        NSInteger majorVersion = downloadableVersions[indexPath.row].integerValue;
+        if (self.javaRuntimes[@(majorVersion)].count > 0) {
+            UIAlertController *installedAlert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Java %ld is installed", (long)majorVersion]
+                                                                                      message:@"Choose an installed runtime in the section above to make it active. You can keep multiple runtimes installed."
+                                                                               preferredStyle:UIAlertControllerStyleAlert];
+            [installedAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:installedAlert animated:YES completion:nil];
+        } else {
+            [self confirmDownloadRuntimeVersion:majorVersion];
+        }
+        return;
+    }
     if (indexPath.section == 0) {
         [self tableView:tableView openPickerAtIndexPath:indexPath
             minVersion:(indexPath.row==1 ? 17 : 8)];
