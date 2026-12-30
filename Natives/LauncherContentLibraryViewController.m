@@ -357,6 +357,24 @@
     return result;
 }
 
+- (void)finishDownloadWithTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *progressAlert = self.downloadAlert;
+    self.downloadAlert = nil;
+    self.activeDownloadTask = nil;
+
+    void (^presentResult)(void) = ^{
+        if (title.length > 0 && self.viewIfLoaded.window != nil) {
+            [self showMessage:title message:message ?: @""];
+        }
+    };
+
+    if (progressAlert.presentingViewController != nil) {
+        [progressAlert dismissViewControllerAnimated:YES completion:presentResult];
+    } else {
+        presentResult();
+    }
+}
+
 - (void)beginDownloadFile:(NSDictionary *)file
                    toPath:(NSString *)targetPath
                   project:(NSDictionary *)project {
@@ -396,12 +414,9 @@
 
         if (error != nil) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                [strongSelf.downloadAlert dismissViewControllerAnimated:YES completion:nil];
-                strongSelf.downloadAlert = nil;
-                strongSelf.activeDownloadTask = nil;
-                if (!(strongSelf.cancelledByUser || error.code == NSURLErrorCancelled)) {
-                    [strongSelf showError:error.localizedDescription ?: @"The download failed."];
-                }
+                BOOL wasCancelled = strongSelf.cancelledByUser || error.code == NSURLErrorCancelled;
+                [strongSelf finishDownloadWithTitle:wasCancelled ? nil : @"Download failed"
+                                             message:wasCancelled ? nil : (error.localizedDescription ?: @"The download failed.")];
             });
             return;
         }
@@ -413,10 +428,8 @@
             NSInteger statusCode = [response isKindOfClass:NSHTTPURLResponse.class]
                 ? ((NSHTTPURLResponse *)response).statusCode : 0;
             dispatch_async(dispatch_get_main_queue(), ^{
-                [strongSelf.downloadAlert dismissViewControllerAnimated:YES completion:nil];
-                strongSelf.downloadAlert = nil;
-                strongSelf.activeDownloadTask = nil;
-                [strongSelf showError:[NSString stringWithFormat:@"The file server returned HTTP %ld.", (long)statusCode]];
+                [strongSelf finishDownloadWithTitle:@"Download failed"
+                                             message:[NSString stringWithFormat:@"The file server returned HTTP %ld.", (long)statusCode]];
             });
             return;
         }
@@ -427,10 +440,8 @@
         if (expectedSize.unsignedLongLongValue > 0 &&
             actualSize.unsignedLongLongValue != expectedSize.unsignedLongLongValue) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                [strongSelf.downloadAlert dismissViewControllerAnimated:YES completion:nil];
-                strongSelf.downloadAlert = nil;
-                strongSelf.activeDownloadTask = nil;
-                [strongSelf showError:@"The downloaded file size did not match the provider metadata."];
+                [strongSelf finishDownloadWithTitle:@"Verification failed"
+                                             message:@"The downloaded file size did not match the provider metadata."];
             });
             return;
         }
@@ -440,36 +451,35 @@
             NSString *actualSHA = [strongSelf sha1ForFileAtPath:location.path];
             if (![actualSHA.lowercaseString isEqualToString:expectedSHA.lowercaseString]) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [strongSelf.downloadAlert dismissViewControllerAnimated:YES completion:nil];
-                    strongSelf.downloadAlert = nil;
-                    strongSelf.activeDownloadTask = nil;
-                    [strongSelf showError:@"The downloaded file failed SHA-1 verification. It was not installed."];
+                    [strongSelf finishDownloadWithTitle:@"Verification failed"
+                                                 message:@"The downloaded file failed SHA-1 verification. It was not installed."];
                 });
                 return;
             }
         }
 
         NSError *moveError = nil;
-        if ([NSFileManager.defaultManager fileExistsAtPath:targetPath]) {
-            [NSFileManager.defaultManager removeItemAtPath:targetPath error:nil];
+        if ([NSFileManager.defaultManager fileExistsAtPath:targetPath] &&
+            ![NSFileManager.defaultManager removeItemAtPath:targetPath error:&moveError]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [strongSelf finishDownloadWithTitle:@"Install failed"
+                                             message:moveError.localizedDescription ?: @"Could not replace the existing file."];
+            });
+            return;
         }
         if (![NSFileManager.defaultManager moveItemAtURL:location toURL:[NSURL fileURLWithPath:targetPath] error:&moveError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                [strongSelf.downloadAlert dismissViewControllerAnimated:YES completion:nil];
-                strongSelf.downloadAlert = nil;
-                strongSelf.activeDownloadTask = nil;
-                [strongSelf showError:moveError.localizedDescription ?: @"Could not move the file into the game folder."];
+                [strongSelf finishDownloadWithTitle:@"Install failed"
+                                             message:moveError.localizedDescription ?: @"Could not move the downloaded file into the game folder."];
             });
             return;
         }
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            [strongSelf.downloadAlert dismissViewControllerAnimated:YES completion:nil];
-            strongSelf.downloadAlert = nil;
-            strongSelf.activeDownloadTask = nil;
             NSString *projectName = project[@"title"] ?: @"Content";
-            [strongSelf showMessage:@"Installed"
-                            message:[NSString stringWithFormat:@"%@ was installed into %@.", projectName, targetPath.stringByDeletingLastPathComponent]];
+            [strongSelf finishDownloadWithTitle:@"Installed"
+                                         message:[NSString stringWithFormat:@"%@ was installed into %@.",
+                                                  projectName, targetPath.stringByDeletingLastPathComponent]];
         });
     }];
     [self.activeDownloadTask resume];
