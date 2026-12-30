@@ -145,7 +145,9 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
     }
 
     BOOL fileExists = [NSFileManager.defaultManager fileExistsAtPath:path];
-    if (fileExists && [self verifyFileAtPath:path expectedSize:size digest:sha]) {
+    BOOL hasPublisherIntegrityMetadata = sha.length > 0 || size > 0;
+    if (fileExists && hasPublisherIntegrityMetadata &&
+        [self verifyFileAtPath:path expectedSize:size digest:sha]) {
         if (success) success();
         return nil;
     } else if (![self checkAccessWithDialog:YES]) {
