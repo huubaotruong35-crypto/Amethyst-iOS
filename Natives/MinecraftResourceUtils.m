@@ -214,8 +214,12 @@
             // Rule-based entries are launcher/platform-specific and are intentionally omitted.
             continue;
         }
-        argsToSkip = (int)[self numberOfArgsToSkipForArg:argument];
-        if (argsToSkip > 0) continue;
+        NSInteger argumentsToSkipIncludingCurrent = [self numberOfArgsToSkipForArg:argument];
+        if (argumentsToSkipIncludingCurrent > 0) {
+            // The skip count includes the current argument itself.
+            argsToSkip = (int)argumentsToSkipIncludingCurrent - 1;
+            continue;
+        }
 
         NSString *argumentString = argument;
         for (NSString *key in varArgMap) {
