@@ -732,8 +732,19 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
     NSString *runtimeName = self.javaRuntimes[runtimeMajor][indexPath.row];
     UIAlertAction *ok = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
         NSString *selectedRuntime = self.selectedRuntimes[runtimeMajor.stringValue];
-        if ([selectedRuntime isEqualToString:runtimeName] || [selectedRuntime isEqualToString:@"internal"]) {
-            showDialog(localize(@"Error", nil), @"This Java runtime is currently selected. Choose another runtime before deleting it.");
+        NSDictionary<NSString *, NSString *> *defaultRuntimeSelections =
+            [self.selectedRuntimes[@"0"] isKindOfClass:NSDictionary.class] ? self.selectedRuntimes[@"0"] : @{};
+        BOOL selectedForLegacyProfile = NO;
+        for (NSString *selectedVersion in defaultRuntimeSelections.allValues) {
+            if ([selectedVersion integerValue] == runtimeMajor.integerValue) {
+                selectedForLegacyProfile = YES;
+                break;
+            }
+        }
+        if ([selectedRuntime isEqualToString:runtimeName] ||
+            [selectedRuntime isEqualToString:@"internal"] ||
+            selectedForLegacyProfile) {
+            showDialog(localize(@"Error", nil), @"This Java runtime is selected by a Minecraft profile. Change that Java selection before deleting it.");
             return;
         }
         const char *home = getenv("AME_HOME");
