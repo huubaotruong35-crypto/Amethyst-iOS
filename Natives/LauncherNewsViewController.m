@@ -404,7 +404,11 @@
     NSArray<NSString *> *keys = getRendererKeys(NO);
     NSArray<NSString *> *names = getRendererNames(NO);
     if (keys.count == 0 || names.count == 0 || keys.count != names.count) {
-        [self showWarningAlert:@"renderer_unavailable" hasPreference:NO exitWhenCompleted:NO];
+        UIAlertController *error = [UIAlertController alertControllerWithTitle:@"Renderer list unavailable"
+                                                                          message:@"This build did not expose a complete renderer list."
+                                                                   preferredStyle:UIAlertControllerStyleAlert];
+        [error addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:error animated:YES completion:nil];
         return;
     }
 
@@ -417,9 +421,8 @@
     for (NSUInteger index = 0; index < keys.count; index++) {
         NSString *key = keys[index];
         NSString *name = names[index];
-        UIAlertActionStyle style = [key isEqualToString:currentKey] ? UIAlertActionStyleDestructive : UIAlertActionStyleDefault;
         NSString *title = [key isEqualToString:currentKey] ? [NSString stringWithFormat:@"✓ %@", name] : name;
-        [selector addAction:[UIAlertAction actionWithTitle:title style:style handler:^(UIAlertAction *action) {
+        [selector addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             setPrefObject(@"video.renderer", key);
             [self refreshDashboard];
         }]];
