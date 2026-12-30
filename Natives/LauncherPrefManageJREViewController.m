@@ -104,48 +104,71 @@ static WFWorkflowProgressView* currentProgressView;
 
     [url startAccessingSecurityScopedResource];
     NSUInteger xzSize = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil].fileSize;
-
     NSProgress *totalProgress = [NSProgress progressWithTotalUnitCount:xzSize];
     NSProgress *fileProgress = [NSProgress progressWithTotalUnitCount:0];
     nav.progressViewMain.observedProgress = totalProgress;
     nav.progressViewSub.observedProgress = fileProgress;
 
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    NSString *runtimeRoot = [NSString stringWithFormat:@"%s/java_runtimes", getenv("AME_HOME")];
+    NSString *runtimeName = url.path.length > 7
+        ? [[url.path substringToIndex:url.path.length - 7] lastPathComponent]
+        : @"";
+    if (runtimeName.length == 0 || [runtimeName isEqualToString:@"."] || [runtimeName isEqualToString:@".."]) {
+        [url stopAccessingSecurityScopedResource];
+        [nav setInteractionEnabled:YES forDownloading:NO];
+        nav.progressViewMain.observedProgress = nil;
+        nav.progressViewSub.observedProgress = nil;
+        showDialog(localize(@"Error", nil), @"The selected runtime archive has an invalid filename.");
+        return;
+    }
 
-        NSString *outPath = [NSString stringWithFormat:@"%s/java_runtimes/%@", getenv("AME_HOME"),
-            [url.path substringToIndex:url.path.length-7].lastPathComponent];
-        NSString *error = [LauncherPrefManageJREViewController extractTarXZ:url.path
-        to:outPath progress:totalProgress fileProgress:fileProgress
-        fileCallback:^(NSString* name) {
-            NSString *completedSize = [NSByteCountFormatter stringFromByteCount:fileProgress.completedUnitCount countStyle:NSByteCountFormatterCountStyleMemory];
-            NSString *totalSize = [NSByteCountFormatter stringFromByteCount:fileProgress.totalUnitCount countStyle:NSByteCountFormatterCountStyleMemory];
-            nav.progressText.text = [NSString stringWithFormat:@"(%@ / %@) %@", completedSize, totalSize, name];
-            currentProgressView.fractionCompleted = totalProgress.fractionCompleted;
-        }];
+    NSString *outPath = [runtimeRoot stringByAppendingPathComponent:runtimeName];
+    NSString *stagingPath = [runtimeRoot stringByAppendingFormat:@"/.%@.incoming-%@", runtimeName, NSUUID.UUID.UUIDString];
+
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSString *extractError = [LauncherPrefManageJREViewController extractTarXZ:url.path
+            to:stagingPath
+            progress:totalProgress
+            fileProgress:fileProgress
+            fileCallback:^(NSString *name) {
+                NSString *completedSize = [NSByteCountFormatter stringFromByteCount:fileProgress.completedUnitCount countStyle:NSByteCountFormatterCountStyleMemory];
+                NSString *totalSize = [NSByteCountFormatter stringFromByteCount:fileProgress.totalUnitCount countStyle:NSByteCountFormatterCountStyleMemory];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    nav.progressText.text = [NSString stringWithFormat:@"(%@ / %@) %@", completedSize, totalSize, name ?: @""];
+                    currentProgressView.fractionCompleted = totalProgress.fractionCompleted;
+                });
+            }];
+
+        NSError *commitError = nil;
+        if (extractError.length == 0 && !totalProgress.cancelled) {
+            if (![self commitRuntimeFromStagingPath:stagingPath toFinalPath:outPath error:&commitError]) {
+                extractError = commitError.localizedDescription ?: @"Could not activate the imported runtime.";
+            }
+        } else {
+            [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
+        }
         [url stopAccessingSecurityScopedResource];
 
-        if (error) {
-            showDialog(localize(@"Error", nil), error);
-        }
-
         dispatch_async(dispatch_get_main_queue(), ^{
-            LauncherPrefManageJREViewController *vc = LauncherPrefManageJREViewController.currentInstance;
             currentProgressView = nil;
-
-            if ((error || totalProgress.cancelled) && vc.installingIndexPath) {
-                [vc removeRuntimeAtIndexPath:vc.installingIndexPath];
-            } else {
-                NSNumber *version = self.sortedJavaVersions[vc.installingIndexPath.section];
-                NSString *name = self.javaRuntimes[version][vc.installingIndexPath.row];
-                objc_setAssociatedObject(name, @"installing", @(NO), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (extractError.length == 0 && !totalProgress.cancelled) {
+                [self addRuntimePath:outPath markInternal:NO];
+            } else if (self.installingIndexPath != nil) {
+                [self removeRuntimeAtIndexPath:self.installingIndexPath];
             }
-            vc.installingIndexPath = nil;
-            [vc.tableView reloadData];
+            self.installingIndexPath = nil;
+            [self.tableView reloadData];
 
             [nav setInteractionEnabled:YES forDownloading:NO];
             nav.progressViewMain.observedProgress = nil;
             nav.progressViewSub.observedProgress = nil;
             nav.progressText.text = @"";
+
+            if (extractError.length > 0) {
+                showDialog(localize(@"Error", nil), extractError);
+            } else if (totalProgress.cancelled) {
+                showDialog(localize(@"Cancelled", nil), @"Runtime import was cancelled.");
+            }
         });
     });
 }
@@ -214,7 +237,7 @@ static WFWorkflowProgressView* currentProgressView;
 
     __weak typeof(self) weakSelf = self;
     [self.runtimeDownloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-        weakSelf.runtimeUnpackProgress.cancelled = YES;
+        [weakSelf.runtimeUnpackProgress cancel];
         [weakSelf.runtimeDownloadTask cancel];
     }]];
     [self presentViewController:self.runtimeDownloadAlert animated:YES completion:nil];
@@ -279,6 +302,30 @@ static WFWorkflowProgressView* currentProgressView;
         });
     }];
     [self.runtimeDownloadTask resume];
+}
+
+- (BOOL)commitRuntimeFromStagingPath:(NSString *)stagingPath
+                            toFinalPath:(NSString *)finalPath
+                                  error:(NSError **)error {
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    NSString *backupPath = [finalPath stringByAppendingFormat:@".backup-%@", NSUUID.UUID.UUIDString];
+    BOOL hadPreviousRuntime = [fileManager fileExistsAtPath:finalPath];
+
+    if (hadPreviousRuntime && ![fileManager moveItemAtPath:finalPath toPath:backupPath error:error]) {
+        return NO;
+    }
+
+    if (![fileManager moveItemAtPath:stagingPath toPath:finalPath error:error]) {
+        if (hadPreviousRuntime) {
+            NSError *restoreError = nil;
+            [fileManager moveItemAtPath:backupPath toPath:finalPath error:&restoreError];
+            if (restoreError) NSLog(@"[ZLauncher] Runtime rollback failed: %@", restoreError.localizedDescription);
+        }
+        return NO;
+    }
+
+    if (hadPreviousRuntime) [fileManager removeItemAtPath:backupPath error:nil];
+    return YES;
 }
 
 - (NSString *)installRuntimeArchiveAtPath:(NSString *)zipPath majorVersion:(NSInteger)majorVersion {
@@ -386,24 +433,10 @@ static WFWorkflowProgressView* currentProgressView;
     }
 
     NSError *commitError = nil;
-    NSString *backupPath = [finalPath stringByAppendingFormat:@".backup-%@", NSUUID.UUID.UUIDString];
-    BOOL hadPreviousRuntime = [fileManager fileExistsAtPath:finalPath];
-    if (hadPreviousRuntime && ![fileManager moveItemAtPath:finalPath toPath:backupPath error:&commitError]) {
-        [fileManager removeItemAtPath:stagingPath error:nil];
-        return commitError.localizedDescription ?: @"Could not preserve the previous runtime.";
-    }
-
-    if (![fileManager moveItemAtPath:stagingPath toPath:finalPath error:&commitError]) {
-        if (hadPreviousRuntime) {
-            NSError *restoreError = nil;
-            [fileManager moveItemAtPath:backupPath toPath:finalPath error:&restoreError];
-            if (restoreError) NSLog(@"[ZLauncher] Runtime rollback failed: %@", restoreError.localizedDescription);
-        }
+    if (![self commitRuntimeFromStagingPath:stagingPath toFinalPath:finalPath error:&commitError]) {
         [fileManager removeItemAtPath:stagingPath error:nil];
         return commitError.localizedDescription ?: @"Could not activate the downloaded Java runtime.";
     }
-
-    if (hadPreviousRuntime) [fileManager removeItemAtPath:backupPath error:nil];
     return nil;
 }
 
@@ -732,7 +765,9 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
         objc_setAssociatedObject(file, @"installing", @(markInstalling), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 
-    [self.javaRuntimes[majorVer] addObject:file];
+    if (![self.javaRuntimes[majorVer] containsObject:file]) {
+        [self.javaRuntimes[majorVer] addObject:file];
+    }
 }
 
 - (void)removeRuntimeAtIndexPath:(NSIndexPath *)indexPath {
@@ -797,15 +832,8 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
         return [NSString stringWithFormat:@"Wrong runtime platform: %@ (need Darwin)", dict[@"OS_NAME"]];
     }
 
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self.currentInstance addRuntimePath:path markInternal:NO];
-        [self.currentInstance.tableView reloadData];
-    });
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self.currentInstance.tableView scrollToRowAtIndexPath:self.currentInstance.installingIndexPath
-            atScrollPosition:UITableViewScrollPositionBottom animated:YES];
-    });
+    // Validation is deliberately side-effect free. Callers activate the runtime only
+    // after the complete archive has been extracted and the install folder is committed.
     return nil;
 }
 
