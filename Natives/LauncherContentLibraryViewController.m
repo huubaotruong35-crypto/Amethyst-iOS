@@ -21,6 +21,9 @@
 @property(nonatomic, strong) NSURLSessionDownloadTask *activeDownloadTask;
 @property(nonatomic, strong) UIAlertController *downloadAlert;
 @property(nonatomic, strong) UIBarButtonItem *accountButtonItem;
+@property(nonatomic, strong) UIBarButtonItem *installedContentButtonItem;
+@property(nonatomic, strong) NSMutableArray<NSDictionary *> *installedEntries;
+@property(nonatomic) BOOL showingInstalledContent;
 @property(nonatomic) NSUInteger searchGeneration;
 @property(nonatomic) BOOL isLoading;
 @property(nonatomic) BOOL cancelledByUser;
@@ -59,11 +62,17 @@
     LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
     self.navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
     self.accountButtonItem = [menu drawAccountButton];
-    self.navigationItem.rightBarButtonItem = self.accountButtonItem;
+    self.installedContentButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"archivebox"]
+                                                                        style:UIBarButtonItemStylePlain
+                                                                       target:self
+                                                                       action:@selector(toggleInstalledContent:)];
+    self.installedContentButtonItem.accessibilityLabel = @"Installed content";
+    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.installedContentButtonItem];
     self.navigationItem.leftItemsSupplementBackButton = YES;
 
     self.modrinth = [ModrinthAPI new];
     self.results = [NSMutableArray new];
+    self.installedEntries = [NSMutableArray new];
     self.projectType = @"mod";
 
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
@@ -127,7 +136,8 @@
     [super viewWillAppear:animated];
     UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
     LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
-    self.navigationItem.rightBarButtonItem = [menu drawAccountButton];
+    self.accountButtonItem = [menu drawAccountButton];
+    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.installedContentButtonItem];
 }
 
 - (void)changeContentType:(UISegmentedControl *)sender {
@@ -143,7 +153,9 @@
         default: self.projectType = @"mod"; break;
     }
 
-    self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search %@ on Modrinth",
+    self.searchController.searchBar.placeholder = self.showingInstalledContent
+        ? [NSString stringWithFormat:@"Search installed %@", self.projectType]
+        : [NSString stringWithFormat:@"Search %@ on Modrinth",
         sender.selectedSegmentIndex == 2 ? @"resource packs" :
         sender.selectedSegmentIndex == 3 ? @"shaders" : @"mods"];
     [self loadSearchResultsWithPreviousPage:NO];
@@ -223,11 +235,152 @@
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(runDebouncedSearch) object:nil];
-    [self performSelector:@selector(runDebouncedSearch) withObject:nil afterDelay:0.45];
+    if (self.showingInstalledContent) {
+        [self performSelector:@selector(reloadInstalledContent) withObject:nil afterDelay:0.15];
+    } else {
+        [self performSelector:@selector(runDebouncedSearch) withObject:nil afterDelay:0.45];
+    }
 }
 
 - (void)runDebouncedSearch {
-    [self loadSearchResultsWithPreviousPage:NO];
+    if (!self.showingInstalledContent) [self loadSearchResultsWithPreviousPage:NO];
+}
+
+- (void)toggleInstalledContent:(id)sender {
+    self.showingInstalledContent = !self.showingInstalledContent;
+    self.installedContentButtonItem.tintColor = self.showingInstalledContent ? self.view.tintColor : nil;
+
+    if (self.showingInstalledContent) {
+        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search installed %@", self.projectType];
+        self.navigationItem.prompt = [NSString stringWithFormat:@"Installed %@", self.targetFolderName];
+        [self reloadInstalledContent];
+    } else {
+        self.navigationItem.prompt = nil;
+        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search %@ on Modrinth",
+            [self.projectType isEqualToString:@"resourcepack"] ? @"resource packs" :
+            [self.projectType isEqualToString:@"shader"] ? @"shaders" : @"mods"];
+        [self.tableView reloadData];
+        [self loadSearchResultsWithPreviousPage:NO];
+    }
+}
+
+- (NSString *)installedContentDirectory {
+    NSString *gameDirectory = [self gameDirectoryForSelectedProfile];
+    if (gameDirectory.length == 0) return nil;
+    return [[gameDirectory stringByAppendingPathComponent:self.targetFolderName] stringByStandardizingPath];
+}
+
+- (void)reloadInstalledContent {
+    if (!self.showingInstalledContent) return;
+    NSString *directory = [self installedContentDirectory];
+    [self.installedEntries removeAllObjects];
+
+    NSError *error = nil;
+    NSArray<NSString *> *names = directory.length > 0
+        ? [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:&error]
+        : @[];
+    NSString *query = self.searchController.searchBar.text.lowercaseString ?: @"";
+
+    for (NSString *name in names) {
+        if (name.length == 0 || [name hasPrefix:@"."]) continue;
+        if (query.length > 0 && [name.lowercaseString rangeOfString:query].location == NSNotFound) continue;
+
+        NSString *path = [directory stringByAppendingPathComponent:name];
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+        if (attributes == nil) continue;
+
+        BOOL isDirectory = [attributes[NSFileType] isEqualToString:NSFileTypeDirectory];
+        [self.installedEntries addObject:@{
+            @"name": name,
+            @"path": path,
+            @"isDirectory": @(isDirectory),
+            @"size": attributes[NSFileSize] ?: @0,
+            @"disabled": @([name.lowercaseString hasSuffix:@".disabled"])
+        }];
+    }
+
+    [self.installedEntries sortUsingComparator:^NSComparisonResult(NSDictionary *left, NSDictionary *right) {
+        return [left[@"name"] localizedStandardCompare:right[@"name"]];
+    }];
+
+    [self.tableView reloadData];
+    [self updateEmptyState];
+    if (error && ![error.domain isEqualToString:NSCocoaErrorDomain] && self.viewIfLoaded.window) {
+        [self showError:error.localizedDescription];
+    }
+}
+
+- (void)showInstalledContentActionsForEntry:(NSDictionary *)entry {
+    NSString *name = entry[@"name"];
+    NSString *path = entry[@"path"];
+    NSString *directory = path.stringByDeletingLastPathComponent;
+    NSString *standardDirectory = directory.stringByStandardizingPath;
+    NSString *standardPath = path.stringByStandardizingPath;
+    NSString *prefix = [standardDirectory stringByAppendingString:@"/"];
+    if (![standardPath hasPrefix:prefix]) {
+        [self showError:@"The selected file is outside the current content folder."];
+        return;
+    }
+
+    BOOL disabled = [entry[@"disabled"] boolValue];
+    NSString *targetName = disabled
+        ? [name substringToIndex:name.length - @".disabled".length]
+        : [name stringByAppendingString:@".disabled"];
+    NSString *targetPath = [directory stringByAppendingPathComponent:targetName];
+
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:name
+        message:[NSString stringWithFormat:@"%@\n%@", disabled ? @"This item is disabled." : @"This item is installed.", directory]
+        preferredStyle:UIAlertControllerStyleActionSheet];
+
+    if ([[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileType] isEqualToString:NSFileTypeDirectory]) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Open folder in Files…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self exportInstalledEntryAtPath:path];
+        }]];
+    }
+
+    NSString *toggleTitle = disabled ? @"Enable" : @"Disable";
+    [sheet addAction:[UIAlertAction actionWithTitle:toggleTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if ([NSFileManager.defaultManager fileExistsAtPath:targetPath]) {
+            [self showError:@"A file with the target name already exists. Nothing was changed."];
+            return;
+        }
+        NSError *renameError = nil;
+        if (![NSFileManager.defaultManager moveItemAtPath:path toPath:targetPath error:&renameError]) {
+            [self showError:renameError.localizedDescription ?: @"Could not change this content file."];
+            return;
+        }
+        [self reloadInstalledContent];
+    }]];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        UIAlertController *confirm = [UIAlertController
+            alertControllerWithTitle:@"Delete installed content?"
+            message:[NSString stringWithFormat:@"%@ will be removed from this profile's %@ folder.", name, self.targetFolderName]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *confirmAction) {
+            NSError *deleteError = nil;
+            if (![NSFileManager.defaultManager removeItemAtPath:path error:&deleteError]) {
+                [self showError:deleteError.localizedDescription ?: @"Could not delete this item."];
+            } else {
+                [self reloadInstalledContent];
+            }
+        }]];
+        [self presentViewController:confirm animated:YES completion:nil];
+    }]];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                  self.view.bounds.size.height / 2.0, 1.0, 1.0);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)exportInstalledEntryAtPath:(NSString *)path {
+    NSURL *url = [NSURL fileURLWithPath:path];
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[url] asCopy:YES];
+    [self presentViewController:picker animated:YES completion:nil];
 }
 
 - (void)loadSearchResultsWithPreviousPage:(BOOL)previousPage {
@@ -272,7 +425,8 @@
 }
 
 - (void)updateEmptyState {
-    if (self.results.count > 0) {
+    if ((self.showingInstalledContent && self.installedEntries.count > 0) ||
+        (!self.showingInstalledContent && self.results.count > 0)) {
         self.tableView.backgroundView = nil;
         return;
     }
@@ -282,9 +436,9 @@
     message.numberOfLines = 0;
     message.textColor = UIColor.secondaryLabelColor;
     message.font = [UIFont systemFontOfSize:15.0];
-    message.text = self.isLoading
-        ? @"Searching Modrinth…"
-        : @"Search for a mod, resource pack or shader.";
+    message.text = self.showingInstalledContent
+        ? @"No installed content was found in this profile's folder."
+        : self.isLoading ? @"Searching Modrinth…" : @"Search for a mod, resource pack or shader.";
     self.tableView.backgroundView = message;
 }
 
@@ -293,10 +447,33 @@
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.results.count;
+    return self.showingInstalledContent ? self.installedEntries.count : self.results.count;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.showingInstalledContent) {
+        static NSString *installedIdentifier = @"ZInstalledContent";
+        UITableViewCell *installedCell = [tableView dequeueReusableCellWithIdentifier:installedIdentifier];
+        if (installedCell == nil) {
+            installedCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:installedIdentifier];
+            installedCell.textLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+            installedCell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            installedCell.detailTextLabel.numberOfLines = 2;
+            installedCell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+        NSDictionary *entry = self.installedEntries[indexPath.row];
+        NSString *name = entry[@"name"];
+        BOOL disabled = [entry[@"disabled"] boolValue];
+        BOOL isDirectory = [entry[@"isDirectory"] boolValue];
+        unsigned long long size = [entry[@"size"] unsignedLongLongValue];
+        installedCell.textLabel.text = disabled ? [name stringByDeletingPathExtension] : name;
+        installedCell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@",
+            disabled ? @"Disabled" : @"Enabled",
+            isDirectory ? @"Folder" : [NSByteCountFormatter stringFromByteCount:(long long)size countStyle:NSByteCountFormatterCountStyleFile]];
+        installedCell.imageView.image = [UIImage systemImageNamed:isDirectory ? @"folder" : (disabled ? @"pause.circle" : @"shippingbox")];
+        return installedCell;
+    }
+
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZLibraryItem"];
     if (cell == nil) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ZLibraryItem"];
@@ -328,6 +505,10 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (self.showingInstalledContent) {
+        [self showInstalledContentActionsForEntry:self.installedEntries[indexPath.row]];
+        return;
+    }
     NSMutableDictionary *item = self.results[indexPath.row];
     if ([item[@"versionDetailsLoaded"] boolValue]) {
         [self showVersionChoicesForProject:item];
