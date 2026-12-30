@@ -51,6 +51,9 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Keep the existing per-version JSON, library, client, and asset download pipeline.
 - [x] Add SHA-512/SHA-256/SHA-1 verification to the common download pipeline. Prefer the strongest publisher-supplied supported digest, while accepting legacy SHA-1 metadata.
 - [x] Retain a compatibility path for older Mojang/library entries with no digest: enforce HTTPS and check the exact advertised file size when available.
+- [x] Harden inherited-version JSON merging and malformed legacy library metadata handling to avoid missing-key crashes and unsafe artifact paths.
+- [x] Validate Mojang asset SHA-1 values and constrain library/asset install paths to the selected game directory.
+- [x] Avoid applying the known-incompatible compressed-class-pointer flag to Java 25 after reading the selected runtime's actual `release` metadata.
 - [ ] Test representative old-alpha, old-beta, release, snapshot, Forge, Fabric, and modern versions on-device.
 - [ ] Audit old loader installers and historical metadata edge cases; a version appearing in Mojang's manifest does not guarantee every mod loader or renderer supports it.
 
