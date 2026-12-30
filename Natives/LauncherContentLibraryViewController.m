@@ -369,6 +369,10 @@
         return NO;
     }
     if ([visited containsObject:visitKey]) return YES;
+    if (visited.count >= 128) {
+        if (errorMessage) *errorMessage = @"This dependency graph is too large to install safely (limit: 128 projects).";
+        return NO;
+    }
     [visited addObject:visitKey];
 
     NSArray *dependencies = [version[@"dependencies"] isKindOfClass:NSArray.class] ? version[@"dependencies"] : @[];
@@ -440,13 +444,39 @@
     }
     NSString *rawFilename = [file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"";
     NSString *filename = rawFilename.lastPathComponent;
-    if (filename.length == 0 || ![filename.pathExtension.lowercaseString isEqualToString:@"jar"]) {
+    if (filename.length == 0 || [filename isEqualToString:@"."] || [filename isEqualToString:@".."] ||
+        [filename rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        ![filename.pathExtension.lowercaseString isEqualToString:@"jar"]) {
         if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ is not a downloadable JAR mod.", title ?: filename];
         return NO;
     }
 
     NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
     NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
+
+    for (NSDictionary *plannedEntry in plan) {
+        if ([plannedEntry[@"targetPath"] isEqualToString:targetPath]) {
+            NSDictionary *plannedFile = plannedEntry[@"file"];
+            NSDictionary *plannedHashes = [plannedFile[@"hashes"] isKindOfClass:NSDictionary.class] ? plannedFile[@"hashes"] : @{};
+            BOOL sameContent = NO;
+            for (NSString *algorithm in @[@"sha512", @"sha256", @"sha1"]) {
+                NSString *incomingDigest = hashes[algorithm];
+                NSString *plannedDigest = plannedHashes[algorithm];
+                if ([incomingDigest isKindOfClass:NSString.class] && [plannedDigest isKindOfClass:NSString.class]) {
+                    if ([incomingDigest caseInsensitiveCompare:plannedDigest] != NSOrderedSame) {
+                        if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Two required dependencies use the same filename (%@) but publish different contents.", filename];
+                        return NO;
+                    }
+                    sameContent = YES;
+                    break;
+                }
+            }
+            if (sameContent) return YES;
+            if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Two required dependencies use the same filename (%@), but their contents cannot be safely identified as identical.", filename];
+            return NO;
+        }
+    }
+
     if ([NSFileManager.defaultManager fileExistsAtPath:targetPath] &&
         [self verifyDownloadedFileAtPath:targetPath hashes:hashes error:nil]) {
         return YES;
@@ -463,7 +493,13 @@
 - (void)prepareInstallPlanForFile:(NSDictionary *)file
                           project:(NSDictionary *)project
                           version:(NSDictionary *)version {
-    NSString *targetDirectory = [[self gameDirectoryForSelectedProfile] stringByAppendingPathComponent:@"mods"];
+    (void)file;
+    NSString *gameDirectory = [self gameDirectoryForSelectedProfile];
+    if (gameDirectory.length == 0) {
+        [self showError:@"The selected Minecraft profile has no valid game directory."];
+        return;
+    }
+    NSString *targetDirectory = [[gameDirectory stringByAppendingPathComponent:@"mods"] stringByStandardizingPath];
     NSMutableArray<NSDictionary *> *plan = [NSMutableArray new];
     NSMutableSet<NSString *> *visited = [NSMutableSet new];
     NSArray<NSString *> *gameVersions = [version[@"game_versions"] isKindOfClass:NSArray.class] ? version[@"game_versions"] : @[];
@@ -782,6 +818,13 @@
                             toPath:(NSString *)targetPath
                              error:(NSError **)error {
     NSFileManager *fileManager = NSFileManager.defaultManager;
+    NSString *parentDirectory = targetPath.stringByDeletingLastPathComponent;
+    NSError *directoryError = nil;
+    if (![fileManager createDirectoryAtPath:parentDirectory withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+        if (error) *error = directoryError;
+        return NO;
+    }
+
     NSString *backupPath = [targetPath stringByAppendingFormat:@".zlauncher-backup-%@", NSUUID.UUID.UUIDString];
     BOOL hasExistingFile = [fileManager fileExistsAtPath:targetPath];
 
