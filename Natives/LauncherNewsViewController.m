@@ -218,18 +218,18 @@
     libraryHeader.alignment = UIStackViewAlignmentCenter;
     libraryHeader.spacing = 9.0;
 
-    UILabel *libraryDescription = [self labelWithText:@"Modrinth and CurseForge search, modpacks, resource packs, shaders and saves are part of the next implementation stage."
+    UILabel *libraryDescription = [self labelWithText:@"Browse Modrinth mods, resource packs and shaders. Modpacks open the existing installer; CurseForge integration is still pending."
                                                   size:14.0
                                                 weight:UIFontWeightRegular
                                                  color:UIColor.secondaryLabelColor];
-    UILabel *libraryStatus = [self labelWithText:@"CONTENT LIBRARY IN DEVELOPMENT"
-                                             size:11.0
-                                           weight:UIFontWeightBold
-                                            color:[UIColor colorWithRed:0.66 green:0.43 blue:0.10 alpha:1.0]];
+    UIButton *browseLibraryButton = [self buttonWithTitle:@"Browse catalog"
+                                                   symbol:@"magnifyingglass"
+                                                  primary:NO
+                                                   action:@selector(openContentLibrary:)];
     UIStackView *libraryStack = [[UIStackView alloc] initWithArrangedSubviews:@[
         libraryHeader,
         libraryDescription,
-        libraryStatus
+        browseLibraryButton
     ]];
     libraryStack.axis = UILayoutConstraintAxisVertical;
     libraryStack.spacing = 11.0;
@@ -292,8 +292,12 @@
     [self selectSidebarItemAtIndex:1];
 }
 
-- (void)openSettings:(id)sender {
+- (void)openContentLibrary:(id)sender {
     [self selectSidebarItemAtIndex:2];
+}
+
+- (void)openSettings:(id)sender {
+    [self selectSidebarItemAtIndex:3];
 }
 
 - (void)openControls:(id)sender {
