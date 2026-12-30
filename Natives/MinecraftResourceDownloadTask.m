@@ -10,6 +10,15 @@
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
+static BOOL ZLPathIsInsideDirectory(NSString *path, NSString *directory) {
+    if (path.length == 0 || directory.length == 0) return NO;
+    NSString *root = directory.stringByStandardizingPath;
+    NSString *target = path.stringByStandardizingPath;
+    if ([root isEqualToString:@"/"]) return NO;
+    NSString *prefix = [root stringByAppendingString:@"/"];
+    return [target hasPrefix:prefix];
+}
+
 static NSDictionary<NSString *, NSString *> *ZLComputeFileDigests(NSString *path) {
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
     if (!handle) return nil;
@@ -325,32 +334,89 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 
 - (NSArray *)downloadClientLibraries {
     NSMutableArray *tasks = [NSMutableArray new];
-    for (NSDictionary *library in self.metadata[@"libraries"]) {
-        NSString *name = library[@"name"];
+    const char *gameDirectoryCString = getenv("GAME_DIR");
+    NSString *gameDirectory = gameDirectoryCString ? [NSString stringWithUTF8String:gameDirectoryCString] : @"";
+    if (gameDirectory.length == 0) {
+        [self finishDownloadWithErrorString:@"The Minecraft game directory is not available."];
+        return nil;
+    }
 
-        NSMutableDictionary *artifact = library[@"downloads"][@"artifact"];
-        if (artifact == nil && [name containsString:@":"]) {
-            NSLog(@"[MCDL] Unknown artifact object for %@, attempting to generate one", name);
-            artifact = [[NSMutableDictionary alloc] init];
-            NSString *prefix = library[@"url"] == nil ? @"https://libraries.minecraft.net/" : [library[@"url"] stringByReplacingOccurrencesOfString:@"http://" withString:@"https://"];
-            NSArray *libParts = [name componentsSeparatedByString:@":"];
-            artifact[@"path"] = [NSString stringWithFormat:@"%1$@/%2$@/%3$@/%2$@-%3$@.jar", [libParts[0] stringByReplacingOccurrencesOfString:@"." withString:@"/"], libParts[1], libParts[2]];
-            artifact[@"url"] = [NSString stringWithFormat:@"%@%@", prefix, artifact[@"path"]];
-            NSArray *checksums = [library[@"checksums"] isKindOfClass:NSArray.class] ? library[@"checksums"] : @[];
-            for (NSString *checksum in checksums) {
-                NSString *normalizedChecksum = ZLNormalizedExpectedDigest(checksum);
-                if (normalizedChecksum.length > 0) {
-                    artifact[normalizedChecksum.length == 128 ? @"sha512" :
-                             normalizedChecksum.length == 64 ? @"sha256" : @"sha1"] = normalizedChecksum;
-                    break;
-                }
-            }
+    NSArray *libraries = [self.metadata[@"libraries"] isKindOfClass:NSArray.class] ? self.metadata[@"libraries"] : @[];
+    for (id libraryValue in libraries) {
+        if (![libraryValue isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *library = libraryValue;
+        NSString *name = [library[@"name"] isKindOfClass:NSString.class] ? library[@"name"] : @"";
+        if ([library[@"skip"] boolValue]) {
+            NSLog(@"[MCDL] Skipped library %@", name);
+            continue;
         }
 
-        NSString *path = [NSString stringWithFormat:@"%s/libraries/%@", getenv("GAME_DIR"), artifact[@"path"]];
+        id artifactValue = [library[@"downloads"] isKindOfClass:NSDictionary.class]
+            ? library[@"downloads"][@"artifact"] : nil;
+        NSDictionary *artifact = [artifactValue isKindOfClass:NSDictionary.class] ? artifactValue : nil;
+
+        if (artifact == nil && [name containsString:@":"]) {
+            NSLog(@"[MCDL] Unknown artifact object for %@, attempting to generate one", name);
+            NSArray<NSString *> *libParts = [name componentsSeparatedByString:@":"];
+            if (libParts.count < 3 || libParts[0].length == 0 || libParts[1].length == 0 || libParts[2].length == 0) {
+                [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Invalid Maven coordinate for library %@.", name]];
+                return nil;
+            }
+
+            NSString *baseURL = [library[@"url"] isKindOfClass:NSString.class] && [library[@"url"] length] > 0
+                ? library[@"url"] : @"https://libraries.minecraft.net/";
+            baseURL = [baseURL stringByReplacingOccurrencesOfString:@"http://" withString:@"https://"];
+            if (![baseURL hasSuffix:@"/"]) baseURL = [baseURL stringByAppendingString:@"/"];
+
+            NSString *groupPath = [libParts[0] stringByReplacingOccurrencesOfString:@"." withString:@"/"];
+            NSString *artifactName = libParts[1];
+            NSString *version = libParts[2];
+            NSString *classifier = libParts.count > 3 ? libParts[3] : @"";
+            NSString *fileName = classifier.length > 0
+                ? [NSString stringWithFormat:@"%@-%@-%@.jar", artifactName, version, classifier]
+                : [NSString stringWithFormat:@"%@-%@.jar", artifactName, version];
+            NSString *relativePath = [NSString stringWithFormat:@"%@/%@/%@/%@", groupPath, artifactName, version, fileName];
+
+            NSMutableDictionary *generated = [@{
+                @"path": relativePath,
+                @"url": [baseURL stringByAppendingString:relativePath]
+            } mutableCopy];
+
+            NSArray *checksums = [library[@"checksums"] isKindOfClass:NSArray.class] ? library[@"checksums"] : @[];
+            NSString *preferredChecksum = nil;
+            for (NSUInteger digestLength in @[@128, @64, @40]) {
+                for (id checksum in checksums) {
+                    NSString *normalized = [checksum isKindOfClass:NSString.class] ? ZLNormalizedExpectedDigest(checksum) : nil;
+                    if (normalized.length == digestLength) {
+                        preferredChecksum = normalized;
+                        break;
+                    }
+                }
+                if (preferredChecksum.length > 0) break;
+            }
+            if (preferredChecksum.length > 0) {
+                generated[preferredChecksum.length == 128 ? @"sha512" :
+                          preferredChecksum.length == 64 ? @"sha256" : @"sha1"] = preferredChecksum;
+            }
+            artifact = generated;
+        }
+
+        NSString *relativePath = [artifact[@"path"] isKindOfClass:NSString.class] ? artifact[@"path"] : @"";
+        NSString *url = [artifact[@"url"] isKindOfClass:NSString.class] ? artifact[@"url"] : @"";
+        if (relativePath.length == 0 || url.length == 0) {
+            [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Library %@ has no valid artifact path or download URL.", name]];
+            return nil;
+        }
+
+        NSString *targetPath = [[gameDirectory stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"libraries/%@", relativePath]] stringByStandardizingPath];
+        if (!ZLPathIsInsideDirectory(targetPath, gameDirectory)) {
+            [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Library %@ contains an unsafe install path.", name]];
+            return nil;
+        }
+
         NSString *sha = nil;
-        NSArray<NSString *> *hashPreference = @[@"sha512", @"sha256", @"sha1"];
-        for (NSString *algorithm in hashPreference) {
+        for (NSString *algorithm in @[@"sha512", @"sha256", @"sha1"]) {
             id candidate = artifact[algorithm];
             if ([candidate isKindOfClass:NSString.class] && ZLNormalizedExpectedDigest(candidate)) {
                 sha = candidate;
@@ -358,13 +424,13 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
             }
         }
         NSUInteger size = [artifact[@"size"] unsignedLongLongValue];
-        NSString *url = artifact[@"url"];
-        if ([library[@"skip"] boolValue]) {
-            NSLog(@"[MDCL] Skipped library %@", name);
-            continue;
-        }
 
-        NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:name toPath:path success:nil];
+        NSURLSessionDownloadTask *task = [self createDownloadTask:url
+                                                            size:size
+                                                             sha:sha
+                                                         altName:name.length > 0 ? name : relativePath
+                                                           toPath:targetPath
+                                                         success:nil];
         if (task) {
             [tasks addObject:task];
         } else if (self.progress.cancelled) {
