@@ -299,7 +299,13 @@
 - (void)confirmInstallFile:(NSDictionary *)file
                    project:(NSDictionary *)project
                    version:(NSDictionary *)version {
-    NSString *filename = [file[@"filename"] lastPathComponent];
+    NSString *rawFilename = [file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"";
+    NSString *filename = rawFilename.lastPathComponent;
+    if (filename.length == 0 || [filename isEqualToString:@"."] || [filename isEqualToString:@".."] ||
+        [filename rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+        [self showError:@"The provider returned an unsafe filename. The file was not installed."];
+        return;
+    }
     NSString *extension = filename.pathExtension.lowercaseString;
     BOOL validFile = [self.projectType isEqualToString:@"mod"]
         ? [extension isEqualToString:@"jar"]
@@ -333,6 +339,54 @@
     [self presentViewController:confirmation animated:YES completion:nil];
 }
 
+- (NSString *)sha512ForFileAtPath:(NSString *)path {
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return nil;
+
+    CC_SHA512_CTX context;
+    CC_SHA512_Init(&context);
+    while (YES) {
+        @autoreleasepool {
+            NSData *chunk = [handle readDataOfLength:1024 * 1024];
+            if (chunk.length == 0) break;
+            CC_SHA512_Update(&context, chunk.bytes, (CC_LONG)chunk.length);
+        }
+    }
+    [handle closeFile];
+
+    unsigned char digest[CC_SHA512_DIGEST_LENGTH];
+    CC_SHA512_Final(digest, &context);
+    NSMutableString *result = [NSMutableString stringWithCapacity:CC_SHA512_DIGEST_LENGTH * 2];
+    for (NSUInteger index = 0; index < CC_SHA512_DIGEST_LENGTH; index++) {
+        [result appendFormat:@"%02x", digest[index]];
+    }
+    return result;
+}
+
+- (NSString *)sha256ForFileAtPath:(NSString *)path {
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return nil;
+
+    CC_SHA256_CTX context;
+    CC_SHA256_Init(&context);
+    while (YES) {
+        @autoreleasepool {
+            NSData *chunk = [handle readDataOfLength:1024 * 1024];
+            if (chunk.length == 0) break;
+            CC_SHA256_Update(&context, chunk.bytes, (CC_LONG)chunk.length);
+        }
+    }
+    [handle closeFile];
+
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(digest, &context);
+    NSMutableString *result = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (NSUInteger index = 0; index < CC_SHA256_DIGEST_LENGTH; index++) {
+        [result appendFormat:@"%02x", digest[index]];
+    }
+    return result;
+}
+
 - (NSString *)sha1ForFileAtPath:(NSString *)path {
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
     if (!handle) return nil;
@@ -355,6 +409,64 @@
         [result appendFormat:@"%02x", digest[index]];
     }
     return result;
+}
+
+// Verify every publisher-supplied digest we know how to check. Prefer modern
+// digests when available, but retain SHA-1 support for Mojang/legacy metadata.
+- (BOOL)verifyDownloadedFileAtPath:(NSString *)path
+                            hashes:(NSDictionary *)hashes
+                             error:(NSString **)errorMessage {
+    NSArray<NSString *> *algorithms = @[@"sha512", @"sha256", @"sha1"];
+    BOOL foundKnownDigest = NO;
+
+    for (NSString *algorithm in algorithms) {
+        id expectedValue = hashes[algorithm];
+        if (![expectedValue isKindOfClass:NSString.class] || [expectedValue length] == 0) continue;
+        foundKnownDigest = YES;
+
+        NSString *actual = nil;
+        if ([algorithm isEqualToString:@"sha512"]) actual = [self sha512ForFileAtPath:path];
+        else if ([algorithm isEqualToString:@"sha256"]) actual = [self sha256ForFileAtPath:path];
+        else actual = [self sha1ForFileAtPath:path];
+
+        if (actual.length == 0 || ![actual.lowercaseString isEqualToString:[expectedValue lowercaseString]]) {
+            if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ checksum did not match.", algorithm.uppercaseString];
+            return NO;
+        }
+    }
+
+    if (!foundKnownDigest && errorMessage) {
+        *errorMessage = @"The provider did not publish a supported SHA-512, SHA-256 or SHA-1 checksum.";
+    }
+    return foundKnownDigest;
+}
+
+- (BOOL)installDownloadedFileAtURL:(NSURL *)downloadURL
+                            toPath:(NSString *)targetPath
+                             error:(NSError **)error {
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    NSString *backupPath = [targetPath stringByAppendingFormat:@".zlauncher-backup-%@", NSUUID.UUID.UUIDString];
+    BOOL hasExistingFile = [fileManager fileExistsAtPath:targetPath];
+
+    if (hasExistingFile && ![fileManager moveItemAtPath:targetPath toPath:backupPath error:error]) {
+        return NO;
+    }
+
+    if (![fileManager moveItemAtURL:downloadURL toURL:[NSURL fileURLWithPath:targetPath] error:error]) {
+        if (hasExistingFile) {
+            NSError *restoreError = nil;
+            [fileManager moveItemAtPath:backupPath toPath:targetPath error:&restoreError];
+            if (restoreError) {
+                NSLog(@"[ZLauncher] Failed to restore previous content file: %@", restoreError.localizedDescription);
+            }
+        }
+        return NO;
+    }
+
+    if (hasExistingFile) {
+        [fileManager removeItemAtPath:backupPath error:nil];
+    }
+    return YES;
 }
 
 - (void)finishDownloadWithTitle:(NSString *)title message:(NSString *)message {
@@ -446,28 +558,18 @@
             return;
         }
 
-        NSString *expectedSHA = file[@"hashes"][@"sha1"];
-        if (expectedSHA.length > 0) {
-            NSString *actualSHA = [strongSelf sha1ForFileAtPath:location.path];
-            if (![actualSHA.lowercaseString isEqualToString:expectedSHA.lowercaseString]) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [strongSelf finishDownloadWithTitle:@"Verification failed"
-                                                 message:@"The downloaded file failed SHA-1 verification. It was not installed."];
-                });
-                return;
-            }
-        }
-
-        NSError *moveError = nil;
-        if ([NSFileManager.defaultManager fileExistsAtPath:targetPath] &&
-            ![NSFileManager.defaultManager removeItemAtPath:targetPath error:&moveError]) {
+        NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
+        NSString *verificationError = nil;
+        if (![strongSelf verifyDownloadedFileAtPath:location.path hashes:hashes error:&verificationError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                [strongSelf finishDownloadWithTitle:@"Install failed"
-                                             message:moveError.localizedDescription ?: @"Could not replace the existing file."];
+                [strongSelf finishDownloadWithTitle:@"Verification failed"
+                                             message:verificationError ?: @"The downloaded file could not be verified. It was not installed."];
             });
             return;
         }
-        if (![NSFileManager.defaultManager moveItemAtURL:location toURL:[NSURL fileURLWithPath:targetPath] error:&moveError]) {
+
+        NSError *moveError = nil;
+        if (![strongSelf installDownloadedFileAtURL:location toPath:targetPath error:&moveError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [strongSelf finishDownloadWithTitle:@"Install failed"
                                              message:moveError.localizedDescription ?: @"Could not move the downloaded file into the game folder."];
