@@ -280,6 +280,24 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     NSString *libjlipath8 = [NSString stringWithFormat:@"%@/lib/jli/libjli.dylib", javaHome]; // java 8
     NSString *libjlipath11 = [NSString stringWithFormat:@"%@/lib/libjli.dylib", javaHome]; // java 11+
     BOOL isJava8 = [fm fileExistsAtPath:libjlipath8];
+
+    // Determine the actual runtime major version from its release metadata.
+    // Folder names may be user-defined for imported runtimes.
+    NSString *runtimeReleasePath = [javaHome stringByAppendingPathComponent:@"release"];
+    NSString *runtimeRelease = [NSString stringWithContentsOfFile:runtimeReleasePath
+                                                          encoding:NSUTF8StringEncoding
+                                                             error:nil];
+    NSString *runtimeVersion = nil;
+    for (NSString *line in [runtimeRelease componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if (![line hasPrefix:@"JAVA_VERSION="]) continue;
+        runtimeVersion = [line substringFromIndex:@"JAVA_VERSION=".length];
+        if (runtimeVersion.length >= 2 && [runtimeVersion hasPrefix:@"\""] && [runtimeVersion hasSuffix:@"\""]) {
+            runtimeVersion = [runtimeVersion substringWithRange:NSMakeRange(1, runtimeVersion.length - 2)];
+        }
+        break;
+    }
+    BOOL isJava25 = [runtimeVersion hasPrefix:@"25."];
+
     setenv("INTERNAL_JLI_PATH", (isJava8 ? libjlipath8 : libjlipath11).UTF8String, 1);
     void* libjli = dlopen(getenv("INTERNAL_JLI_PATH"), RTLD_GLOBAL);
 
@@ -341,11 +359,11 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
     margv[++margc] = cacio_classpath.UTF8String;
 
-    // FIXME: the JVM arg is deprecated; and it is currently broken for Java 25
-    if (!getenv("JVM_KEEP_UseCompressedClassPointers") || !getEntitlementValue(@"com.apple.developer.kernel.extended-virtual-addressing")) {
-        // In jailed environment, where extended virtual addressing entitlement isn't
-        // present (for free dev account), allocating compressed space fails.
-        // FIXME: does extended VA allow allocating compressed class space?
+    // This compatibility flag is known to break Java 25. For older runtimes,
+    // keep the existing jailed-device fallback when extended VA is unavailable.
+    if (!isJava25 &&
+        (!getenv("JVM_KEEP_UseCompressedClassPointers") ||
+         !getEntitlementValue(@"com.apple.developer.kernel.extended-virtual-addressing"))) {
         margv[++margc] = "-XX:-UseCompressedClassPointers";
     }
 
