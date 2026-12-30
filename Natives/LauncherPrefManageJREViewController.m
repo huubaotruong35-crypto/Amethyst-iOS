@@ -11,6 +11,7 @@
 
 #include <dlfcn.h>
 #include <lzma.h>
+#include <sys/stat.h>
 #include <objc/runtime.h>
 
 // 0 is reserved for default pickers
@@ -893,7 +894,10 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
 
     TarHeader currFileHeader;
     NSString *currFileName;
+    NSString *currFilePath;
     NSOutputStream *currFileOut;
+    NSMutableDictionary<NSString *, NSNumber *> *directoryModes = [NSMutableDictionary new];
+    mode_t currFileMode = 0644;
     NSUInteger currFileOff, currFileSize;
 
     while (!progress.cancelled) {
@@ -930,6 +934,10 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                 } else if (currFileOff >= currFileSize) {
                     [currFileOut close];
                     currFileOut = nil;
+                    if (chmod(currFilePath.fileSystemRepresentation, currFileMode) != 0) {
+                        msg = [NSString stringWithFormat:@"Could not preserve runtime file permissions for %@.", currFileName];
+                        goto cleanup;
+                    }
                     if ([currFileName isEqualToString:@"release"]) {
                         msg = [LauncherPrefManageJREViewController validateRuntimeInfo:outPath];
                         if (msg) goto cleanup;
@@ -976,8 +984,11 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                     case '0':
                     case '\0': { // Regular file
                         currFileName = relativePath;
+                        currFilePath = absPath;
                         currFileOff = fileProgress.completedUnitCount = 0;
                         currFileSize = fileProgress.totalUnitCount = strtol(currFileHeader.size, NULL, 8);
+                        currFileMode = (mode_t)strtol(currFileHeader.mode, NULL, 8) & 0777;
+                        if (currFileMode == 0) currFileMode = 0644;
                         NSLog(@"[RuntimeUnpack] Extracting %@", currFileName);
                         dispatch_async(dispatch_get_main_queue(), ^{
                             fileCallback(currFileName);
@@ -1035,6 +1046,9 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                             msg = [NSString stringWithFormat:@"%@: %@", relativePath, error.localizedDescription];
                             goto cleanup;
                         }
+                        mode_t directoryMode = (mode_t)strtol(currFileHeader.mode, NULL, 8) & 0777;
+                        if (directoryMode == 0) directoryMode = 0755;
+                        directoryModes[absPath] = @(directoryMode);
                     } break;
                     default:
                         if (currFileHeader.typeflag != 'x' && currFileHeader.typeflag != 'g') {
@@ -1061,6 +1075,23 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
     }
 
 cleanup:
+    if (!msg && !progress.cancelled) {
+        NSArray<NSString *> *directories = [directoryModes.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *left, NSString *right) {
+            NSUInteger leftDepth = left.pathComponents.count;
+            NSUInteger rightDepth = right.pathComponents.count;
+            if (leftDepth > rightDepth) return NSOrderedDescending;
+            if (leftDepth < rightDepth) return NSOrderedAscending;
+            return NSOrderedSame;
+        }];
+        for (NSString *directoryPath in directories) {
+            mode_t directoryMode = (mode_t)[directoryModes[directoryPath] unsignedIntValue];
+            if (chmod(directoryPath.fileSystemRepresentation, directoryMode) != 0) {
+                msg = [NSString stringWithFormat:@"Could not preserve runtime directory permissions for %@.", directoryPath.lastPathComponent];
+                break;
+            }
+        }
+    }
+
     if (msg || progress.cancelled) {
         [NSFileManager.defaultManager removeItemAtPath:outPath error:nil];
     } else {
