@@ -154,10 +154,18 @@
     }
 
     self.searchController.searchBar.placeholder = self.showingInstalledContent
-        ? [NSString stringWithFormat:@"Search installed %@", self.projectType]
+        ? [NSString stringWithFormat:@"Search installed %@", self.targetFolderName]
         : [NSString stringWithFormat:@"Search %@ on Modrinth",
         sender.selectedSegmentIndex == 2 ? @"resource packs" :
         sender.selectedSegmentIndex == 3 ? @"shaders" : @"mods"];
+
+    self.gameVersionFilterButton.hidden = self.showingInstalledContent;
+    self.loaderFilterButton.hidden = self.showingInstalledContent;
+    if (self.showingInstalledContent) {
+        self.navigationItem.prompt = [NSString stringWithFormat:@"Installed %@", self.targetFolderName];
+        [self reloadInstalledContent];
+        return;
+    }
     [self loadSearchResultsWithPreviousPage:NO];
 }
 
@@ -251,10 +259,14 @@
     self.installedContentButtonItem.tintColor = self.showingInstalledContent ? self.view.tintColor : nil;
 
     if (self.showingInstalledContent) {
-        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search installed %@", self.projectType];
+        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search installed %@", self.targetFolderName];
         self.navigationItem.prompt = [NSString stringWithFormat:@"Installed %@", self.targetFolderName];
+        self.gameVersionFilterButton.hidden = YES;
+        self.loaderFilterButton.hidden = YES;
         [self reloadInstalledContent];
     } else {
+        self.gameVersionFilterButton.hidden = NO;
+        self.loaderFilterButton.hidden = NO;
         self.navigationItem.prompt = nil;
         self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search %@ on Modrinth",
             [self.projectType isEqualToString:@"resourcepack"] ? @"resource packs" :
