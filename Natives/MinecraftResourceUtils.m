@@ -11,36 +11,62 @@
 
 // Handle inheritsFrom
 + (void)processVersion:(NSMutableDictionary *)json inheritsFrom:(NSMutableDictionary *)inheritsFrom {
+    if (![json isKindOfClass:NSMutableDictionary.class] ||
+        ![inheritsFrom isKindOfClass:NSMutableDictionary.class]) {
+        return;
+    }
+
     [self insertSafety:inheritsFrom from:json arr:@[
         @"assetIndex", @"assets", @"id",
         @"inheritsFrom",
         @"mainClass", @"minecraftArguments",
         @"optifineLib", @"releaseTime", @"time", @"type"
     ]];
-    inheritsFrom[@"arguments"] = json[@"arguments"];
 
-    for (NSMutableDictionary *lib in json[@"libraries"]) {
-        NSString *libName = [lib[@"name"] substringToIndex:[lib[@"name"] rangeOfString:@":" options:NSBackwardsSearch].location];
-        int i;
-        for (i = 0; i < [inheritsFrom[@"libraries"] count]; i++) {
-            NSMutableDictionary *libAdded = inheritsFrom[@"libraries"][i];
-            NSString *libAddedName = [libAdded[@"name"] substringToIndex:[libAdded[@"name"] rangeOfString:@":" options:NSBackwardsSearch].location];
+    // A child version may omit arguments entirely. In that case retain the
+    // parent arguments instead of assigning nil into an NSMutableDictionary.
+    id childArguments = json[@"arguments"];
+    if ([childArguments isKindOfClass:NSDictionary.class]) {
+        inheritsFrom[@"arguments"] = childArguments;
+    }
 
-            if ([libAdded[@"name"] hasPrefix:libName]) {
-                inheritsFrom[@"libraries"][i] = lib;
-                i = -1;
+    NSMutableArray *parentLibraries = [inheritsFrom[@"libraries"] isKindOfClass:NSArray.class]
+        ? [inheritsFrom[@"libraries"] mutableCopy] : [NSMutableArray new];
+    NSArray *childLibraries = [json[@"libraries"] isKindOfClass:NSArray.class] ? json[@"libraries"] : @[];
+
+    for (id childLibrary in childLibraries) {
+        if (![childLibrary isKindOfClass:NSDictionary.class]) continue;
+        NSString *childName = [childLibrary[@"name"] isKindOfClass:NSString.class] ? childLibrary[@"name"] : @"";
+        if (childName.length == 0) continue;
+
+        NSRange childSeparator = [childName rangeOfString:@":" options:NSBackwardsSearch];
+        if (childSeparator.location == NSNotFound) {
+            // Preserve non-Maven entries without trying to slice with NSNotFound.
+            [parentLibraries addObject:childLibrary];
+            continue;
+        }
+        NSString *childIdentity = [childName substringToIndex:childSeparator.location];
+
+        BOOL replaced = NO;
+        for (NSUInteger index = 0; index < parentLibraries.count; index++) {
+            id parentLibrary = parentLibraries[index];
+            if (![parentLibrary isKindOfClass:NSDictionary.class]) continue;
+            NSString *parentName = [parentLibrary[@"name"] isKindOfClass:NSString.class] ? parentLibrary[@"name"] : @"";
+            NSRange parentSeparator = [parentName rangeOfString:@":" options:NSBackwardsSearch];
+            if (parentSeparator.location == NSNotFound) continue;
+            NSString *parentIdentity = [parentName substringToIndex:parentSeparator.location];
+
+            if ([parentIdentity isEqualToString:childIdentity]) {
+                parentLibraries[index] = childLibrary;
+                replaced = YES;
                 break;
             }
         }
-
-        if (i != -1) {
-            [inheritsFrom[@"libraries"] addObject:lib];
-        }
+        if (!replaced) [parentLibraries addObject:childLibrary];
     }
 
-    //inheritsFrom[@"inheritsFrom"] = nil;
+    inheritsFrom[@"libraries"] = parentLibraries;
 }
-
 + (void)insertSafety:(NSMutableDictionary *)targetVer from:(NSDictionary *)fromVer arr:(NSArray *)arr {
     for (NSString *key in arr) {
         if (([fromVer[key] isKindOfClass:NSString.class] && [fromVer[key] length] > 0) || targetVer[key] == nil) {
