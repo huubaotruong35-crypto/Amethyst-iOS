@@ -3,6 +3,7 @@
 #import "LauncherNavigationController.h"
 #import "LauncherNewsViewController.h"
 #import "LauncherPreferences.h"
+#import "LauncherPrefManageJREViewController.h"
 #import "PLProfiles.h"
 #import "utils.h"
 
@@ -11,6 +12,8 @@
 @property(nonatomic, strong) UILabel *installationNameLabel;
 @property(nonatomic, strong) UILabel *installationVersionLabel;
 @property(nonatomic, strong) UILabel *accountStatusLabel;
+@property(nonatomic, strong) UILabel *jitStatusLabel;
+@property(nonatomic, strong) UILabel *rendererStatusLabel;
 @end
 
 @implementation LauncherNewsViewController
@@ -235,7 +238,78 @@
     libraryStack.spacing = 11.0;
     [contentStack addArrangedSubview:[self cardWithContent:libraryStack]];
 
-    UILabel *runtimeNote = [self labelWithText:@"Z Launcher keeps the existing Java/JVM and native iOS game engine. The new interface is being built for iPhone and iPad."
+    UIImageView *graphicsIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"cpu.fill"]];
+    graphicsIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    graphicsIcon.tintColor = [UIColor colorWithRed:0.22 green:0.62 blue:0.60 alpha:1.0];
+    [NSLayoutConstraint activateConstraints:@[
+        [graphicsIcon.widthAnchor constraintEqualToConstant:22.0],
+        [graphicsIcon.heightAnchor constraintEqualToConstant:22.0]
+    ]];
+    UILabel *graphicsTitle = [self labelWithText:@"Graphics engines"
+                                            size:18.0
+                                          weight:UIFontWeightBold
+                                           color:UIColor.labelColor];
+    UIStackView *graphicsHeader = [[UIStackView alloc] initWithArrangedSubviews:@[graphicsIcon, graphicsTitle]];
+    graphicsHeader.axis = UILayoutConstraintAxisHorizontal;
+    graphicsHeader.alignment = UIStackViewAlignmentCenter;
+    graphicsHeader.spacing = 9.0;
+
+    self.rendererStatusLabel = [self labelWithText:@"Loading renderer options…"
+                                               size:14.0
+                                             weight:UIFontWeightRegular
+                                              color:UIColor.secondaryLabelColor];
+    UIButton *graphicsButton = [self buttonWithTitle:@"Configure graphics"
+                                               symbol:@"slider.horizontal.3"
+                                              primary:NO
+                                               action:@selector(openGraphicsSettings:)];
+    UIStackView *graphicsStack = [[UIStackView alloc] initWithArrangedSubviews:@[
+        graphicsHeader, self.rendererStatusLabel, graphicsButton
+    ]];
+    graphicsStack.axis = UILayoutConstraintAxisVertical;
+    graphicsStack.spacing = 11.0;
+    [contentStack addArrangedSubview:[self cardWithContent:graphicsStack]];
+
+    UIImageView *runtimeIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"speedometer"]];
+    runtimeIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    runtimeIcon.tintColor = [UIColor colorWithRed:0.25 green:0.58 blue:0.88 alpha:1.0];
+    [NSLayoutConstraint activateConstraints:@[
+        [runtimeIcon.widthAnchor constraintEqualToConstant:22.0],
+        [runtimeIcon.heightAnchor constraintEqualToConstant:22.0]
+    ]];
+    UILabel *runtimeTitle = [self labelWithText:@"Java & performance"
+                                           size:18.0
+                                         weight:UIFontWeightBold
+                                          color:UIColor.labelColor];
+    UIStackView *runtimeHeader = [[UIStackView alloc] initWithArrangedSubviews:@[runtimeIcon, runtimeTitle]];
+    runtimeHeader.axis = UILayoutConstraintAxisHorizontal;
+    runtimeHeader.alignment = UIStackViewAlignmentCenter;
+    runtimeHeader.spacing = 9.0;
+
+    self.jitStatusLabel = [self labelWithText:@"Checking JIT status…"
+                                          size:14.0
+                                        weight:UIFontWeightRegular
+                                         color:UIColor.secondaryLabelColor];
+    UILabel *javaDescription = [self labelWithText:@"Install and manage Java 8, 17, 21 and 25 runtimes for different Minecraft versions."
+                                                size:14.0
+                                              weight:UIFontWeightRegular
+                                               color:UIColor.secondaryLabelColor];
+    UIButton *javaButton = [self buttonWithTitle:@"Manage Java runtimes"
+                                          symbol:@"arrow.down.circle"
+                                         primary:NO
+                                          action:@selector(openJavaRuntimes:)];
+    UIButton *jitButton = [self buttonWithTitle:@"Enable / verify JIT"
+                                         symbol:@"bolt.fill"
+                                        primary:YES
+                                         action:@selector(enableJIT:)];
+    UIStackView *runtimeStack = [[UIStackView alloc] initWithArrangedSubviews:@[
+        runtimeHeader, javaDescription, self.jitStatusLabel, javaButton, jitButton
+    ]];
+    runtimeStack.axis = UILayoutConstraintAxisVertical;
+    runtimeStack.spacing = 11.0;
+    [contentStack addArrangedSubview:[self cardWithContent:runtimeStack]];
+
+    UILabel *runtimeNote = [self labelWithText:@"Native renderer libraries are included with the app build. iOS does not allow Z Launcher to download and load arbitrary renderer dylibs as plug-ins at runtime."
+
                                           size:12.0
                                         weight:UIFontWeightRegular
                                          color:UIColor.tertiaryLabelColor];
@@ -282,6 +356,19 @@
     self.accountStatusLabel.text = username.length > 0
         ? [NSString stringWithFormat:@"Signed in as %@", username]
         : @"No account selected yet";
+
+    self.jitStatusLabel.text = isJITEnabled(false)
+        ? @"JIT is enabled for this session. Minecraft can use the JIT runtime."
+        : @"JIT is not detected. A supported external JIT helper may be required on this iOS version.";
+
+    NSArray<NSString *> *rendererKeys = getRendererKeys(NO);
+    NSArray<NSString *> *rendererNames = getRendererNames(NO);
+    NSString *selectedRenderer = getPrefObject(@"video.renderer");
+    NSUInteger selectedIndex = [rendererKeys indexOfObject:selectedRenderer ?: @"auto"];
+    NSString *selectedName = selectedIndex != NSNotFound && selectedIndex < rendererNames.count
+        ? rendererNames[selectedIndex] : @"Automatic";
+    self.rendererStatusLabel.text = [NSString stringWithFormat:@"Selected: %@\nIncluded options: %@",
+        selectedName, [rendererNames componentsJoinedByString:@" · "]];
 }
 
 - (void)playSelectedInstallation:(id)sender {
@@ -302,6 +389,19 @@
 
 - (void)openControls:(id)sender {
     [(LauncherNavigationController *)self.navigationController performSelector:@selector(enterCustomControls)];
+}
+
+- (void)openJavaRuntimes:(id)sender {
+    LauncherPrefManageJREViewController *runtimeController = [[LauncherPrefManageJREViewController alloc] init];
+    [self.navigationController pushViewController:runtimeController animated:YES];
+}
+
+- (void)openGraphicsSettings:(id)sender {
+    [self selectSidebarItemAtIndex:3];
+}
+
+- (void)enableJIT:(id)sender {
+    [(LauncherNavigationController *)self.navigationController requestJITFromHome];
 }
 
 - (void)selectSidebarItemAtIndex:(NSUInteger)index {
