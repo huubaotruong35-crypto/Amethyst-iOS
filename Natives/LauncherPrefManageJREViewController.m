@@ -31,7 +31,9 @@ typedef struct {
     char unused2[12+8];
     char typeflag;
     char linkname[100];
-    char unused3[6+2+32+32+8+8+155+12];
+    char unused3[6+2+32+32+8+8];
+    char prefix[155];
+    char padding[12];
 } TarHeader;
 
 static WFWorkflowProgressView* currentProgressView;
@@ -930,7 +932,11 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
 
     lzma_ret ret = lzma_stream_decoder(&strm, UINT64_MAX, LZMA_CONCATENATED);
     if (ret != LZMA_OK) {
-        return [self lzmaErrorDescriptionForCode:ret];
+        NSString *error = [self lzmaErrorDescriptionForCode:ret];
+        lzma_end(&strm);
+        [inFile close];
+        [NSFileManager.defaultManager removeItemAtPath:outPath error:nil];
+        return error;
     }
 
     strm.next_in = NULL;
@@ -1006,10 +1012,17 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
                 }
 
                 size_t nameLength = strnlen(currFileHeader.name, sizeof(currFileHeader.name));
-                NSString *entryName = [[NSString alloc] initWithBytes:currFileHeader.name
+                size_t prefixLength = strnlen(currFileHeader.prefix, sizeof(currFileHeader.prefix));
+                NSString *namePart = [[NSString alloc] initWithBytes:currFileHeader.name
                                                                length:nameLength
                                                              encoding:NSUTF8StringEncoding];
-                if (entryName.length == 0) {
+                NSString *prefixPart = prefixLength > 0
+                    ? [[NSString alloc] initWithBytes:currFileHeader.prefix length:prefixLength encoding:NSUTF8StringEncoding]
+                    : @"";
+                NSString *entryName = prefixPart.length > 0
+                    ? [prefixPart stringByAppendingPathComponent:namePart ?: @""]
+                    : namePart;
+                if (entryName.length == 0 || namePart == nil || (prefixLength > 0 && prefixPart == nil)) {
                     msg = @"The runtime archive contains an invalid file name.";
                     goto cleanup;
                 }
@@ -1135,6 +1148,9 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
         }
 
         if (ret == LZMA_STREAM_END) {
+            if (currFileOut != nil || skippedMetadataBlocks > 0) {
+                msg = @"The runtime archive ended before a file or metadata entry was complete.";
+            }
             break;
         } else if (ret != LZMA_OK) {
             msg = [self lzmaErrorDescriptionForCode:ret];
