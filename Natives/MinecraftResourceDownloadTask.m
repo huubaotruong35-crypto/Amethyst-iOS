@@ -10,6 +10,59 @@
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
+static NSDictionary<NSString *, NSString *> *ZLComputeFileDigests(NSString *path) {
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return nil;
+
+    CC_SHA1_CTX sha1;
+    CC_SHA256_CTX sha256;
+    CC_SHA512_CTX sha512;
+    CC_SHA1_Init(&sha1);
+    CC_SHA256_Init(&sha256);
+    CC_SHA512_Init(&sha512);
+
+    BOOL readError = NO;
+    while (YES) {
+        @autoreleasepool {
+            NSData *chunk = [handle readDataOfLength:1024 * 1024];
+            if (chunk.length == 0) break;
+            CC_SHA1_Update(&sha1, chunk.bytes, (CC_LONG)chunk.length);
+            CC_SHA256_Update(&sha256, chunk.bytes, (CC_LONG)chunk.length);
+            CC_SHA512_Update(&sha512, chunk.bytes, (CC_LONG)chunk.length);
+        }
+        if (handle.readabilityHandler == nil && handle.fileDescriptor < 0) {
+            readError = YES;
+            break;
+        }
+    }
+    [handle closeFile];
+    if (readError) return nil;
+
+    unsigned char d1[CC_SHA1_DIGEST_LENGTH];
+    unsigned char d256[CC_SHA256_DIGEST_LENGTH];
+    unsigned char d512[CC_SHA512_DIGEST_LENGTH];
+    CC_SHA1_Final(d1, &sha1);
+    CC_SHA256_Final(d256, &sha256);
+    CC_SHA512_Final(d512, &sha512);
+
+    NSMutableString *s1 = [NSMutableString stringWithCapacity:CC_SHA1_DIGEST_LENGTH * 2];
+    NSMutableString *s256 = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    NSMutableString *s512 = [NSMutableString stringWithCapacity:CC_SHA512_DIGEST_LENGTH * 2];
+    for (NSUInteger i = 0; i < CC_SHA1_DIGEST_LENGTH; i++) [s1 appendFormat:@"%02x", d1[i]];
+    for (NSUInteger i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [s256 appendFormat:@"%02x", d256[i]];
+    for (NSUInteger i = 0; i < CC_SHA512_DIGEST_LENGTH; i++) [s512 appendFormat:@"%02x", d512[i]];
+    return @{@ "sha1": s1, @ "sha256": s256, @ "sha512": s512};
+}
+
+static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
+    NSString *normalized = digest.lowercaseString;
+    if (normalized.length == 0) return nil;
+    NSCharacterSet *hex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"];
+    if ([normalized rangeOfCharacterFromSet:hex.invertedSet].location != NSNotFound) return nil;
+    if (normalized.length != 40 && normalized.length != 64 && normalized.length != 128) return nil;
+    return normalized;
+}
+
 @interface MinecraftResourceDownloadTask ()
 @property AFURLSessionManager* manager;
 @end
@@ -29,10 +82,72 @@
 }
 
 // Add file to the queue
+- (BOOL)verifyFileAtPath:(NSString *)path expectedSize:(NSUInteger)expectedSize digest:(NSString *)expectedDigest {
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    unsigned long long actualSize = [attributes[NSFileSize] unsignedLongLongValue];
+    if (expectedSize > 0 && actualSize != expectedSize) {
+        NSLog(@"[MCDL] Size mismatch for %@ (expected %llu, got %llu)", path.lastPathComponent,
+              (unsigned long long)expectedSize, actualSize);
+        return NO;
+    }
+
+    NSString *normalizedDigest = ZLNormalizedExpectedDigest(expectedDigest ?: @"");
+    if (normalizedDigest.length == 0) {
+        if (expectedDigest.length > 0) {
+            NSLog(@"[MCDL] Ignoring an unsupported checksum format for %@", path.lastPathComponent);
+        } else {
+            NSLog(@"[MCDL] No publisher checksum was provided for %@; validating the published size only.", path.lastPathComponent);
+        }
+        return expectedSize == 0 || actualSize == expectedSize;
+    }
+
+    NSDictionary *digests = ZLComputeFileDigests(path);
+    NSString *algorithm = normalizedDigest.length == 128 ? @"sha512" :
+                          normalizedDigest.length == 64 ? @"sha256" : @"sha1";
+    NSString *actualDigest = digests[algorithm];
+    BOOL matches = [actualDigest isEqualToString:normalizedDigest];
+    if (!matches) {
+        NSLog(@"[MCDL] %@ mismatch for %@ (expected %@, got %@)", algorithm.uppercaseString,
+              path.lastPathComponent, normalizedDigest, actualDigest ?: @"unavailable");
+    } else if (getPrefBool(@"general.debug_logging")) {
+        NSLog(@"[MCDL] %@ verified for %@", algorithm.uppercaseString, path.lastPathComponent);
+    }
+    return matches;
+}
+
+- (BOOL)installDownloadedFileAtPath:(NSString *)downloadPath toPath:(NSString *)path error:(NSError **)error {
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    NSString *backupPath = [path stringByAppendingFormat:@".zlauncher-backup-%@", NSUUID.UUID.UUIDString];
+    BOOL hadExistingFile = [fileManager fileExistsAtPath:path];
+
+    if (hadExistingFile && ![fileManager moveItemAtPath:path toPath:backupPath error:error]) {
+        return NO;
+    }
+
+    if (![fileManager moveItemAtPath:downloadPath toPath:path error:error]) {
+        if (hadExistingFile) {
+            NSError *restoreError = nil;
+            [fileManager moveItemAtPath:backupPath toPath:path error:&restoreError];
+            if (restoreError) NSLog(@"[MCDL] Failed to restore previous file %@: %@", path, restoreError.localizedDescription);
+        }
+        return NO;
+    }
+
+    if (hadExistingFile) [fileManager removeItemAtPath:backupPath error:nil];
+    return YES;
+}
+
+// Add file to the queue. Downloads are staged beside the destination and only replace
+// the installed copy after the publisher's size/checksum metadata has been verified.
 - (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)())success {
+    NSURL *downloadURL = [NSURL URLWithString:url ?: @""];
+    if (!downloadURL || ![@[@"https"] containsObject:downloadURL.scheme.lowercaseString]) {
+        [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Invalid HTTPS download URL for %@", altName ?: path.lastPathComponent]];
+        return nil;
+    }
+
     BOOL fileExists = [NSFileManager.defaultManager fileExistsAtPath:path];
-    // logSuccess?
-    if (fileExists && [self checkSHA:sha forFile:path altName:altName]) {
+    if (fileExists && [self verifyFileAtPath:path expectedSize:size digest:sha]) {
         if (success) success();
         return nil;
     } else if (![self checkAccessWithDialog:YES]) {
@@ -40,7 +155,19 @@
     }
 
     NSString *name = altName ?: path.lastPathComponent;
-    NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
+    NSString *directory = path.stringByDeletingLastPathComponent;
+    NSError *directoryError = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:directory
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:&directoryError]) {
+        [self finishDownloadWithErrorString:directoryError.localizedDescription ?: @"Could not create the download directory."];
+        return nil;
+    }
+
+    NSString *stagingPath = [directory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".%@.zlauncher-download-%@", path.lastPathComponent, NSUUID.UUID.UUIDString]];
+    NSURLRequest *request = [NSURLRequest requestWithURL:downloadURL];
     __block NSProgress *progress;
     __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
     destination:^NSURL * _Nonnull(NSURL * _Nonnull targetPath, NSURLResponse * _Nonnull response) {
@@ -50,20 +177,44 @@
             [self addDownloadTaskToProgress:task size:response.expectedContentLength];
             [self.fileList addObject:name];
         }
-        [NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
-        return [NSURL fileURLWithPath:path];
+        [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
+        return [NSURL fileURLWithPath:stagingPath];
     } completionHandler:^(NSURLResponse * _Nonnull response, NSURL * _Nullable filePath, NSError * _Nullable error) {
         if (self.progress.cancelled) {
-            // Ignore any further errors
-        } else if (error != nil) {
-            [self finishDownloadWithError:error file:name];
-        } else if (![self checkSHA:sha forFile:path altName:altName]) {
-            [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to verify file %@: SHA1 mismatch", path.lastPathComponent]];
-        } else {
-            progress.totalUnitCount = progress.completedUnitCount;
-            if (success) success();
+            [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
+            return;
         }
+        if (error != nil) {
+            [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
+            [self finishDownloadWithError:error file:name];
+            return;
+        }
+        if (![response isKindOfClass:NSHTTPURLResponse.class] ||
+            ((NSHTTPURLResponse *)response).statusCode < 200 ||
+            ((NSHTTPURLResponse *)response).statusCode >= 300 ||
+            filePath == nil) {
+            NSInteger statusCode = [response isKindOfClass:NSHTTPURLResponse.class]
+                ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
+            [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Download failed for %@ (HTTP %ld).", name, (long)statusCode]];
+            return;
+        }
+
+        if (![self verifyFileAtPath:stagingPath expectedSize:size digest:sha]) {
+            [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
+            [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Integrity verification failed for %@. The installed copy was preserved.", name]];
+            return;
+        }
+
+        NSError *installError = nil;
+        if (![self installDownloadedFileAtPath:stagingPath toPath:path error:&installError]) {
+            [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
+            [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Could not safely install %@: %@", name, installError.localizedDescription ?: @"unknown file error"]];
+            return;
+        }
+
+        progress.totalUnitCount = progress.completedUnitCount;
+        if (success) success();
     }];
 
     if (size && task) {
