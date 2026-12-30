@@ -742,7 +742,6 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
             }
         }
         if ([selectedRuntime isEqualToString:runtimeName] ||
-            [selectedRuntime isEqualToString:@"internal"] ||
             selectedForLegacyProfile) {
             showDialog(localize(@"Error", nil), @"This Java runtime is selected by a Minecraft profile. Change that Java selection before deleting it.");
             return;
