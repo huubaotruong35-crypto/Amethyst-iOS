@@ -98,11 +98,14 @@
         [sizes addObject:selectedFile[@"size"] ?: @0];
 
         [versionDetails addObject:@{
+            @"id": version[@"id"] ?: @"",
+            @"project_id": version[@"project_id"] ?: item[@"id"] ?: @"",
             @"name": version[@"name"] ?: @"Version",
             @"version_number": version[@"version_number"] ?: @"",
             @"game_versions": gameVersions,
             @"loaders": loaders,
             @"dependencies": version[@"dependencies"] ?: @[],
+            @"files": files,
             @"primaryFile": selectedFile
         }];
     }
