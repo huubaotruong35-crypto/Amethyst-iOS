@@ -317,14 +317,17 @@
     NSString *targetDirectory = [baseDirectory stringByAppendingPathComponent:[self targetFolderName]];
     NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
 
+    BOOL fileAlreadyExists = [NSFileManager.defaultManager fileExistsAtPath:targetPath];
+    NSString *confirmationTitle = fileAlreadyExists ? @"Replace existing file?" : @"Install this file?";
+    NSString *confirmationMessage = [NSString stringWithFormat:@"%@\n\nDestination: %@",
+        filename, targetDirectory];
     UIAlertController *confirmation = [UIAlertController
-        alertControllerWithTitle:@"Install this file?"
-        message:[NSString stringWithFormat:@"%@\n\nDestination: %@",
-            filename, targetDirectory]
+        alertControllerWithTitle:confirmationTitle
+        message:confirmationMessage
         preferredStyle:UIAlertControllerStyleAlert];
 
     [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [confirmation addAction:[UIAlertAction actionWithTitle:@"Install" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [confirmation addAction:[UIAlertAction actionWithTitle:fileAlreadyExists ? @"Replace" : @"Install" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [self beginDownloadFile:file toPath:targetPath project:project];
     }]];
     [self presentViewController:confirmation animated:YES completion:nil];
@@ -399,6 +402,35 @@
                 if (!(strongSelf.cancelledByUser || error.code == NSURLErrorCancelled)) {
                     [strongSelf showError:error.localizedDescription ?: @"The download failed."];
                 }
+            });
+            return;
+        }
+
+        if (![response isKindOfClass:NSHTTPURLResponse.class] ||
+            ((NSHTTPURLResponse *)response).statusCode < 200 ||
+            ((NSHTTPURLResponse *)response).statusCode >= 300 ||
+            location == nil) {
+            NSInteger statusCode = [response isKindOfClass:NSHTTPURLResponse.class]
+                ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [strongSelf.downloadAlert dismissViewControllerAnimated:YES completion:nil];
+                strongSelf.downloadAlert = nil;
+                strongSelf.activeDownloadTask = nil;
+                [strongSelf showError:[NSString stringWithFormat:@"The file server returned HTTP %ld.", (long)statusCode]];
+            });
+            return;
+        }
+
+        NSNumber *expectedSize = file[@"size"];
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:location.path error:nil];
+        NSNumber *actualSize = attributes[NSFileSize];
+        if (expectedSize.unsignedLongLongValue > 0 &&
+            actualSize.unsignedLongLongValue != expectedSize.unsignedLongLongValue) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [strongSelf.downloadAlert dismissViewControllerAnimated:YES completion:nil];
+                strongSelf.downloadAlert = nil;
+                strongSelf.activeDownloadTask = nil;
+                [strongSelf showError:@"The downloaded file size did not match the provider metadata."];
             });
             return;
         }
