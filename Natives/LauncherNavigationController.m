@@ -425,54 +425,100 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 - (void)invokeAfterJITEnabled:(void(^)(void))handler {
     localVersionList = remoteVersionList = nil;
     BOOL hasTrollStoreJIT = getEntitlementValue(@"jb.pmap_cs.custom_trust");
-    BOOL isLiveContainer = getenv("LC_HOME_PATH") != NULL;
 
     if (isJITEnabled(false)) {
         [ALTServerManager.sharedManager stopDiscovering];
-        handler();
+        if (handler) handler();
         return;
     } else if (hasTrollStoreJIT) {
         NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"apple-magnifier://enable-jit?bundle-id=%@", NSBundle.mainBundle.bundleIdentifier]];
         [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
-        // Do not return, wait for TrollStore to enable JIT and jump back
     } else if (getPrefBool(@"debug.debug_skip_wait_jit")) {
-        NSLog(@"Debug option skipped waiting for JIT. Java might not work.");
-        handler();
+        NSLog(@"[JIT] Developer option skipped waiting for JIT. Java may fail to start.");
+        if (handler) handler();
         return;
     } else if (@available(iOS 17.4, *)) {
         NSString *scriptDataString = @"";
-        if(DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM)) {
+        if (DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM)) {
             NSData *scriptData = [NSData dataWithContentsOfFile:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"UniversalJIT26.js"]];
-            scriptDataString = [@"&script-data=" stringByAppendingString:[scriptData base64EncodedStringWithOptions:0]];
+            if (scriptData.length > 0) {
+                scriptDataString = [@"&script-data=" stringByAppendingString:[scriptData base64EncodedStringWithOptions:0]];
+            }
         }
-        [UIApplication.sharedApplication openURL:[NSURL URLWithString:[NSString stringWithFormat:@"stikjit://enable-jit?bundle-id=%@&pid=%d%@", NSBundle.mainBundle.bundleIdentifier, getpid(), scriptDataString]] options:@{} completionHandler:nil];
+        NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"stikjit://enable-jit?bundle-id=%@&pid=%d%@",
+            NSBundle.mainBundle.bundleIdentifier, getpid(), scriptDataString]];
+        [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
     } else {
-        // Assuming 16.7-17.3.1. SideStore still lacks this URL scheme at the time of writing, so it only jumps to SideStore.
-        [UIApplication.sharedApplication openURL:[NSURL URLWithString:[NSString stringWithFormat:@"sidestore://sidejit-enable?pid=%d", getpid()]] options:@{} completionHandler:nil];
+        NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"sidestore://sidejit-enable?pid=%d", getpid()]];
+        [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
     }
 
     self.progressText.text = localize(@"launcher.wait_jit.title", nil);
-
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:localize(@"launcher.wait_jit.title", nil)
-        message:hasTrollStoreJIT ? localize(@"launcher.wait_jit_trollstore.message", nil) : localize(@"launcher.wait_jit.message", nil)
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:localize(@"launcher.wait_jit.title", nil)
+        message:hasTrollStoreJIT
+            ? localize(@"launcher.wait_jit_trollstore.message", nil)
+            : localize(@"launcher.wait_jit.message", nil)
         preferredStyle:UIAlertControllerStyleAlert];
-/* TODO:
-    UIAlertAction *cancel = [UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:^{
-        
+
+    __block BOOL finished = NO;
+    __block dispatch_source_t jitTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    NSTimeInterval deadline = NSDate.timeIntervalSince1970 + 180.0;
+
+    UIAlertAction *cancel = [UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                                     style:UIAlertActionStyleCancel
+                                                   handler:^(UIAlertAction *action) {
+        if (!finished) {
+            finished = YES;
+            if (jitTimer) {
+                dispatch_source_cancel(jitTimer);
+                jitTimer = nil;
+            }
+            self.progressText.text = @"";
+        }
     }];
     [alert addAction:cancel];
-*/
     [self presentViewController:alert animated:YES completion:nil];
 
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        while (!isJITEnabled(false)) {
-            // Perform check for every 200ms
-            usleep(1000*200);
+    dispatch_source_set_timer(jitTimer, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),
+                              250 * NSEC_PER_MSEC, 40 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(jitTimer, ^{
+        if (finished) return;
+        if (isJITEnabled(false)) {
+            finished = YES;
+            dispatch_source_cancel(jitTimer);
+            jitTimer = nil;
+            self.progressText.text = @"";
+            [ALTServerManager.sharedManager stopDiscovering];
+            [alert dismissViewControllerAnimated:YES completion:^{
+                if (handler) handler();
+            }];
+        } else if (NSDate.timeIntervalSince1970 >= deadline) {
+            finished = YES;
+            dispatch_source_cancel(jitTimer);
+            jitTimer = nil;
+            self.progressText.text = @"";
+            alert.message = @"Z Launcher still cannot detect JIT. Enable it in your supported JIT helper, return to this app, then try again. JIT cannot be enabled by an ordinary iOS app on its own.";
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [alert dismissViewControllerAnimated:YES completion:handler];
-        });
     });
+    dispatch_resume(jitTimer);
+}
+
+- (void)requestJITFromHome {
+    __weak typeof(self) weakSelf = self;
+    [self invokeAfterJITEnabled:^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf fetchRemoteVersionList];
+        [strongSelf reloadProfileList];
+
+        UIAlertController *success = [UIAlertController
+            alertControllerWithTitle:@"JIT is ready"
+            message:@"JIT is active for this session. Z Launcher can now start the Minecraft runtime."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [success addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+        [strongSelf presentViewController:success animated:YES completion:nil];
+    }];
 }
 
 - (void)launchFromHome {
