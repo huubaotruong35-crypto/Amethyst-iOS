@@ -61,7 +61,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Required Modrinth dependency resolution, selecting compatible dependency versions and installing dependencies before the main mod.
 - [x] HTTPS-only file downloads, publisher checksum verification, filename/path checks, and safe replacement with rollback.
 - [x] Preserve Modrinth modpack support through the inherited installer.
-- [ ] Add installed-content management (enable/disable/remove) for mods, resource packs, and shaders.
+- [x] Add an installed-content manager for the selected profile's mods, resource packs, and shaders, with enable/disable by moving items outside the game's scanned folder, confirmed removal, and folder export through the iOS document picker.
 - [ ] Add richer project detail pages, release-channel sorting, favorites, retries, and download progress UI.
 - [ ] Improve modpack dependency resolution and profile isolation.
 - [ ] Add CurseForge support after its API key is configured securely and the API/download policy is validated.
