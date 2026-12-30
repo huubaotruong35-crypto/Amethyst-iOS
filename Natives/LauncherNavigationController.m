@@ -549,10 +549,29 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 - (void)launchFromHome {
+    // The Home screen does not display the legacy profile picker, so sync its
+    // selected profile/version state before handing off to the original launch flow.
+    [self reloadProfileList];
+
     id sender = self.buttonInstall ?: self.buttonInstallItem;
     if (sender == nil) {
+        showDialog(localize(@"Error", nil), @"The Play control is not available yet.");
         return;
     }
+
+    BOOL isEnabled = [sender isKindOfClass:UIButton.class]
+        ? [(UIButton *)sender isEnabled]
+        : [(UIBarButtonItem *)sender isEnabled];
+    if (!isEnabled) {
+        showDialog(localize(@"Please wait", nil), @"Z Launcher is still loading Minecraft's version list. Try Play again after the version list finishes loading.");
+        return;
+    }
+
+    if (self.versionTextField.text.length == 0 || PLProfiles.current.selectedProfileName.length == 0) {
+        showDialog(localize(@"Error", nil), @"No Minecraft profile is selected. Open Installations and create or select a profile first.");
+        return;
+    }
+
     [self performInstallOrShowDetails:sender];
 }
 
