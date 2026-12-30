@@ -103,13 +103,14 @@
         ? [json[@"libraries"] mutableCopy] : [NSMutableArray new];
     json[@"libraries"] = libraries;
 
-    for (id value in libraries) {
-        if (![value isKindOfClass:NSDictionary.class]) continue;
+    for (NSUInteger index = 0; index < libraries.count; index++) {
+        id value = libraries[index];
+        if (![value isKindOfClass:NSDictionary.class]) {
+            [libraries removeObjectAtIndex:index--];
+            continue;
+        }
         if (![value isKindOfClass:NSMutableDictionary.class]) {
-            NSUInteger index = [libraries indexOfObjectIdenticalTo:value];
-            if (index != NSNotFound) {
-                libraries[index] = [value mutableCopy];
-            }
+            libraries[index] = [value mutableCopy];
         }
     }
 
@@ -194,7 +195,9 @@
     if (![json[@"inheritsFrom"] isKindOfClass:NSString.class] || jvmArguments == nil) return;
 
     NSMutableArray *processedArguments = [NSMutableArray new];
-    json[@"arguments"][@"jvm_processed"] = processedArguments;
+    NSMutableDictionary *mutableArguments = [arguments mutableCopy];
+    mutableArguments[@"jvm_processed"] = processedArguments;
+    json[@"arguments"] = mutableArguments;
     NSDictionary *varArgMap = @{
         @"${classpath_separator}": @":",
         @"${library_directory}": [NSString stringWithFormat:@"%s/libraries", getenv("GAME_DIR") ?: ""],
