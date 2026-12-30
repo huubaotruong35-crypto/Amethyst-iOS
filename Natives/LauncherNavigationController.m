@@ -438,16 +438,32 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         if (handler) handler();
         return;
     } else if (@available(iOS 17.4, *)) {
-        NSString *scriptDataString = @"";
+        NSMutableArray<NSURLQueryItem *> *queryItems = [NSMutableArray new];
+        [queryItems addObject:[NSURLQueryItem queryItemWithName:@"bundle-id" value:NSBundle.mainBundle.bundleIdentifier]];
+        [queryItems addObject:[NSURLQueryItem queryItemWithName:@"pid" value:[NSString stringWithFormat:@"%d", getpid()]]];
+
         if (DeviceHasJITFlags(JIT_FLAG_HAS_TXM)) {
             NSData *scriptData = [NSData dataWithContentsOfFile:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"UniversalJIT26.js"]];
             if (scriptData.length > 0) {
-                scriptDataString = [@"&script-data=" stringByAppendingString:[scriptData base64EncodedStringWithOptions:0]];
+                NSString *base64Script = [scriptData base64EncodedStringWithOptions:0];
+                [queryItems addObject:[NSURLQueryItem queryItemWithName:@"script-data" value:base64Script]];
+            } else {
+                NSLog(@"[JIT] Universal JIT script is missing from the app bundle.");
             }
         }
-        NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"stikdebug://enable-jit?bundle-id=%@&pid=%d%@",
-            NSBundle.mainBundle.bundleIdentifier, getpid(), scriptDataString]];
-        [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
+
+        NSURLComponents *jitComponents = [NSURLComponents new];
+        jitComponents.scheme = @"stikdebug";
+        jitComponents.host = @"enable-jit";
+        jitComponents.queryItems = queryItems;
+        NSURL *jitURL = jitComponents.URL;
+        if (jitURL) {
+            [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:^(BOOL success) {
+                if (!success) NSLog(@"[JIT] StikDebug did not accept the launch request.");
+            }];
+        } else {
+            NSLog(@"[JIT] Could not construct the StikDebug URL.");
+        }
     } else {
         NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"sidestore://sidejit-enable?pid=%d", getpid()]];
         [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
