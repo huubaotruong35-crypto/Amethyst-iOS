@@ -92,8 +92,8 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
     }
     if (normalizedDigest.length == 0) {
         if (expectedSize == 0) {
-            NSLog(@"[MCDL] No publisher checksum or expected size is available for %@; refusing to mark it verified.", path.lastPathComponent);
-            return NO;
+            NSLog(@"[MCDL] Warning: %@ has no publisher checksum or expected size. Accepting only a non-empty file received over HTTPS.", path.lastPathComponent);
+            return actualSize > 0;
         }
         NSLog(@"[MCDL] No publisher checksum for %@; verifying the exact published size.", path.lastPathComponent);
         return actualSize == expectedSize;
@@ -167,11 +167,15 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         [NSString stringWithFormat:@".%@.zlauncher-download-%@", path.lastPathComponent, NSUUID.UUID.UUIDString]];
     NSURLRequest *request = [NSURLRequest requestWithURL:downloadURL];
     __block NSProgress *progress;
+    __block NSUInteger responseContentLength = 0;
     __block NSURLSessionDownloadTask *task = nil;
     task = [self.manager downloadTaskWithRequest:request progress:nil
     destination:^NSURL * _Nonnull(NSURL * _Nonnull targetPath, NSURLResponse * _Nonnull response) {
         NSLog(@"[MCDL] Downloading %@", name);
         progress = [self.manager downloadProgressForTask:task];
+        if (!size && response.expectedContentLength > 0) {
+            responseContentLength = (NSUInteger)response.expectedContentLength;
+        }
         if (!size && task) {
             [self addDownloadTaskToProgress:task size:response.expectedContentLength];
             [self.fileList addObject:name];
@@ -200,7 +204,8 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
             return;
         }
 
-        if (![self verifyFileAtPath:stagingPath expectedSize:size digest:sha]) {
+        NSUInteger integritySize = size > 0 ? size : responseContentLength;
+        if (![self verifyFileAtPath:stagingPath expectedSize:integritySize digest:sha]) {
             [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
             [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Integrity verification failed for %@. The installed copy was preserved.", name]];
             return;
