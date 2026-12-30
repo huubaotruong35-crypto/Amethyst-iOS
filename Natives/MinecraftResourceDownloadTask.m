@@ -86,13 +86,17 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
     }
 
     NSString *normalizedDigest = ZLNormalizedExpectedDigest(expectedDigest ?: @"");
+    if (expectedDigest.length > 0 && normalizedDigest.length == 0) {
+        NSLog(@"[MCDL] Rejecting an unsupported checksum format for %@", path.lastPathComponent);
+        return NO;
+    }
     if (normalizedDigest.length == 0) {
-        if (expectedDigest.length > 0) {
-            NSLog(@"[MCDL] Ignoring an unsupported checksum format for %@", path.lastPathComponent);
-        } else {
-            NSLog(@"[MCDL] No publisher checksum was provided for %@; validating the published size only.", path.lastPathComponent);
+        if (expectedSize == 0) {
+            NSLog(@"[MCDL] No publisher checksum or expected size is available for %@; refusing to mark it verified.", path.lastPathComponent);
+            return NO;
         }
-        return expectedSize == 0 || actualSize == expectedSize;
+        NSLog(@"[MCDL] No publisher checksum for %@; verifying the exact published size.", path.lastPathComponent);
+        return actualSize == expectedSize;
     }
 
     NSDictionary *digests = ZLComputeFileDigests(path);
@@ -163,7 +167,8 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         [NSString stringWithFormat:@".%@.zlauncher-download-%@", path.lastPathComponent, NSUUID.UUID.UUIDString]];
     NSURLRequest *request = [NSURLRequest requestWithURL:downloadURL];
     __block NSProgress *progress;
-    __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
+    __block NSURLSessionDownloadTask *task = nil;
+    task = [self.manager downloadTaskWithRequest:request progress:nil
     destination:^NSURL * _Nonnull(NSURL * _Nonnull targetPath, NSURLResponse * _Nonnull response) {
         NSLog(@"[MCDL] Downloading %@", name);
         progress = [self.manager downloadProgressForTask:task];
@@ -184,6 +189,7 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
             return;
         }
         if (![response isKindOfClass:NSHTTPURLResponse.class] ||
+            ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
             ((NSHTTPURLResponse *)response).statusCode < 200 ||
             ((NSHTTPURLResponse *)response).statusCode >= 300 ||
             filePath == nil) {
