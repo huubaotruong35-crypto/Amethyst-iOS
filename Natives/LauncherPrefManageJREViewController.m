@@ -257,6 +257,7 @@ static WFWorkflowProgressView* currentProgressView;
         }
 
         if (![response isKindOfClass:NSHTTPURLResponse.class] ||
+            ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
             ((NSHTTPURLResponse *)response).statusCode < 200 ||
             ((NSHTTPURLResponse *)response).statusCode >= 300 ||
             location == nil) {
@@ -271,6 +272,17 @@ static WFWorkflowProgressView* currentProgressView;
 
         NSString *zipPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
             [NSString stringWithFormat:@"zlauncher-java-%ld-%@.zip", (long)majorVersion, NSUUID.UUID.UUIDString]];
+        NSDictionary *downloadAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:location.path error:nil];
+        unsigned long long downloadedSize = [downloadAttributes[NSFileSize] unsignedLongLongValue];
+        long long expectedSize = response.expectedContentLength;
+        if (downloadedSize == 0 || (expectedSize > 0 && downloadedSize != (unsigned long long)expectedSize)) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [strongSelf finishRuntimeDownloadWithTitle:@"Runtime download failed"
+                                                    message:@"The downloaded runtime archive is empty or its size does not match the HTTP response."];
+            });
+            return;
+        }
+
         NSError *copyError = nil;
         if (![NSFileManager.defaultManager copyItemAtURL:location toURL:[NSURL fileURLWithPath:zipPath] error:&copyError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -381,6 +393,12 @@ static WFWorkflowProgressView* currentProgressView;
     if (tarXZPath.length == 0) {
         [fileManager removeItemAtPath:unpackDirectory error:nil];
         return @"No compatible iOS ARM64 runtime archive was found inside the ZIP.";
+    }
+    NSDictionary *tarAttributes = [fileManager attributesOfItemAtPath:tarXZPath error:&fileError];
+    if (fileError || ![tarAttributes[NSFileType] isEqualToString:NSFileTypeRegular] ||
+        [tarAttributes[NSFileSize] unsignedLongLongValue] == 0) {
+        [fileManager removeItemAtPath:unpackDirectory error:nil];
+        return fileError.localizedDescription ?: @"The runtime package does not contain a valid regular TAR.XZ file.";
     }
 
     const char *home = getenv("AME_HOME");
