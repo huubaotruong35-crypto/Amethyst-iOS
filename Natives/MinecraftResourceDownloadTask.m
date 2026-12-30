@@ -444,27 +444,45 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 
 - (NSArray *)downloadClientAssets {
     NSMutableArray *tasks = [NSMutableArray new];
-    NSDictionary *assets = self.metadata[@"assetIndexObj"];
-    if (!assets) {
-        return @[];
-    }
-    for (NSString *name in assets[@"objects"]) {
-        NSDictionary *object = assets[@"objects"][name];
-        NSString *hash = object[@"hash"];
-        NSString *pathname = [NSString stringWithFormat:@"%@/%@", [hash substringToIndex:2], hash];
-        NSUInteger size = [object[@"size"] unsignedLongLongValue];
+    NSDictionary *assets = [self.metadata[@"assetIndexObj"] isKindOfClass:NSDictionary.class]
+        ? self.metadata[@"assetIndexObj"] : nil;
+    if (!assets) return @[];
 
-        NSString *path;
-        if ([assets[@"map_to_resources"] boolValue]) {
-            path = [NSString stringWithFormat:@"%s/resources/%@", getenv("GAME_DIR"), name];
-        } else {
-            path = [NSString stringWithFormat:@"%s/assets/objects/%@", getenv("GAME_DIR"), pathname];
+    const char *gameDirectoryCString = getenv("GAME_DIR");
+    NSString *gameDirectory = gameDirectoryCString ? [NSString stringWithUTF8String:gameDirectoryCString] : @"";
+    if (gameDirectory.length == 0) {
+        [self finishDownloadWithErrorString:@"The Minecraft game directory is not available for asset installation."];
+        return nil;
+    }
+
+    NSDictionary *objects = [assets[@"objects"] isKindOfClass:NSDictionary.class] ? assets[@"objects"] : @{};
+    BOOL mapToResources = [assets[@"map_to_resources"] respondsToSelector:@selector(boolValue)]
+        ? [assets[@"map_to_resources"] boolValue] : NO;
+
+    for (id nameValue in objects) {
+        if (![nameValue isKindOfClass:NSString.class]) continue;
+        NSString *name = nameValue;
+        NSDictionary *object = [objects[name] isKindOfClass:NSDictionary.class] ? objects[name] : nil;
+        NSString *hash = [object[@"hash"] isKindOfClass:NSString.class] ? object[@"hash"].lowercaseString : @"";
+        if (hash.length != 40 || ZLNormalizedExpectedDigest(hash) == nil) {
+            [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Asset %@ has an invalid SHA-1 hash.", name]];
+            return nil;
         }
 
-        /* Special case for 1.19+
-         * Since 1.19-pre1, setting the window icon on macOS invokes ObjC.
-         * However, if an IOException occurs, it won't try to set.
-         * We skip downloading the icon file to workaround this. */
+        NSString *pathname = [NSString stringWithFormat:@"%@/%@", [hash substringToIndex:2], hash];
+        NSString *relativePath = mapToResources
+            ? [NSString stringWithFormat:@"resources/%@", name]
+            : [NSString stringWithFormat:@"assets/objects/%@", pathname];
+        NSString *path = [[gameDirectory stringByAppendingPathComponent:relativePath] stringByStandardizingPath];
+        if (!ZLPathIsInsideDirectory(path, gameDirectory)) {
+            [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Asset %@ contains an unsafe install path.", name]];
+            return nil;
+        }
+
+        NSUInteger size = [object[@"size"] respondsToSelector:@selector(unsignedLongLongValue)]
+            ? [object[@"size"] unsignedLongLongValue] : 0;
+
+        /* Special case for 1.19+: avoid the macOS icon path that triggers Cocoa. */
         if ([name hasSuffix:@"/minecraft.icns"]) {
             [NSFileManager.defaultManager removeItemAtPath:path error:nil];
             continue;
