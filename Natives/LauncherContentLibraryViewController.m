@@ -927,6 +927,7 @@
 
         if (error != nil ||
             ![response isKindOfClass:NSHTTPURLResponse.class] ||
+            ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
             ((NSHTTPURLResponse *)response).statusCode < 200 ||
             ((NSHTTPURLResponse *)response).statusCode >= 300 ||
             location == nil) {
@@ -1223,6 +1224,7 @@
         }
 
         if (![response isKindOfClass:NSHTTPURLResponse.class] ||
+            ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
             ((NSHTTPURLResponse *)response).statusCode < 200 ||
             ((NSHTTPURLResponse *)response).statusCode >= 300 ||
             location == nil) {
