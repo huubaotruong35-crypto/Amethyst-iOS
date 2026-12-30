@@ -417,12 +417,19 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         }
 
         NSString *sha = nil;
+        NSDictionary<NSString *, NSNumber *> *digestLengths = @{
+            @"sha512": @128, @"sha256": @64, @"sha1": @40
+        };
         for (NSString *algorithm in @[@"sha512", @"sha256", @"sha1"]) {
             id candidate = artifact[algorithm];
-            if ([candidate isKindOfClass:NSString.class] && ZLNormalizedExpectedDigest(candidate)) {
-                sha = candidate;
-                break;
+            if (![candidate isKindOfClass:NSString.class] || [candidate length] == 0) continue;
+            NSString *normalized = ZLNormalizedExpectedDigest(candidate);
+            if (normalized == nil || normalized.length != digestLengths[algorithm].unsignedIntegerValue) {
+                [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Library %@ published an invalid %@ checksum.", name, algorithm.uppercaseString]];
+                return nil;
             }
+            sha = normalized;
+            break;
         }
         NSUInteger size = [artifact[@"size"] respondsToSelector:@selector(unsignedLongLongValue)]
             ? [artifact[@"size"] unsignedLongLongValue] : 0;
