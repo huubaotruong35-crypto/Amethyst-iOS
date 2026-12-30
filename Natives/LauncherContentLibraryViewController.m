@@ -25,6 +25,10 @@
 @property(nonatomic, copy) NSString *pendingInstallDirectory;
 @property(nonatomic) NSUInteger pendingInstallPlanIndex;
 @property(nonatomic) BOOL installingDependencyPlan;
+- (BOOL)isModrinthVersion:(NSDictionary *)candidate compatibleWithGameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders;
+- (NSDictionary *)primaryFileForModrinthVersion:(NSDictionary *)version;
+- (BOOL)appendModrinthVersionToInstallPlan:(NSDictionary *)version title:(NSString *)title gameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders targetDirectory:(NSString *)targetDirectory visited:(NSMutableSet<NSString *> *)visited plan:(NSMutableArray<NSDictionary *> *)plan errorMessage:(NSString **)errorMessage;
+- (void)downloadNextInstallPlanItem;
 @end
 
 @implementation LauncherContentLibraryViewController
@@ -434,7 +438,8 @@
         if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ has no downloadable file.", title ?: @"A dependency"];
         return NO;
     }
-    NSString *filename = [[file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"" lastPathComponent];
+    NSString *rawFilename = [file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"";
+    NSString *filename = rawFilename.lastPathComponent;
     if (filename.length == 0 || ![filename.pathExtension.lowercaseString isEqualToString:@"jar"]) {
         if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ is not a downloadable JAR mod.", title ?: filename];
         return NO;
