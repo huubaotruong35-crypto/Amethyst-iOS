@@ -1,4 +1,4 @@
-# Angel Aura Amethyst (iOS)
+# Z Launcher (iOS)
 [![Development build](https://github.com/AngelAuraMC/Amethyst-iOS/actions/workflows/development.yml/badge.svg?branch=main)](https://github.com/AngelAuraMC/Amethyst-iOS/actions/workflows/development.yml)
 [![Crowdin](https://badges.crowdin.net/angelauramc/localized.svg)](https://crowdin.com/project/angelauramc)
 [![Discord](https://img.shields.io/discord/724163890803638273.svg?label=&logo=discord&logoColor=ffffff&color=7389D8&labelColor=6A7EC2)](https://discord.gg/5ptqkyZxEy)
@@ -6,7 +6,9 @@
 
 
 ## Introduction
-Amethyst is a Minecraft: Java Edition launcher for Android, iOS, and iPadOS, based off of zhuowei's [Boardwalk](https://github.com/zhuowei/Boardwalk) project.
+Z Launcher is an independent, work-in-progress iOS fork based on [AngelAuraMC/Amethyst-iOS](https://github.com/AngelAuraMC/Amethyst-iOS), itself a Minecraft: Java Edition launcher based on zhuowei's [Boardwalk](https://github.com/zhuowei/Boardwalk) project. The original Java/JVM launcher engine and native iOS integration are retained while the interface and content library are being developed for Z Launcher.
+
+This fork is not an official Zalith Launcher build and is not affiliated with the Zalith Launcher project. Original Amethyst/PojavLauncher copyright and GPL-3.0 notices remain applicable.
 * Supports most versions of Minecraft: Java Edition, from the very first beta to the newest snapshots.
 * Supports Forge, Fabric, OptiFine, and Quilt for you to customize the experience with supported mods.
 * Includes customizable on-screen controls, keyboard and mouse support, and game controller support.
@@ -14,9 +16,9 @@ Amethyst is a Minecraft: Java Edition launcher for Android, iOS, and iPadOS, bas
 * Microsoft account and demo mode support for logging into Minecraft.
 * ...and much more!
 
-This repository contains the code for our iOS and iPadOS port of Amethyst. Looking for [Android?](https://github.com/AngelAuraMC/Amethyst-Android)
+This repository contains the iOS and iPadOS source for Z Launcher, built on the Amethyst iOS port. The original [Amethyst Android project](https://github.com/AngelAuraMC/Amethyst-Android) is separate.
 
-## Getting started with Amethyst
+## Getting started with Z Launcher
 The [Amethyst wiki](https://wiki.angelauramc.dev/wiki/getting_started/INSTALL.html#ios) has extensive documentation on how to install, set up, and play! For those who wish to install quickly, here's the basics:
 
 ### Requirements
