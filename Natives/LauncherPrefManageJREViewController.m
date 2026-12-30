@@ -1079,8 +1079,8 @@ cleanup:
         NSArray<NSString *> *directories = [directoryModes.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *left, NSString *right) {
             NSUInteger leftDepth = left.pathComponents.count;
             NSUInteger rightDepth = right.pathComponents.count;
-            if (leftDepth > rightDepth) return NSOrderedDescending;
-            if (leftDepth < rightDepth) return NSOrderedAscending;
+            if (leftDepth > rightDepth) return NSOrderedAscending;
+            if (leftDepth < rightDepth) return NSOrderedDescending;
             return NSOrderedSame;
         }];
         for (NSString *directoryPath in directories) {
