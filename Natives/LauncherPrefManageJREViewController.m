@@ -589,9 +589,13 @@ static WFWorkflowProgressView* currentProgressView;
     // Display size
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         unsigned long long folderSize = 0;
-        NSString *directory = [NSString stringWithFormat:@"%@/java_runtimes/%@",
-            isInternal ? NSBundle.mainBundle.bundlePath : @(getenv("AME_HOME")),
-            name];
+        NSString *runtimeBaseDirectory = NSBundle.mainBundle.bundlePath;
+        if (!isInternal) {
+            const char *home = getenv("AME_HOME");
+            runtimeBaseDirectory = home ? [NSString stringWithUTF8String:home] : @"";
+        }
+        NSString *directory = [[runtimeBaseDirectory stringByAppendingPathComponent:@"java_runtimes"]
+            stringByAppendingPathComponent:name];
         [NSFileManager.defaultManager nr_getAllocatedSize:&folderSize ofDirectoryAtURL:[NSURL fileURLWithPath:directory] error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
             NSIndexPath *currentIndexPath = [self.tableView indexPathForCell:cell];
