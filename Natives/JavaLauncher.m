@@ -397,7 +397,7 @@ static NSString *ZLValidateBundledSDL343Runtime(void) {
     if (![manifest[@"lwjglVersion"] isEqualToString:@"3.4.3"] ||
         ![manifest[@"sdlVersion"] isEqualToString:@"3.4.16"] ||
         ![manifest[@"moltenVKVersion"] isEqualToString:@"1.4.2"] ||
-        ![manifest[@"vulkanLibrary"] isEqualToString:@"Frameworks341/MoltenVK.framework/MoltenVK"]) {
+        ![manifest[@"vulkanLibrary"] isEqualToString:@"Frameworks/MoltenVK.framework/MoltenVK"]) {
         return @"The bundled SDL3 runtime manifest does not match the required LWJGL 3.4.3, SDL 3.4.16, and MoltenVK 1.4.2 combination.";
     }
 
@@ -408,7 +408,7 @@ static NSString *ZLValidateBundledSDL343Runtime(void) {
         @"Frameworks341/liblwjgl_opengl.dylib",
         @"Frameworks341/liblwjgl_stb.dylib",
         @"Frameworks341/liblwjgl_tinyfd.dylib",
-        @"Frameworks341/MoltenVK.framework/MoltenVK"
+        @"Frameworks/MoltenVK.framework/MoltenVK"
     ];
     NSFileManager *fileManager = NSFileManager.defaultManager;
     for (NSString *relativePath in requiredPaths) {
@@ -567,6 +567,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     NSString *gameDir;
     NSString *defaultJRETag;
     NSString *vulkanLibraryPath = nil;
+    NSString *sdlLibraryPath = nil;
     NSCAssert(launchTarget, @"Unexpected nil launchTarget");
     if ([launchTarget isKindOfClass:NSDictionary.class]) {
         // Get preferred Java version from current profile
@@ -606,7 +607,9 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         NSString *backendError = ZLWindowBackendPreflightError(windowBackend);
         if ([windowBackend[@"backend"] isEqualToString:@"SDL3"] && backendError.length == 0) {
             vulkanLibraryPath = [NSBundle.mainBundle.bundlePath
-                stringByAppendingPathComponent:@"Frameworks341/MoltenVK.framework/MoltenVK"];
+                stringByAppendingPathComponent:@"Frameworks/MoltenVK.framework/MoltenVK"];
+            sdlLibraryPath = [NSBundle.mainBundle.bundlePath
+                stringByAppendingPathComponent:@"Frameworks341/libSDL3.dylib"];
         }
         NSLog(@"[Graphics] Minecraft %@ | window backend=%@ | reason=%@ | LWJGL required=%@ | version JSON=%@",
               versionIdentifier ?: @"unknown",
@@ -727,7 +730,13 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
     margv[++margc] = "-Xms128M";
     margv[++margc] = [NSString stringWithFormat:@"-Xmx%dM", allocmem].UTF8String;
-    margv[++margc] = [NSString stringWithFormat:@"-Djava.library.path=%@/Frameworks", NSBundle.mainBundle.bundlePath].UTF8String;
+    NSString *frameworksPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks"];
+    NSString *versionedFrameworksPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks341"];
+    NSString *nativeLibrarySearchPath = vulkanLibraryPath.length > 0
+        ? [NSString stringWithFormat:@"%@:%@", versionedFrameworksPath, frameworksPath]
+        : frameworksPath;
+    margv[++margc] = [NSString stringWithFormat:@"-Djava.library.path=%@", nativeLibrarySearchPath].UTF8String;
+    margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.librarypath=%@", nativeLibrarySearchPath].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.dir=%@", gameDir].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.home=%s", getenv("AME_HOME")].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.timezone=%@", NSTimeZone.localTimeZone.name].UTF8String;
@@ -747,6 +756,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             return 1;
         }
         margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.vulkan.libname=%@", vulkanLibraryPath].UTF8String;
+        margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.sdl.libname=%@", sdlLibraryPath].UTF8String;
     }
     //margv[++margc] = "-Dorg.lwjgl.util.NoChecks=true";
     margv[++margc] = "-Dlog4j2.formatMsgNoLookups=true";
