@@ -38,10 +38,9 @@ jobs:
       - name: Install native build tools
         run: |
           set -euo pipefail
-          # The hosted macOS image already includes CMake. Only install GNU Make
-          # through Homebrew; use a pinned official ldid binary to avoid OpenSSL
-          # formula upgrades and host-specific symlink conflicts.
-          brew install make
+          # CMake is included in the hosted macOS image. Install GNU Make and
+          # Ninja for the Java/native build steps; keep ldid pinned separately.
+          brew install make ninja
           mkdir -p "$HOME/.local/bin"
           LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64"
           LDID_SHA256="d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6"
@@ -55,6 +54,7 @@ jobs:
           export PATH="$HOME/.local/bin:$(brew --prefix)/bin:$PATH"
           command -v gmake
           command -v cmake
+          command -v ninja
           command -v ldid
           cmake --version
           file "$HOME/.local/bin/ldid"
@@ -70,6 +70,7 @@ jobs:
           "$JAVA_HOME/bin/javac" -version
           gmake --version
           cmake --version
+          ninja --version
           ldid -h >/dev/null 2>&1 || true
           test -d "$(xcrun --sdk iphoneos --show-sdk-path)"
           test "$(uname -s)" = "Darwin"
