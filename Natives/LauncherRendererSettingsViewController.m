@@ -1,4 +1,5 @@
 #import "LauncherRendererSettingsViewController.h"
+#import <math.h>
 
 #import "LauncherPreferences.h"
 #import "PLProfiles.h"
@@ -111,7 +112,7 @@
                 },
                 @{
                     @"key": @"multidrawMode", @"title": @"MultiDraw strategy", @"type": @"choice",
-                    @"default": @4,
+                    @"default": @0,
                     @"choices": @[
                         @{@"title": @"Automatic", @"value": @0},
                         @{@"title": @"Prefer indirect", @"value": @1},
