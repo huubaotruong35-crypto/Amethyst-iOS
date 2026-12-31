@@ -1,5 +1,6 @@
 #import <CommonCrypto/CommonDigest.h>
 #import "LauncherContentLibraryViewController.h"
+#import "AFNetworking.h"
 #import "LauncherModrinthProjectViewController.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
@@ -30,6 +31,7 @@
 @property(nonatomic, strong) UIView *catalogHeader;
 @property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *favoriteProjects;
 @property(nonatomic) BOOL showingFavorites;
+@property(nonatomic) NSTimeInterval lastFavoriteRefreshTime;
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *installedEntries;
 @property(nonatomic) BOOL showingInstalledContent;
 @property(nonatomic) NSUInteger searchGeneration;
@@ -44,6 +46,7 @@
 - (void)saveFavoriteProjects;
 - (void)updateCatalogHeaderForCurrentMode;
 - (void)reloadFavoriteProjects;
+- (void)refreshFavoriteProjectMetadataIfNeeded;
 - (void)toggleFavoriteFromCell:(UIButton *)sender;
 - (void)openSortOptions:(id)sender;
 - (BOOL)isModrinthVersion:(NSDictionary *)candidate compatibleWithGameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders;
@@ -338,6 +341,7 @@
         self.navigationItem.prompt = @"Favorite Modrinth projects";
         self.searchController.searchBar.placeholder = @"Search saved favorites";
         [self reloadFavoriteProjects];
+        [self refreshFavoriteProjectMetadataIfNeeded];
     } else {
         self.navigationItem.prompt = nil;
         self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search %@ on Modrinth",
@@ -405,6 +409,79 @@
     [[NSUserDefaults standardUserDefaults] setObject:self.favoriteProjects ?: @[] forKey:@"ZLauncherFavoriteModrinthProjects"];
 }
 
+- (void)refreshFavoriteProjectMetadataIfNeeded {
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    if (self.favoriteProjects.count == 0 || now - self.lastFavoriteRefreshTime < 300.0) return;
+    self.lastFavoriteRefreshTime = now;
+
+    NSArray<NSDictionary *> *snapshot = [self.favoriteProjects copy];
+    NSMutableDictionary<NSString *, NSDictionary *> *updates = [NSMutableDictionary dictionary];
+    NSLock *lock = [NSLock new];
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_semaphore_t concurrencyLimit = dispatch_semaphore_create(3);
+
+    for (NSDictionary *savedProject in snapshot) {
+        NSString *projectID = savedProject[@"id"];
+        if (![projectID isKindOfClass:NSString.class] || projectID.length == 0) continue;
+
+        dispatch_group_enter(group);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            dispatch_semaphore_wait(concurrencyLimit, DISPATCH_TIME_FOREVER);
+            ModrinthAPI *api = [ModrinthAPI new];
+            NSDictionary *remote = [api getEndpoint:[NSString stringWithFormat:@"project/%@", projectID] params:nil];
+            NSError *requestError = api.lastError;
+
+            NSMutableDictionary *updated = [savedProject mutableCopy];
+            BOOL changed = NO;
+            if ([remote isKindOfClass:NSDictionary.class]) {
+                if ([remote[@"title"] isKindOfClass:NSString.class]) updated[@"title"] = remote[@"title"];
+                if ([remote[@"description"] isKindOfClass:NSString.class]) updated[@"description"] = remote[@"description"];
+                if ([remote[@"icon_url"] isKindOfClass:NSString.class]) updated[@"imageUrl"] = remote[@"icon_url"];
+                if ([remote[@"downloads"] isKindOfClass:NSNumber.class]) updated[@"downloads"] = remote[@"downloads"];
+                if ([remote[@"project_type"] isKindOfClass:NSString.class]) updated[@"projectType"] = remote[@"project_type"];
+                updated[@"isUnavailable"] = @NO;
+                updated[@"refreshedAt"] = @((long long)NSDate.date.timeIntervalSince1970);
+                changed = YES;
+            } else if (requestError != nil) {
+                NSHTTPURLResponse *response = requestError.userInfo[AFNetworkingOperationFailingURLResponseErrorKey];
+                if ([response isKindOfClass:NSHTTPURLResponse.class] && response.statusCode == 404) {
+                    updated[@"isUnavailable"] = @YES;
+                    updated[@"refreshedAt"] = @((long long)NSDate.date.timeIntervalSince1970);
+                    changed = YES;
+                }
+            }
+
+            if (changed) {
+                [lock lock];
+                updates[projectID] = updated;
+                [lock unlock];
+            }
+            dispatch_semaphore_signal(concurrencyLimit);
+            dispatch_group_leave(group);
+        });
+    }
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        LauncherContentLibraryViewController *strongSelf = weakSelf;
+        if (!strongSelf || updates.count == 0) return;
+
+        for (NSDictionary *updated in updates.allValues) {
+            NSString *projectID = updated[@"id"];
+            NSUInteger index = [strongSelf.favoriteProjects indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger idx, BOOL *stop) {
+                return [entry[@"id"] isEqualToString:projectID];
+            }];
+            // A user may have removed a favorite while its metadata was refreshing.
+            if (index != NSNotFound) {
+                [strongSelf.favoriteProjects replaceObjectAtIndex:index withObject:updated.mutableCopy];
+            }
+        }
+        [strongSelf saveFavoriteProjects];
+        if (strongSelf.showingFavorites) [strongSelf reloadFavoriteProjects];
+    });
+}
+
+
 - (BOOL)isFavoriteProjectID:(NSString *)projectID {
     if (projectID.length == 0) return NO;
     return [self.favoriteProjects filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"id == %@", projectID]].count > 0;
@@ -453,6 +530,7 @@
     for (NSDictionary *entry in sorted) {
         NSString *title = [entry[@"title"] description] ?: @"";
         NSString *description = [entry[@"description"] description] ?: @"";
+        if ([entry[@"isUnavailable"] boolValue]) description = @"This project is no longer available on Modrinth.";
         if (needle.length > 0 &&
             [title.lowercaseString rangeOfString:needle].location == NSNotFound &&
             [description.lowercaseString rangeOfString:needle].location == NSNotFound) continue;
@@ -705,8 +783,12 @@
     cell.textLabel.text = item[@"title"] ?: @"Untitled project";
     NSString *description = item[@"description"] ?: @"";
     NSNumber *downloads = item[@"downloads"] ?: @0;
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@ downloads",
-        description, [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle]];
+    if ([item[@"isUnavailable"] boolValue]) {
+        cell.detailTextLabel.text = @"Unavailable on Modrinth";
+    } else {
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@ downloads",
+            description, [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle]];
+    }
 
     UIImage *placeholder = [UIImage systemImageNamed:@"shippingbox"];
     [cell.imageView setImageWithURL:[NSURL URLWithString:item[@"imageUrl"] ?: @""]
@@ -743,6 +825,10 @@
     }
     if (indexPath.row >= self.results.count) return;
     NSMutableDictionary *item = self.results[indexPath.row];
+    if ([item[@"isUnavailable"] boolValue]) {
+        [self showError:@"This saved project is no longer available on Modrinth. Remove it with the star button or keep it as a reminder."];
+        return;
+    }
     if ([item[@"versionDetailsLoaded"] boolValue] && [item[@"projectDetailsLoaded"] boolValue]) {
         [self presentProjectDetails:item];
         return;

@@ -98,7 +98,8 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Add persistent Modrinth project favorites with saved metadata and favorite/unfavorite controls in catalog results.
 - [x] Add a dedicated favorites view with local text filtering and project-version selection through the existing Modrinth detail flow.
 - [x] Resolve installed mods/resource packs/shaders through the same validated per-installation game-data path used by the game runtime and world manager.
-- [ ] Add remote favorite refresh, deleted-project state, multi-platform favorites, and on-device regression tests.
+- [x] Refresh saved Modrinth project metadata from the API and mark projects returning HTTP 404 as unavailable without deleting the user's favorite.
+- [ ] Add multi-platform favorites and on-device regression tests.
 
 ## Remaining parity work
 
