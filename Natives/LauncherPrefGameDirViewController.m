@@ -8,6 +8,7 @@
 #import "utils.h"
 
 #include <errno.h>
+#include <string.h>
 #include <sys/stat.h>
 
 @interface LauncherPrefGameDirViewController ()<UITextFieldDelegate>
