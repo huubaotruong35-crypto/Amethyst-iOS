@@ -6,6 +6,7 @@
 #import "LauncherPrefManageJREViewController.h"
 #import "LauncherWorldManagerViewController.h"
 #import "LauncherFileManagerViewController.h"
+#import "LauncherServerManagerViewController.h"
 #import "ZLauncherGameDataUtils.h"
 #import "PLProfiles.h"
 #import "utils.h"
@@ -220,6 +221,12 @@
                                               action:@selector(openFileManager:)];
      [contentStack addArrangedSubview:filesButton];
 
+     UIButton *serversButton = [self buttonWithTitle:@"Multiplayer servers"
+                                               symbol:@"network"
+                                              primary:NO
+                                               action:@selector(openServerManager:)];
+     [contentStack addArrangedSubview:serversButton];
+
     UIImageView *libraryIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"]];
     libraryIcon.translatesAutoresizingMaskIntoConstraints = NO;
     libraryIcon.tintColor = [UIColor colorWithRed:0.48 green:0.38 blue:0.94 alpha:1.0];
@@ -420,6 +427,11 @@
         return;
     }
     LauncherFileManagerViewController *manager = [[LauncherFileManagerViewController alloc] initWithRootDirectory:directory currentDirectory:directory];
+    [self.navigationController pushViewController:manager animated:YES];
+}
+
+- (void)openServerManager:(id)sender {
+    LauncherServerManagerViewController *manager = [LauncherServerManagerViewController new];
     [self.navigationController pushViewController:manager animated:YES];
 }
 

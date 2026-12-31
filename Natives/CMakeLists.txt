@@ -151,6 +151,8 @@ add_executable(AngelAuraAmethyst
   LauncherWorldManagerViewController.m
   LauncherFileManagerViewController.m
   LauncherModrinthProjectViewController.m
+  LauncherServerManagerViewController.m
+  ZLauncherServerStatusPinger.m
   ZLauncherGameDataUtils.m
   LauncherPreferences.m
   LauncherPreferencesViewController.m
