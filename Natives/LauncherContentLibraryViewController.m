@@ -15,6 +15,8 @@
 @property(nonatomic, strong) UISegmentedControl *typeSelector;
 @property(nonatomic, strong) UIButton *gameVersionFilterButton;
 @property(nonatomic, strong) UIButton *loaderFilterButton;
+@property(nonatomic, strong) UIButton *sortButton;
+@property(nonatomic, copy) NSString *sortMode;
 @property(nonatomic, copy) NSString *gameVersionFilter;
 @property(nonatomic, copy) NSString *loaderFilter;
 @property(nonatomic, strong) ModrinthAPI *modrinth;
@@ -96,6 +98,7 @@
 
     self.gameVersionFilter = @"";
     self.loaderFilter = @"";
+    self.sortMode = @"relevance";
 
     self.typeSelector = [[UISegmentedControl alloc] initWithItems:@[@"Mods", @"Modpacks", @"Resource packs", @"Shaders"]];
     self.typeSelector.selectedSegmentIndex = 0;
@@ -109,7 +112,8 @@
 
     self.gameVersionFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.loaderFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    for (UIButton *filterButton in @[self.gameVersionFilterButton, self.loaderFilterButton]) {
+    self.sortButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    for (UIButton *filterButton in @[self.gameVersionFilterButton, self.loaderFilterButton, self.sortButton]) {
         filterButton.translatesAutoresizingMaskIntoConstraints = NO;
         filterButton.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
         filterButton.layer.cornerRadius = 10.0;
@@ -123,6 +127,7 @@
     }
     [self.gameVersionFilterButton addTarget:self action:@selector(openGameVersionFilter:) forControlEvents:UIControlEventTouchUpInside];
     [self.loaderFilterButton addTarget:self action:@selector(openLoaderFilter:) forControlEvents:UIControlEventTouchUpInside];
+    [self.sortButton addTarget:self action:@selector(openSortOptions:) forControlEvents:UIControlEventTouchUpInside];
     [NSLayoutConstraint activateConstraints:@[
         [self.typeSelector.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
         [self.typeSelector.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
@@ -135,9 +140,14 @@
         [self.loaderFilterButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
         [self.loaderFilterButton.topAnchor constraintEqualToAnchor:self.typeSelector.bottomAnchor constant:8.0],
         [self.gameVersionFilterButton.heightAnchor constraintEqualToConstant:40.0],
-        [self.loaderFilterButton.heightAnchor constraintEqualToConstant:40.0]
+        [self.loaderFilterButton.heightAnchor constraintEqualToConstant:40.0],
+        [self.sortButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
+        [self.sortButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
+        [self.sortButton.topAnchor constraintEqualToAnchor:self.gameVersionFilterButton.bottomAnchor constant:6.0],
+        [self.sortButton.heightAnchor constraintEqualToConstant:34.0]
     ]];
     [self updateFilterButtonTitles];
+    [self updateSortButtonTitle];
     self.tableView.tableHeaderView = header;
 
     [self updateEmptyState];
@@ -190,6 +200,47 @@
         : @"Loader: Any";
     [self.gameVersionFilterButton setTitle:versionTitle forState:UIControlStateNormal];
     [self.loaderFilterButton setTitle:loaderTitle forState:UIControlStateNormal];
+}
+
+- (void)updateSortButtonTitle {
+    NSDictionary *titles = @{
+        @"relevance": @"Relevance",
+        @"downloads": @"Most downloads",
+        @"follows": @"Most follows",
+        @"newest": @"Newest",
+        @"updated": @"Recently updated"
+    };
+    NSString *title = titles[self.sortMode] ?: @"Relevance";
+    [self.sortButton setTitle:[NSString stringWithFormat:@"Sort: %@", title] forState:UIControlStateNormal];
+}
+
+- (void)openSortOptions:(id)sender {
+    NSArray<NSDictionary *> *options = @[
+        @{@ "title": @"Relevance", @"value": @"relevance"},
+        @{@ "title": @"Most downloads", @"value": @"downloads"},
+        @{@ "title": @"Most follows", @"value": @"follows"},
+        @{@ "title": @"Newest", @"value": @"newest"},
+        @{@ "title": @"Recently updated", @"value": @"updated"}
+    ];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Sort projects"
+                                                                    message:@"Choose how Modrinth search results should be ordered."
+                                                             preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary *option in options) {
+        NSString *value = option[@"value"];
+        NSString *title = [value isEqualToString:self.sortMode]
+            ? [NSString stringWithFormat:@"✓ %@", option[@"title"]] : option[@"title"];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            self.sortMode = value;
+            [self updateSortButtonTitle];
+            if (!self.showingInstalledContent && !self.showingFavorites) {
+                [self loadSearchResultsWithPreviousPage:NO];
+            }
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.sortButton;
+    sheet.popoverPresentationController.sourceRect = self.sortButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)openGameVersionFilter:(id)sender {
@@ -318,9 +369,10 @@
     self.typeSelector.hidden = compact;
     self.gameVersionFilterButton.hidden = compact;
     self.loaderFilterButton.hidden = compact;
+    self.sortButton.hidden = compact;
 
     CGRect frame = self.catalogHeader.frame;
-    frame.size.height = compact ? 4.0 : 104.0;
+    frame.size.height = compact ? 4.0 : 146.0;
     self.catalogHeader.frame = frame;
     self.tableView.tableHeaderView = self.catalogHeader;
 }
@@ -552,7 +604,7 @@
     NSMutableDictionary *filters = [@{
         @"name": query,
         @"projectType": self.projectType ?: @"mod",
-        @"sort": @"relevance"
+        @"sort": self.sortMode ?: @"relevance"
     } mutableCopy];
     if (self.gameVersionFilter.length > 0) filters[@"mcVersion"] = self.gameVersionFilter;
     if (self.loaderFilter.length > 0) filters[@"loader"] = self.loaderFilter;
