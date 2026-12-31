@@ -1,5 +1,6 @@
 #import "LauncherRendererSettingsViewController.h"
 #import <math.h>
+#import <CoreFoundation/CoreFoundation.h>
 
 #import "LauncherPreferences.h"
 #import "ios_uikit_bridge.h"
@@ -13,7 +14,13 @@
 @property(nonatomic) NSString *configurationPath;
 @property(nonatomic) NSArray<NSDictionary *> *settingGroups;
 @property(nonatomic, copy) NSString *activeVersionID;
+- (BOOL)saveConfiguration;
 @end
+
+static BOOL ZLIsJSONBooleanValue(id value) {
+    if (![value isKindOfClass:NSNumber.class]) return NO;
+    return CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
+}
 
 @implementation LauncherRendererSettingsViewController
 
@@ -68,9 +75,13 @@
     }
 
     NSError *pathError = nil;
-    self.configurationDirectory =
-        [ZLauncherGameDataUtils mobileGluesConfigurationDirectoryForProfile:PLProfiles.current.selectedProfile
-                                                                       error:&pathError];
+    NSDictionary *selectedProfile = PLProfiles.current.selectedProfile ?: @{};
+    self.configurationDirectory = self.activeVersionID.length > 0
+        ? [ZLauncherGameDataUtils mobileGluesConfigurationDirectoryForProfile:selectedProfile
+                                                              versionIdentifier:self.activeVersionID
+                                                                          error:&pathError]
+        : [ZLauncherGameDataUtils mobileGluesConfigurationDirectoryForProfile:selectedProfile
+                                                                          error:&pathError];
     if (self.configurationDirectory.length == 0) {
         self.configuration = [NSMutableDictionary dictionary];
         showDialog(localize(@"Renderer settings", nil),
@@ -138,7 +149,7 @@
         },
         @{
             @"title": @"OpenGL",
-            @"footer": @"A reported OpenGL version is a compatibility override only. It cannot add capabilities that the iPhone GPU or the selected renderer does not implement.",
+            @"footer": @"A reported OpenGL version is a compatibility override only. It cannot add GPU capabilities. On this iOS build, value 0 uses MobileGlues' compiled default (OpenGL 4.0), not the device's highest supported version.",
             @"rows": @[
                 @{
                     @"key": @"customGLVersion", @"title": @"Reported OpenGL version", @"type": @"choice",
@@ -293,6 +304,27 @@
                                                   error:&error];
     if ([parsed isKindOfClass:NSDictionary.class]) {
         [self.configuration addEntriesFromDictionary:parsed];
+
+        // MobileGlues' cJSON config_get_int accepts JSON numbers only. Older
+        // Z Launcher builds wrote UISwitch values as JSON booleans, which the
+        // native parser treated as "missing" and silently ignored.
+        NSMutableDictionary *preMigration = [self.configuration mutableCopy];
+        BOOL migratedBooleanValues = NO;
+        NSArray<NSString *> *integerBooleanKeys = @[
+            @"enableExtComputeShader",
+            @"enableExtTimerQuery",
+            @"enableExtDirectStateAccess"
+        ];
+        for (NSString *key in integerBooleanKeys) {
+            id value = self.configuration[key];
+            if (ZLIsJSONBooleanValue(value)) {
+                self.configuration[key] = @([value boolValue] ? 1 : 0);
+                migratedBooleanValues = YES;
+            }
+        }
+        if (migratedBooleanValues && ![self saveConfiguration]) {
+            self.configuration = preMigration;
+        }
         return;
     }
 
@@ -533,7 +565,9 @@
     NSDictionary *row = [self rowForTag:sender.tag indexPath:&indexPath];
     if (!row) return;
     id previousValue = self.configuration[row[@"key"]];
-    self.configuration[row[@"key"]] = @(sender.isOn);
+    // Store numeric JSON values: MobileGlues' cJSON config_get_int does not
+    // accept true/false JSON booleans.
+    self.configuration[row[@"key"]] = @(sender.isOn ? 1 : 0);
     if (![self saveConfiguration]) {
         if (previousValue) self.configuration[row[@"key"]] = previousValue;
         else [self.configuration removeObjectForKey:row[@"key"]];
