@@ -1,4 +1,5 @@
 #import "ControlButton.h"
+#import <math.h>
 #import "ControlLayout.h"
 #import "CustomControlsUtils.h"
 #import "NSPredicateUtilitiesExternal.h"
@@ -108,21 +109,68 @@
 
     // float px(float dp) => screenScale * dp
     tmpStr = [tmpStr stringByReplacingOccurrencesOfString:@"px(" withString:[NSString stringWithFormat:@"(%f * ", screenScale]];
-    return tmpStr;
+    rstatic BOOL ZLIsSafeControlPositionExpression(NSString *expression) {
+    if (![expression isKindOfClass:NSString.class] || expression.length == 0 ||
+        expression.length > 4096) {
+        return NO;
+    }
+
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+        @"0123456789.+-*/() \\t\\r\\npi"];
+    if ([expression rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) {
+        return NO;
+    }
+
+    // "pi" is the only identifier available to the expression context.
+    NSUInteger index = 0;
+    while (index < expression.length) {
+        unichar character = [expression characterAtIndex:index];
+        BOOL isLetter = (character >= 'A' && character <= 'Z') ||
+                        (character >= 'a' && character <= 'z') || character == '_';
+        if (!isLetter) {
+            index++;
+            continue;
+        }
+        if (index + 1 >= expression.length ||
+            [expression characterAtIndex:index] != 'p' ||
+            [expression characterAtIndex:index + 1] != 'i') {
+            return NO;
+        }
+        BOOL leftBoundary = index == 0;
+        if (!leftBoundary) {
+            unichar previous = [expression characterAtIndex:index - 1];
+            leftBoundary = !((previous >= 'A' && previous <= 'Z') ||
+                             (previous >= 'a' && previous <= 'z') || previous == '_');
+        }
+        NSUInteger after = index + 2;
+        BOOL rightBoundary = after == expression.length;
+        if (!rightBoundary) {
+            unichar next = [expression characterAtIndex:after];
+            rightBoundary = !((next >= 'A' && next <= 'Z') ||
+                              (next >= 'a' && next <= 'z') || next == '_');
+        }
+        if (!leftBoundary || !rightBoundary) return NO;
+        index += 2;
+    }
+    return YES;
 }
 
 - (CGFloat)calculateDynamicPos:(NSString *)string {
+    if (![string isKindOfClass:NSString.class] || string.length == 0 || string.length > 4096) {
+        return 0;
+    }
+    if (!self.superview) return 0;
+
     CGRect screenBounds = self.superview.bounds;
-    NSAssert(self.superview, @"Why is it null");
-    CGFloat screenScale = [[UIScreen mainScreen] scale];
+    CGFloat screenScale = UIScreen.mainScreen.scale;
+    if (!isfinite(screenScale) || screenScale <= 0) return 0;
 
     CGFloat screenWidth = dpToPx(screenBounds.size.width);
     CGFloat screenHeight = dpToPx(screenBounds.size.height);
-    
     CGFloat width = [self.properties[@"width"] floatValue];
     CGFloat height = [self.properties[@"height"] floatValue];
 
-    // Insert value to ${variable}
+    // Substitute only known numeric layout values before expression parsing.
     INSERT_VALUE("top", @"0");
     INSERT_VALUE("left", @"0");
     INSERT_VALUE("right", ([NSString stringWithFormat:@"%f", screenWidth - dpToPx(width)]));
@@ -135,12 +183,24 @@
     INSERT_VALUE("preferred_scale", ([NSString stringWithFormat:@"%f", getPrefFloat(@"control.button_scale")]));
 
     string = [self processFunctions:string];
-    // NSLog(@"After insert: %@", string);
+    if (!ZLIsSafeControlPositionExpression(string)) {
+        NSLog(@"[Controls] Rejected unsafe or malformed position expression");
+        return 0;
+    }
 
-    // Calculate, since the dynamic position contains some math equations
-    NSExpression *expression = [NSExpression expressionWithFormat:string];
-    NSDictionary<NSString*, NSNumber*> *variables = @{@"pi": @(M_PI)};
-    return [[expression expressionValueWithObject:variables context:nil] floatValue] / screenScale;
+    @try {
+        NSExpression *expression = [NSExpression expressionWithFormat:string];
+        NSDictionary<NSString *, NSNumber *> *variables = @{@"pi": @(M_PI)};
+        id result = [expression expressionValueWithObject:variables context:nil];
+        if (![result respondsToSelector:@selector(doubleValue)]) return 0;
+        double value = [result doubleValue] / (double)screenScale;
+        if (!isfinite(value)) return 0;
+        return (CGFloat)value;
+    } @catch (NSException *exception) {
+        NSLog(@"[Controls] Position expression evaluation failed: %@", exception.reason);
+        return 0;
+    }
+} / screenScale;
 }
 
 // NOTE: Unlike Android's impl, this method uses dp instead of px (no call to dpToPx)

@@ -450,24 +450,51 @@ void loadControlObject(UIView* targetView, NSMutableDictionary* controlDictionar
             //NSLog(@"DBG Added button=%@", button);
         }
 
-        NSMutableArray *drawerDataList = controlDictionary[@"mDrawerDataList"];
-        for (NSMutableDictionary *drawerData in drawerDataList) {
-            ControlDrawer *drawer;
-            @try {
-                drawer = [ControlDrawer buttonWithData:drawerData];
-            } @catch (NSException *exception) {
-                [errorString appendFormat:@"%@: %@\n", drawerData[@"name"], exception.reason];
+        id drawerEntries = controlDictionary[@"mDrawerDataList"];
+        NSArray *drawerDataList = [drawerEntries isKindOfClass:NSArray.class] ? drawerEntries : @[];
+        for (id rawDrawerData in drawerDataList) {
+            if (![rawDrawerData isKindOfClass:NSDictionary.class]) {
+                [errorString appendString:@"Skipped an invalid drawer entry.\\n"];
+                continue;
             }
+            NSDictionary *drawerData = (NSDictionary *)rawDrawerData;
+            ControlDrawer *drawer = nil;
+            @try {
+                drawer = [ControlDrawer buttonWithData:[drawerData mutableCopy]];
+            } @catch (NSException *exception) {
+                [errorString appendFormat:@"%@: %@\\n", drawerData[@"name"] ?: @"Drawer", exception.reason];
+            }
+            if (!drawer) continue;
+
             if (isControlModifiable) drawer.areButtonsVisible = YES;
             [targetView addSubview:drawer];
-            //NSLog(@"DBG Added drawer=%@", drawer);
 
-            for (NSMutableDictionary *subButton in drawerData[@"buttonProperties"]) {
-                ControlSubButton *subView = [ControlSubButton buttonWithProperties:subButton];
-                [drawer addButton:subView];
-                [targetView addSubview:subView];
+            id rawSubButtons = drawerData[@"buttonProperties"];
+            NSArray *subButtons = [rawSubButtons isKindOfClass:NSArray.class] ? rawSubButtons : @[];
+            for (id rawSubButton in subButtons) {
+                if (![rawSubButton isKindOfClass:NSDictionary.class]) {
+                    [errorString appendFormat:@"%@: skipped an invalid sub-button.\\n",
+                        drawerData[@"name"] ?: @"Drawer"];
+                    continue;
+                }
+                @try {
+                    ControlSubButton *subView =
+                        [ControlSubButton buttonWithProperties:[rawSubButton mutableCopy]];
+                    if (!subView) continue;
+                    [drawer addButton:subView];
+                    [targetView addSubview:subView];
+                } @catch (NSException *exception) {
+                    [errorString appendFormat:@"%@: %@\\n",
+                        drawerData[@"name"] ?: @"Drawer", exception.reason];
+                }
             }
-            [drawer update];
+            @try {
+                [drawer update];
+            } @catch (NSException *exception) {
+                [errorString appendFormat:@"%@: %@\\n",
+                    drawerData[@"name"] ?: @"Drawer", exception.reason];
+                [drawer removeFromSuperview];
+            }
         }
 
         NSMutableArray *joystickDataList = controlDictionary[@"mJoystickDataList"];
