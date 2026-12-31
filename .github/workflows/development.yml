@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: z-launcher-ios-development-${{ github.ref }}
+  group: z-launcher-ios-development-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
