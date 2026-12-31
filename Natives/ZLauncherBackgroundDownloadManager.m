@@ -249,7 +249,7 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
 
 - (void)handleEventsForBackgroundURLSession:(NSString *)identifier
                           completionHandler:(void (^)(void))completionHandler {
-    if (![identifier isEqualToString:self.class.sessionIdentifier]) {
+    if (![identifier isEqualToString:[[self class] sessionIdentifier]]) {
         if (completionHandler) dispatch_async(dispatch_get_main_queue(), completionHandler);
         return;
     }
