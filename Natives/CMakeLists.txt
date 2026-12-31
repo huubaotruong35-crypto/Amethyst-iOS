@@ -185,6 +185,7 @@ add_executable(AngelAuraAmethyst
   TrackedTextField.m
   egl_bridge.m
   input_bridge_v3.m
+  ZLauncherSDL3Bridge.m
   ios_uikit_bridge.m
   utils.m
 )

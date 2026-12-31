@@ -17,6 +17,7 @@
 #import "MinecraftResourceUtils.h"
 #import "PLProfiles.h"
 #import "SurfaceViewController.h"
+#import "ZLauncherSDL3Bridge.h"
 #import "TrackedTextField.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
@@ -90,9 +91,14 @@ static GameSurfaceView* pojavWindow;
     }
 
     // Perform Gamepad joystick ticking, while also controlling frame rate?
+    __weak typeof(self) weakSelf = self;
     id tickInput = ^{
         [GyroInput tick];
         [ControllerInput tick];
+        SurfaceViewController *strongSelf = weakSelf;
+        if (strongSelf && ZLSDL3IsActive()) {
+            ZLSDL3AdoptUIKitWindowIntoView(strongSelf.surfaceView);
+        }
     };
     CADisplayLink *displayLink = [CADisplayLink displayLinkWithTarget:tickInput selector:@selector(invoke)];
     if (@available(iOS 15.0, tvOS 15.0, *)) {
@@ -521,7 +527,8 @@ static GameSurfaceView* pojavWindow;
 - (void)sendTouchPoint:(CGPoint)location withEvent:(int)event
 {
     CGFloat screenScale = self.screenScale;
-    if (!isGrabbing) {
+    BOOL inputGrabbing = ZLSDL3IsActive() ? ZLSDL3IsGrabbing() : isGrabbing;
+    if (!inputGrabbing) {
         screenScale *= resolutionScale;
         if (virtualMouseEnabled) {
             if (event == ACTION_MOVE) {
