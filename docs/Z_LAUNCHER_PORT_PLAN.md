@@ -150,10 +150,10 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 ## Build and validation requirements
 
-The inherited development workflow uses the custom runner label `J316sAP`; the release workflow uses `MacStadium`. These are not GitHub-hosted runner labels. A commit being pushed to the branch is not evidence that an IPA compiled.
+The development workflow now uses the standard GitHub-hosted Intel macOS runner label `macos-15-intel`, checks out submodules, provisions JDK 8, and installs the native build tools. GitHub lists this as a supported standard runner for public repositories; macOS runner demand can still delay job startup. The separate release workflow still uses the repository's `MacStadium` runner. A workflow run being created or queued is not evidence that an IPA compiled.
 
-- [ ] Verify that a suitable macOS/iOS runner is available to this fork.
-- [ ] Run a real arm64 iOS build and resolve compile/link/package errors.
+- [x] Route development builds to the supported GitHub-hosted macOS Intel runner instead of the custom `J316sAP` label.
+- [ ] Confirm the hosted runner accepts the queued job, then resolve compile/link/package errors from its actual logs.
 - [ ] Install the generated IPA on a supported iPhone/iPad.
 - [ ] Test JIT, Java 8/17/21/25, renderers, account authentication, controls, vanilla versions, loader installs, mods, packs, and saves.
 - [ ] Publish an IPA only after the actual build and device checks succeed.
