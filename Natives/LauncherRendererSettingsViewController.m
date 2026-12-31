@@ -393,7 +393,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 @{
                     @"title": @"SFPEW compatibility layer",
                     @"type": @"info",
-                    @"detail": @"SFPEW is not bundled in this iOS target. It cannot be enabled by writing a setting to config.json."
+                    @"detail": @"SFPEW is not bundled in this iOS target. MobileGlues therefore requires Minecraft 1.17 or newer here; older versions must use GL4ES or another compatible renderer."
                 },
                 @{
                     @"title": @"Vulkan / MoltenVK",

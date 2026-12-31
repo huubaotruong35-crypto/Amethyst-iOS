@@ -80,6 +80,8 @@ jobs:
         run: |
           set -euo pipefail
           bash -n Natives/scripts/build_lwjgl34_ios.sh
+          bash -n Natives/scripts/test_renderer_policy.sh
+          Natives/scripts/test_renderer_policy.sh
 
       - name: Build iOS arm64 IPA, slimmed IPA and TrollStore variants
         run: |

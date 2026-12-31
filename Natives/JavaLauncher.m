@@ -22,6 +22,7 @@
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
 #import "ZLauncherSDL3Bridge.h"
+#include "ZLauncherRendererPolicy.h"
 #import "external/UnzipKit/UZKArchive.h"
 
 #define fm NSFileManager.defaultManager
@@ -497,31 +498,43 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
         reason = @"legacy Zink override disabled on iOS; using automatic selection";
     }
 
+    NSInteger major = 0, minor = 0, patch = 0;
+    BOOL knownVersion = ZLParseMinecraftVersion(minecraftVersion, &major, &minor, &patch);
+
     if (automatic) {
         NSString *rendererMod = ZLDetectRendererMod(gameDirectory);
-        NSInteger major = 0, minor = 0, patch = 0;
-        BOOL knownVersion = ZLParseMinecraftVersion(minecraftVersion, &major, &minor, &patch);
-        BOOL legacy = knownVersion && major == 1 && minor < 17;
-        BOOL angleEra = knownVersion &&
-            (major > 1 || (major == 1 && (minor > 20 || (minor == 20 && patch >= 2))));
+        ZLRendererAutoChoice choice = ZLChooseAutoRenderer(
+            (int)major, (int)minor, (int)patch, knownVersion, rendererMod.length > 0);
 
-        // Known renderer-heavy mod families are routed to MobileGlues first.
-        // Older games without those hints keep the legacy GL4ES path.
-        if (rendererMod.length > 0) {
-            candidate = ZLRendererName(RENDERER_NAME_MOBILEGLUES);
-            reason = [NSString stringWithFormat:@"detected mod hint: %@", rendererMod];
-        } else if (legacy) {
-            candidate = ZLRendererName(RENDERER_NAME_GL4ES);
-            reason = @"legacy Minecraft version before 1.17";
-        } else if (angleEra) {
-            // Retains the existing source-level 1.20.2+ ANGLE workaround,
-            // instead of applying that workaround to every version.
-            candidate = ZLRendererName(RENDERER_NAME_MTL_ANGLE);
-            reason = @"Minecraft 1.20.2 or newer";
-        } else {
-            candidate = ZLRendererName(RENDERER_NAME_MOBILEGLUES);
-            reason = knownVersion ? @"modern Minecraft version" : @"unknown version; MobileGlues fallback";
+        switch (choice) {
+            case ZLRendererAutoGL4ES:
+                candidate = ZLRendererName(RENDERER_NAME_GL4ES);
+                reason = rendererMod.length > 0
+                    ? @"legacy Minecraft version before 1.17; MobileGlues needs the unavailable SFPEW layer"
+                    : @"legacy Minecraft version before 1.17";
+                break;
+            case ZLRendererAutoANGLE:
+                candidate = ZLRendererName(RENDERER_NAME_MTL_ANGLE);
+                reason = @"Minecraft 1.20.2 or newer";
+                break;
+            case ZLRendererAutoMobileGlues:
+            default:
+                candidate = ZLRendererName(RENDERER_NAME_MOBILEGLUES);
+                reason = rendererMod.length > 0
+                    ? [NSString stringWithFormat:@"detected renderer mod hint: %@", rendererMod]
+                    : knownVersion ? @"MobileGlues compatibility fallback" : @"unknown version; MobileGlues fallback";
+                break;
         }
+    }
+
+    BOOL candidateIsMobileGlues =
+        [candidate isEqualToString:ZLRendererName(RENDERER_NAME_MOBILEGLUES)];
+    if (!ZLRendererSupportsMinecraftVersion(candidateIsMobileGlues,
+                                            (int)major, (int)minor, (int)patch, knownVersion)) {
+        if (selectionReason) {
+            *selectionReason = @"MobileGlues requires Minecraft 1.17 or newer on iOS because SFPEW is not bundled.";
+        }
+        return nil;
     }
 
     if (ZLRendererLibraryExists(candidate)) {
@@ -530,12 +543,24 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
     }
 
     NSLog(@"[Graphics] Renderer %@ is not bundled; searching an available fallback.", candidate);
-    NSArray<NSString *> *fallbacks = @[
-        ZLRendererName(RENDERER_NAME_MOBILEGLUES),
-        ZLRendererName(RENDERER_NAME_MTL_ANGLE),
-        ZLRendererName(RENDERER_NAME_GL4ES)
-    ];
+    NSArray<NSString *> *fallbacks = (knownVersion && major == 1 && minor < 17)
+        ? @[
+            ZLRendererName(RENDERER_NAME_GL4ES),
+            ZLRendererName(RENDERER_NAME_MTL_ANGLE),
+            ZLRendererName(RENDERER_NAME_MOBILEGLUES)
+        ]
+        : @[
+            ZLRendererName(RENDERER_NAME_MOBILEGLUES),
+            ZLRendererName(RENDERER_NAME_MTL_ANGLE),
+            ZLRendererName(RENDERER_NAME_GL4ES)
+        ];
     for (NSString *fallback in fallbacks) {
+        BOOL fallbackIsMobileGlues =
+            [fallback isEqualToString:ZLRendererName(RENDERER_NAME_MOBILEGLUES)];
+        if (!ZLRendererSupportsMinecraftVersion(fallbackIsMobileGlues,
+                                                (int)major, (int)minor, (int)patch, knownVersion)) {
+            continue;
+        }
         if (ZLRendererLibraryExists(fallback)) {
             if (selectionReason) {
                 *selectionReason = [NSString stringWithFormat:@"%@; requested library missing, fallback selected", reason];
@@ -544,7 +569,7 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
         }
     }
 
-    if (selectionReason) *selectionReason = @"no bundled renderer library was found";
+    if (selectionReason) *selectionReason = @"no bundled renderer library is compatible with this Minecraft version";
     return nil;
 }
 
@@ -680,7 +705,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         NSString *renderer = ZLResolveRenderer(requestedRenderer, versionIdentifier, gameDir, &rendererReason);
         if (renderer.length == 0) {
             UIKit_returnToSplitView();
-            showDialog(localize(@"Error", nil), @"No supported renderer library is available in this iOS build.");
+            showDialog(localize(@"Renderer compatibility", nil), rendererReason.length > 0 ? rendererReason : @"No bundled renderer library is compatible with this Minecraft version.");
             return 1;
         }
 
