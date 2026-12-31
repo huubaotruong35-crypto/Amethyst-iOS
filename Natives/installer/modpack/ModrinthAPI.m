@@ -9,6 +9,14 @@ static NSError *ZLauncherModrinthPackError(NSInteger code, NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message ?: @"The Modrinth pack manifest is invalid."}];
 }
 
+static BOOL ZLauncherIsSafeVersionComponent(NSString *value) {
+    if (![value isKindOfClass:NSString.class] || value.length == 0 || value.length > 96 ||
+        [value isEqualToString:@"."] || [value isEqualToString:@".."]) return NO;
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+        @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-"];
+    return [value rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound;
+}
+
 static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
     NSString *rootPath = root.stringByStandardizingPath;
     NSString *cursor = path.stringByStandardizingPath;
@@ -160,19 +168,36 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
         ![indexDict[@"game"] isKindOfClass:NSString.class] ||
         ![indexDict[@"game"] isEqualToString:@"minecraft"] ||
         indexFiles == nil || dependencies == nil || packName.length == 0 ||
-        packName.length > 80 || minecraftVersion.length == 0) {
+        packName.length > 80 || !ZLauncherIsSafeVersionComponent(minecraftVersion)) {
         [downloader finishDownloadWithErrorString:@"This .mrpack manifest is missing required Minecraft fields or uses an unsupported format version."];
         return;
     }
 
-    if ([dependencies[@"forge"] isKindOfClass:NSString.class] ||
-        [dependencies[@"neoforge"] isKindOfClass:NSString.class]) {
+    NSString *fabricVersion = [dependencies[@"fabric-loader"] isKindOfClass:NSString.class] ? dependencies[@"fabric-loader"] : nil;
+    NSString *quiltVersion = [dependencies[@"quilt-loader"] isKindOfClass:NSString.class] ? dependencies[@"quilt-loader"] : nil;
+    if ((dependencies[@"fabric-loader"] && !ZLauncherIsSafeVersionComponent(fabricVersion)) ||
+        (dependencies[@"quilt-loader"] && !ZLauncherIsSafeVersionComponent(quiltVersion)) ||
+        (fabricVersion.length > 0 && quiltVersion.length > 0)) {
+        [downloader finishDownloadWithErrorString:@"The modpack contains an invalid or conflicting loader version declaration."];
+        return;
+    }
+
+    if (dependencies[@"forge"] || dependencies[@"neoforge"]) {
         [downloader finishDownloadWithErrorString:@"This modpack requires Forge or NeoForge. Z Launcher can download and run their installers manually, but automatic Forge/NeoForge installation from .mrpack files is not yet connected. No modpack files were installed."];
         return;
     }
 
-    if (![destPath isKindOfClass:NSString.class] || !destPath.isAbsolutePath) {
-        [downloader finishDownloadWithErrorString:@"The modpack destination path is invalid."];
+    const char *gameDirectoryValue = getenv("GAME_DIR");
+    if (gameDirectoryValue == NULL || strlen(gameDirectoryValue) == 0 ||
+        ![destPath isKindOfClass:NSString.class] || !destPath.isAbsolutePath) {
+        [downloader finishDownloadWithErrorString:@"The modpack destination path or Minecraft game directory is invalid."];
+        return;
+    }
+    NSString *gameDirectory = @(gameDirectoryValue);
+    NSString *customRoot = [gameDirectory stringByAppendingPathComponent:@"custom_gamedir"];
+    if (![ZLauncherGameDataUtils isPath:destPath insideDirectory:customRoot] ||
+        ZLauncherModpackPathHasSymlink(destPath, customRoot)) {
+        [downloader finishDownloadWithErrorString:@"The modpack installation folder is outside the launcher's custom game-data directory or crosses a symbolic link."];
         return;
     }
 
