@@ -20,6 +20,10 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 
 - (void)loadView {
     [super loadView];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Cancel"
+                                                                                 style:UIBarButtonItemStylePlain
+                                                                                target:self
+                                                                                action:@selector(actionCancel)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(actionClose)];
     self.tableView.allowsSelection = NO;
 
@@ -39,6 +43,19 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
     [super viewDidDisappear:animated];
     
 [self.task.textProgress removeObserver:self forKeyPath:@"fractionCompleted"];
+}
+
+- (void)actionCancel {
+    if (!self.task || self.task.progress.finished || self.task.progress.cancelled) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Cancel downloads?"
+                                                                   message:@"This stops the remaining files and removes their temporary downloads. Files already installed stay in place, so this installation may need to be run again."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Keep downloading", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Stop downloads" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [self.task cancelDownloads];
+        [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)actionClose {
