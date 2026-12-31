@@ -48,6 +48,8 @@
         action == @selector(actionMenuExportLayout) ||
         action == @selector(actionMenuImportLayout:) ||
         action == @selector(actionMenuExportLayout:) ||
+        action == @selector(actionMenuStyleCabinet) ||
+        action == @selector(actionMenuStyleCabinet:) ||
         action == @selector(actionMenuSetDef:) ||
         action == @selector(actionMenuAddButton:) ||
         action == @selector(actionMenuAddDrawer:) ||
