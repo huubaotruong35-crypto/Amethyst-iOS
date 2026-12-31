@@ -50,7 +50,7 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Cancel downloads?"
                                                                    message:@"This stops the remaining files and removes their temporary downloads. Files already installed stay in place, so this installation may need to be run again."
                                                             preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Keep downloading", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Keep downloading" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Stop downloads" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         [self.task cancelDownloads];
         [self.navigationController dismissViewControllerAnimated:YES completion:nil];
