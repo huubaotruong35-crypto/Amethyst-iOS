@@ -63,10 +63,10 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Paginated version choices rather than limiting users to the first eight versions.
 - [x] Required Modrinth dependency resolution, selecting compatible dependency versions and installing dependencies before the main mod.
 - [x] HTTPS-only file downloads, publisher checksum verification, filename/path checks, and safe replacement with rollback.
-- [x] Preserve Modrinth modpack support through the inherited installer.
+- [x] Preserve Modrinth modpack support and harden .mrpack manifest/override handling (see the dedicated Modpack installer notes below).
 - [x] Add an installed-content manager for the selected profile's mods, resource packs, and shaders, with enable/disable by moving items outside the game's scanned folder, confirmed removal, and folder export through the iOS document picker.
-- [ ] Add richer project detail pages, release-channel sorting, favorites, retries, and download progress UI.
-- [ ] Improve modpack dependency resolution and profile isolation.
+- [x] Add project details, catalog sorting, favorites, favorites filtering, and paginated version selection.
+- [ ] Add mirror fallback, optional-file selection, persistent retry controls, and full modpack transaction rollback.
 - [ ] Add CurseForge support after its API key is configured securely and the API/download policy is validated.
 
 **Checksum policy:** verify every supported digest the provider publishes. Preference order is SHA-512, then SHA-256, then SHA-1. Some older Mojang metadata only has SHA-1, and some legacy entries have no checksum; those cannot be upgraded to a stronger digest unless the source publishes one.
@@ -103,6 +103,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Add persistent Modrinth project favorites with saved metadata and favorite/unfavorite controls in catalog results.
 - [x] Add a dedicated favorites view with local text filtering and project-version selection through the existing Modrinth detail flow.
 - [x] Resolve installed mods/resource packs/shaders through the same validated per-installation game-data path used by the game runtime and world manager.
+- [x] Revalidate content destinations before and after download-folder creation, reject symlink redirects, and confine replacement/backup operations to the originally selected installation.
 - [x] Refresh saved Modrinth project metadata from the API and mark projects returning HTTP 404 as unavailable without deleting the user's favorite.
 - [ ] Add multi-platform favorites and on-device regression tests.
 
@@ -117,7 +118,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Edit and rename profiles, choose the active installation, and duplicate an installation with player data copied into a new folder.
 - [x] Export an installation's game-data folder through the iOS document picker.
 - [x] Remove an installation while keeping its data, or explicitly delete isolated data after canonical-path and shared-folder checks.
-- [x] Duplicate player data into a staging installation in the background, reject symbolic links throughout copied trees, enforce entry/size limits, and register the new profile only after the copy is complete.
+- [x] Duplicate player data into a hidden staging installation in the background, reject symbolic links throughout copied trees, enforce entry/size limits, atomically move the completed folder into place, and register the new profile only after the copy is complete.
 - [x] Show the selected Minecraft version, game-data isolation state, Java selection, and renderer in the installation list.
 - [x] Validate the selected profile's canonical game-data path again at the Java launch boundary; reject malformed or escaping profile paths before starting the JVM.
 - [ ] Complete version and loader installation per profile, with separate version metadata and libraries where practical. Current profiles still share the launcher-wide version/library/asset store.
