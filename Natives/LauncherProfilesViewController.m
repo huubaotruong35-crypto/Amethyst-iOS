@@ -27,6 +27,15 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 @interface LauncherProfilesViewController () //<UIContextMenuInteractionDelegate>
 
 @property(nonatomic) UIBarButtonItem *createButtonItem;
+
+- (BOOL)validateProfileCopyTreeAtPath:(NSString *)path error:(NSError **)error;
+- (NSString *)profileBackupDirectoryForName:(NSString *)profileName create:(BOOL)create error:(NSError **)error;
+- (NSString *)uniqueProfileBackupNameWithPrefix:(NSString *)prefix;
+- (void)createBackupForProfileNamed:(NSString *)profileName;
+- (void)showBackupsForProfileNamed:(NSString *)profileName;
+- (void)confirmRestoreProfileBackup:(NSDictionary *)backup profileName:(NSString *)profileName backupRoot:(NSString *)backupRoot;
+- (void)restoreProfileBackup:(NSDictionary *)backup profileName:(NSString *)profileName backupRoot:(NSString *)backupRoot;
+- (BOOL)isUniqueIsolatedProfileNamed:(NSString *)profileName directory:(NSString *)directory error:(NSError **)error;
 @end
 
 @implementation LauncherProfilesViewController
@@ -272,6 +281,18 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                                           handler:^(UIAction *action) {
                 [self promptToDuplicateProfile:profileName];
             }];
+            UIAction *backupAction = [UIAction actionWithTitle:@"Create installation backup"
+                                                          image:[UIImage systemImageNamed:@"externaldrive.badge.plus"]
+                                                     identifier:nil
+                                                        handler:^(UIAction *action) {
+                [self createBackupForProfileNamed:profileName];
+            }];
+            UIAction *restoreAction = [UIAction actionWithTitle:@"Restore installation backup"
+                                                           image:[UIImage systemImageNamed:@"arrow.uturn.backward.circle"]
+                                                      identifier:nil
+                                                         handler:^(UIAction *action) {
+                [self showBackupsForProfileNamed:profileName];
+            }];
             UIAction *editAction = [UIAction actionWithTitle:@"Edit installation"
                                                         image:[UIImage systemImageNamed:@"slider.horizontal.3"]
                                                    identifier:nil
@@ -290,8 +311,313 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                                        handler:^(UIAction *action) {
                 [self confirmRemoveProfileNamed:profileName];
             }];
-            return [UIMenu menuWithTitle:profileName children:@[selectAction, duplicateAction, editAction, exportAction, removeAction]];
+            return [UIMenu menuWithTitle:profileName children:@[selectAction, duplicateAction, backupAction, restoreAction, editAction, exportAction, removeAction]];
         }];
+}
+
+- (NSString *)profileBackupDirectoryForName:(NSString *)profileName
+                                             create:(BOOL)create
+                                              error:(NSError **)error {
+    if (![self isValidInstallationName:profileName]) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:1
+            userInfo:@{NSLocalizedDescriptionKey:@"The installation name is invalid for a backup folder."}];
+        return nil;
+    }
+
+    const char *homeCString = getenv("AME_HOME");
+    NSString *homeRoot = homeCString ? [[NSString stringWithUTF8String:homeCString] stringByStandardizingPath] : nil;
+    if (homeRoot.length == 0 || [homeRoot isEqualToString:@"/"]) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:2
+            userInfo:@{NSLocalizedDescriptionKey:@"The launcher data directory is unavailable."}];
+        return nil;
+    }
+
+    NSString *backupRoot = [homeRoot stringByAppendingPathComponent:@".zlauncher-backups/installations"];
+    NSString *profileRoot = [backupRoot stringByAppendingPathComponent:profileName];
+    if (![ZLauncherGameDataUtils isPath:backupRoot insideDirectory:homeRoot] ||
+        ![ZLauncherGameDataUtils isPath:profileRoot insideDirectory:backupRoot]) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:3
+            userInfo:@{NSLocalizedDescriptionKey:@"The backup path failed launcher-directory validation."}];
+        return nil;
+    }
+
+    NSFileManager *manager = NSFileManager.defaultManager;
+    if (create && ![manager createDirectoryAtPath:profileRoot
+                       withIntermediateDirectories:YES
+                                        attributes:nil
+                                             error:error]) {
+        return nil;
+    }
+
+    BOOL isDirectory = NO;
+    if (![manager fileExistsAtPath:profileRoot isDirectory:&isDirectory] || !isDirectory) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:4
+            userInfo:@{NSLocalizedDescriptionKey:@"No backup folder exists for this installation yet."}];
+        return nil;
+    }
+    NSDictionary *values = [[NSURL fileURLWithPath:profileRoot isDirectory:YES]
+        resourceValuesForKeys:@[NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey] error:error];
+    if (!values || ![values[NSURLIsDirectoryKey] boolValue] || [values[NSURLIsSymbolicLinkKey] boolValue]) {
+        if (error && !*error) *error = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:5
+            userInfo:@{NSLocalizedDescriptionKey:@"The installation backup folder is not a safe regular directory."}];
+        return nil;
+    }
+    return profileRoot;
+}
+
+- (NSString *)uniqueProfileBackupNameWithPrefix:(NSString *)prefix {
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    formatter.dateFormat = @"yyyyMMdd-HHmmss-SSS";
+    return [NSString stringWithFormat:@"%@-%@-%@",
+        prefix, [formatter stringFromDate:NSDate.date],
+        [[NSUUID UUID].UUIDString substringToIndex:8].lowercaseString];
+}
+
+- (void)createBackupForProfileNamed:(NSString *)profileName {
+    NSDictionary *profile = PLProfiles.current.profiles[profileName];
+    if (![profile isKindOfClass:NSDictionary.class]) return;
+    NSError *pathError = nil;
+    NSString *source = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    BOOL isDirectory = NO;
+    if (source.length == 0 ||
+        ![NSFileManager.defaultManager fileExistsAtPath:source isDirectory:&isDirectory] || !isDirectory ||
+        ![ZLauncherGameDataUtils isPath:source insideDirectory:[ZLauncherGameDataUtils instancesBaseDirectory]]) {
+        [self showProfileOperationError:pathError.localizedDescription ?: @"This installation has no valid game-data folder to back up."];
+        return;
+    }
+
+    NSString *backupRoot = [self profileBackupDirectoryForName:profileName create:YES error:&pathError];
+    if (backupRoot.length == 0) {
+        [self showProfileOperationError:pathError.localizedDescription ?: @"Unable to prepare the backup folder."];
+        return;
+    }
+    NSString *backupName = [self uniqueProfileBackupNameWithPrefix:@"backup"];
+    NSString *destination = [backupRoot stringByAppendingPathComponent:backupName];
+    NSString *staging = [backupRoot stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".staging-%@", NSUUID.UUID.UUIDString]];
+    if (![ZLauncherGameDataUtils isPath:destination insideDirectory:backupRoot] ||
+        ![ZLauncherGameDataUtils isPath:staging insideDirectory:backupRoot]) {
+        [self showProfileOperationError:@"The installation backup destination failed path validation."];
+        return;
+    }
+
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Backing up installation"
+        message:@"Validating the complete game-data folder and copying a separate snapshot. Large installations may need substantial free storage."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:progress animated:YES completion:nil];
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSError *workError = nil;
+        BOOL success = [self validateProfileCopyTreeAtPath:source error:&workError];
+        if (success && ([manager fileExistsAtPath:destination] || [manager fileExistsAtPath:staging])) {
+            workError = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:6
+                userInfo:@{NSLocalizedDescriptionKey:@"A backup destination already exists. No existing data was replaced."}];
+            success = NO;
+        }
+        if (success && ![manager copyItemAtPath:source toPath:staging error:&workError]) success = NO;
+        if (success && ![self validateProfileCopyTreeAtPath:staging error:&workError]) success = NO;
+        if (success && [manager fileExistsAtPath:destination]) {
+            workError = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:7
+                userInfo:@{NSLocalizedDescriptionKey:@"A backup with that name appeared during the copy. The existing backup was preserved."}];
+            success = NO;
+        }
+        if (success && ![manager moveItemAtPath:staging toPath:destination error:&workError]) success = NO;
+        if (!success) [manager removeItemAtPath:staging error:nil];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [progress dismissViewControllerAnimated:YES completion:^{
+                if (success) {
+                    [self showProfileOperationError:[NSString stringWithFormat:@"Backup created for %@. The live installation was not changed.", profileName]];
+                } else {
+                    [self showProfileOperationError:workError.localizedDescription ?: @"Unable to create the installation backup."];
+                }
+                [self.tableView reloadData];
+            }];
+        });
+    });
+}
+
+- (BOOL)isUniqueIsolatedProfileNamed:(NSString *)profileName
+                           directory:(NSString *)directory
+                               error:(NSError **)error {
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    NSString *canonical = [directory stringByResolvingSymlinksInPath].stringByStandardizingPath;
+    NSString *canonicalBase = [instancesBase stringByResolvingSymlinksInPath].stringByStandardizingPath;
+    if (instancesBase.length == 0 || canonical.length == 0 || [canonical isEqualToString:canonicalBase] ||
+        ![ZLauncherGameDataUtils isPath:directory insideDirectory:instancesBase]) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:8
+            userInfo:@{NSLocalizedDescriptionKey:@"Restore is disabled for the shared root installation. Use export/import so shared game data is not replaced."}];
+        return NO;
+    }
+
+    for (NSString *otherName in PLProfiles.current.profiles) {
+        if ([otherName isEqualToString:profileName]) continue;
+        NSDictionary *other = PLProfiles.current.profiles[otherName];
+        NSError *otherError = nil;
+        NSString *otherDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:other error:&otherError];
+        if (otherDirectory.length == 0) continue;
+        NSString *otherCanonical = [otherDirectory stringByResolvingSymlinksInPath].stringByStandardizingPath;
+        if ([canonical isEqualToString:otherCanonical]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:9
+                userInfo:@{NSLocalizedDescriptionKey:@"Another installation shares this exact game-data folder. Restore is blocked to protect its saves and settings."}];
+            return NO;
+        }
+    }
+    return YES;
+}
+
+- (void)showBackupsForProfileNamed:(NSString *)profileName {
+    NSError *pathError = nil;
+    NSString *backupRoot = [self profileBackupDirectoryForName:profileName create:NO error:&pathError];
+    if (backupRoot.length == 0) {
+        [self showProfileOperationError:pathError.localizedDescription ?: @"No backups were found for this installation."];
+        return;
+    }
+    NSArray<NSString *> *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:backupRoot error:&pathError];
+    if (!names) {
+        [self showProfileOperationError:pathError.localizedDescription ?: @"Unable to list installation backups."];
+        return;
+    }
+
+    NSMutableArray<NSDictionary *> *backups = [NSMutableArray array];
+    for (NSString *name in names) {
+        if (![name hasPrefix:@"backup-"] && ![name hasPrefix:@"pre-restore-"]) continue;
+        NSString *path = [backupRoot stringByAppendingPathComponent:name];
+        BOOL isDirectory = NO;
+        if (![NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDirectory] || !isDirectory ||
+            ![ZLauncherGameDataUtils isPath:path insideDirectory:backupRoot]) continue;
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+        [backups addObject:@{@"name":name, @"path":path, @"modified":attributes[NSFileModificationDate] ?: NSDate.distantPast}];
+    }
+    [backups sortUsingComparator:^NSComparisonResult(NSDictionary *left, NSDictionary *right) {
+        return [right[@"modified"] compare:left[@"modified"]];
+    }];
+    if (backups.count == 0) {
+        [self showProfileOperationError:@"No valid backup snapshots were found for this installation."];
+        return;
+    }
+
+    UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"Installation backups"
+        message:@"Choose a snapshot. The current isolated installation will be preserved as a pre-restore backup before replacement."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateStyle = NSDateFormatterMediumStyle;
+    formatter.timeStyle = NSDateFormatterShortStyle;
+    NSUInteger count = MIN((NSUInteger)10, backups.count);
+    for (NSUInteger index = 0; index < count; index++) {
+        NSDictionary *backup = backups[index];
+        NSString *title = [NSString stringWithFormat:@"%@  •  %@",
+            backup[@"name"], [formatter stringFromDate:backup[@"modified"]]];
+        [picker addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self confirmRestoreProfileBackup:backup profileName:profileName backupRoot:backupRoot];
+        }]];
+    }
+    [picker addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+    UIView *source = self.view;
+    picker.popoverPresentationController.sourceView = source;
+    picker.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(source.bounds), CGRectGetMidY(source.bounds), 1, 1);
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)confirmRestoreProfileBackup:(NSDictionary *)backup
+                        profileName:(NSString *)profileName
+                         backupRoot:(NSString *)backupRoot {
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Restore installation?"
+        message:@"This replaces the selected isolated game-data folder. The previous live folder will be kept as a separate pre-restore backup. Do not restore while Minecraft is running."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Restore snapshot" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [self restoreProfileBackup:backup profileName:profileName backupRoot:backupRoot];
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
+}
+
+- (void)restoreProfileBackup:(NSDictionary *)backup
+                 profileName:(NSString *)profileName
+                  backupRoot:(NSString *)backupRoot {
+    NSDictionary *profile = PLProfiles.current.profiles[profileName];
+    if (![profile isKindOfClass:NSDictionary.class]) return;
+    NSError *pathError = nil;
+    NSString *target = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    NSString *backupPath = [backup[@"path"] isKindOfClass:NSString.class] ? backup[@"path"] : nil;
+    if (target.length == 0 || instancesBase.length == 0 ||
+        ![self isUniqueIsolatedProfileNamed:profileName directory:target error:&pathError] ||
+        backupPath.length == 0 || ![ZLauncherGameDataUtils isPath:backupPath insideDirectory:backupRoot]) {
+        [self showProfileOperationError:pathError.localizedDescription ?: @"The selected installation or backup path failed validation."];
+        return;
+    }
+
+    NSString *parent = target.stringByDeletingLastPathComponent;
+    NSString *staging = [parent stringByAppendingPathComponent:[NSString stringWithFormat:@".zlauncher-restore-%@", NSUUID.UUID.UUIDString]];
+    NSString *rollback = [backupRoot stringByAppendingPathComponent:[self uniqueProfileBackupNameWithPrefix:@"pre-restore"]];
+    if (![ZLauncherGameDataUtils isPath:parent insideDirectory:instancesBase] ||
+        ![ZLauncherGameDataUtils isPath:staging insideDirectory:parent] ||
+        ![ZLauncherGameDataUtils isPath:rollback insideDirectory:backupRoot]) {
+        [self showProfileOperationError:@"The restore staging path failed installation boundary checks."];
+        return;
+    }
+
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Restoring installation"
+        message:@"Checking the backup and preparing a staged replacement. The current isolated folder will be kept if the restore cannot finish."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:progress animated:YES completion:nil];
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSError *workError = nil;
+        BOOL success = [self validateProfileCopyTreeAtPath:backupPath error:&workError];
+        BOOL targetExists = [manager fileExistsAtPath:target];
+        BOOL targetIsDirectory = NO;
+        if (targetExists && (![manager fileExistsAtPath:target isDirectory:&targetIsDirectory] || !targetIsDirectory)) {
+            workError = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:10
+                userInfo:@{NSLocalizedDescriptionKey:@"The current installation path is not a regular folder."}];
+            success = NO;
+        }
+        if (success && targetExists && ![self validateProfileCopyTreeAtPath:target error:&workError]) success = NO;
+        if (success && ([manager fileExistsAtPath:staging] || [manager fileExistsAtPath:rollback])) {
+            workError = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:11
+                userInfo:@{NSLocalizedDescriptionKey:@"A staging or rollback folder already exists. No data was changed."}];
+            success = NO;
+        }
+        if (success && ![manager createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:&workError]) success = NO;
+        if (success && ![manager copyItemAtPath:backupPath toPath:staging error:&workError]) success = NO;
+        if (success && ![self validateProfileCopyTreeAtPath:staging error:&workError]) success = NO;
+
+        BOOL originalMoved = NO;
+        if (success && targetExists) {
+            if (![manager moveItemAtPath:target toPath:rollback error:&workError]) success = NO;
+            else originalMoved = YES;
+        }
+        if (success && ![manager moveItemAtPath:staging toPath:target error:&workError]) {
+            success = NO;
+            if (originalMoved) {
+                NSError *rollbackError = nil;
+                if (![manager moveItemAtPath:rollback toPath:target error:&rollbackError]) {
+                    NSString *detail = [NSString stringWithFormat:@"%@ The original installation data remains preserved as %@, but automatic rollback failed: %@",
+                        workError.localizedDescription ?: @"Restore failed.", rollback.lastPathComponent, rollbackError.localizedDescription ?: @"Unknown error."];
+                    workError = [NSError errorWithDomain:@"ZLauncherProfileBackup" code:12
+                        userInfo:@{NSLocalizedDescriptionKey:detail}];
+                }
+            }
+        }
+        if (!success) [manager removeItemAtPath:staging error:nil];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [progress dismissViewControllerAnimated:YES completion:^{
+                if (success) {
+                    [self showProfileOperationError:[NSString stringWithFormat:@"%@ restored. The previous data remains in a pre-restore backup.", profileName]];
+                } else {
+                    [self showProfileOperationError:workError.localizedDescription ?: @"Unable to restore this installation backup."];
+                }
+                [self.tableView reloadData];
+                [(LauncherNavigationController *)self.navigationController performSelector:@selector(reloadProfileList)];
+            }];
+        });
+    });
 }
 
 - (void)promptToCreateIsolatedProfile {

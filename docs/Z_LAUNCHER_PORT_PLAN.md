@@ -130,7 +130,8 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Show the selected Minecraft version, game-data isolation state, Java selection, and renderer in the installation list.
 - [x] Validate the selected profile's canonical game-data path again at the Java launch boundary; reject malformed or escaping profile paths before starting the JVM.
 - [ ] Complete version and loader installation per profile, with separate version metadata and libraries where practical. Current profiles still share the launcher-wide version/library/asset store.
-- [ ] Add installation backup/restore and device-tested migration of older profile folders.
+- [x] Add full isolated-installation snapshots outside the game-data directory and staged restore with a preserved pre-restore copy; shared/root folders are blocked from restore.
+- [ ] Add device-tested migration of older profile folders.
 
 ### World manager metadata
 - [x] Read compressed Minecraft `level.dat` NBT with bounded gzip decompression to display the stored world name and last-played time.
@@ -141,7 +142,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 ## Remaining parity work
 
-1. **Installation depth:** per-profile version metadata and loader installation, backup/restore, migration, and tests proving that saves/mods/configs/resource packs remain isolated. The launcher-wide Minecraft versions, libraries, and assets are still shared.
+1. **Installation depth:** per-profile version metadata and loader installation, migration, and tests proving that saves/mods/configs/resource packs remain isolated. Full installation backup/restore is now available for unique isolated folders; the launcher-wide Minecraft versions, libraries, and assets are still shared.
 2. **Modpack installer:** automatic Forge/NeoForge setup, mirror fallback for Modrinth files, optional-file selection, richer install summaries, and full transactional rollback if a pack fails halfway through. The current importer preflights manifest paths, client environment, published checksums/sizes, and archive overrides, but it deliberately refuses Forge/NeoForge packs rather than creating a broken profile.
 3. **Download queue:** a persistent queue spanning versions, runtimes and modpacks, with per-item pause/resume/retry and recovery after app termination. The current progress controller can cancel the active download batch, but it is not yet a persistent cross-subsystem queue.
 4. **File and world tools:** multi-select copy/move, trash/undo, robust backup/restore, and regression tests for large archives and save folders.
