@@ -1,6 +1,8 @@
 #import "LauncherRendererSettingsViewController.h"
 #import <math.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <errno.h>
+#import <sys/stat.h>
 
 #import "LauncherPreferences.h"
 #import "ios_uikit_bridge.h"
@@ -14,7 +16,12 @@
 @property(nonatomic) NSString *configurationPath;
 @property(nonatomic) NSArray<NSDictionary *> *settingGroups;
 @property(nonatomic, copy) NSString *activeVersionID;
+@property(nonatomic, copy) NSString *graphicsAPISelection;
 - (BOOL)saveConfiguration;
+- (BOOL)activeVersionSupportsGraphicsAPI;
+- (NSString *)graphicsAPIOptionsPath;
+- (NSString *)loadGraphicsAPIValue;
+- (BOOL)saveGraphicsAPIValue:(NSString *)value;
 @end
 
 
@@ -159,6 +166,8 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         if (resolved.length > 0) profileVersion = resolved;
     }
     self.activeVersionID = profileVersion ?: @"";
+    self.graphicsAPISelection = [self loadGraphicsAPIValue];
+    BOOL supportsGraphicsAPI = [self activeVersionSupportsGraphicsAPI];
 
     NSArray<NSString *> *rendererKeys = getRendererKeys(NO);
     NSArray<NSString *> *rendererNames = getRendererNames(NO);
@@ -205,6 +214,26 @@ static BOOL ZLIsJSONBooleanValue(id value) {
 
     self.settingGroups = @[
         @{
+            @"title": @"Minecraft Graphics API",
+            @"footer": supportsGraphicsAPI
+                ? @"Saved in this profile's options.txt, so it applies to versions sharing this game directory. Default leaves Minecraft's own fallback policy in control. Prefer Vulkan uses MoltenVK on iOS and remains experimental; Minecraft can fall back to OpenGL if Vulkan cannot initialize."
+                : @"Minecraft exposes this option from version 26.2 onward. Select a supported version in Profile settings to configure it.",
+            @"rows": @[
+                @{
+                    @"key": @"graphicsAPI",
+                    @"title": @"Graphics API preference",
+                    @"type": supportsGraphicsAPI ? @"choice" : @"info",
+                    @"default": @"default",
+                    @"detail": @"Choose the graphics API Minecraft should prefer.",
+                    @"choices": @[
+                        @{@"title": @"Default (game-managed)", @"value": @"default"},
+                        @{@"title": @"Prefer OpenGL", @"value": @"opengl"},
+                        @{@"title": @"Prefer Vulkan (experimental)", @"value": @"vulkan"}
+                    ]
+                }
+            ]
+        },
+        @{
             @"title": @"Version-specific renderer",
             @"footer": self.activeVersionID.length > 0
                 ? [NSString stringWithFormat:@"This override applies only to %@ in the selected profile. Follow profile renderer inherits the profile-level choice; Automatic runs the compatibility policy using version and mod metadata.", self.activeVersionID]
@@ -229,7 +258,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 @{
                     @"title": @"Automatic renderer policy",
                     @"type": @"info",
-                    @"detail": @"Renderer-heavy mod families supported by MobileGlues (Sodium, Embeddium, Iris, OptiFine, Indium, Distant Horizons, Xaero maps, Create, TaCZ and Physics Mod) prefer MobileGlues. Very old Minecraft versions use GL4ES; modern vanilla versions use ANGLE when available, with a bundled-renderer fallback."
+                    @"detail": @"Graphics-stack metadata such as Sodium, Embeddium, Iris, OptiFine, Indium and Distant Horizons is treated as a MobileGlues hint. Other gameplay and map mods do not force a renderer. This is a compatibility heuristic, not a guarantee; use the per-version override when testing a different bundled renderer. Very old Minecraft versions use GL4ES; modern vanilla versions use ANGLE when available, with a bundled-renderer fallback."
                 }
             ]
         },
@@ -389,6 +418,16 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                     @"title": @"Window backend",
                     @"type": @"info",
                     @"detail": windowBackendDetail
+                },
+                @{
+                    @"title": @"GL4ES 1.1.7",
+                    @"type": @"info",
+                    @"detail": @"Built from the pinned upstream source and compiled as an arm64 iOS library during the native build."
+                },
+                @{
+                    @"title": @"MobileGlues 2.0.1",
+                    @"type": @"info",
+                    @"detail": @"Uses the pinned upstream source with the iOS configuration bridge. Android APK packages are not substituted for iOS native code."
                 },
                 @{
                     @"title": @"SFPEW compatibility layer",
@@ -575,7 +614,136 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     [self presentViewController:navigation animated:YES completion:nil];
 }
 
+- (BOOL)activeVersionSupportsGraphicsAPI {
+    if (self.activeVersionID.length == 0) return NO;
+    NSArray<NSString *> *parts = [self.activeVersionID componentsSeparatedByString:@"."];
+    if (parts.count < 2) return NO;
+    NSInteger major = [parts[0] integerValue];
+    NSInteger minor = [parts[1] integerValue];
+    return major > 26 || (major == 26 && minor >= 2);
+}
+
+- (NSString *)graphicsAPIOptionsPath {
+    NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
+    NSError *error = nil;
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&error];
+    if (gameDirectory.length == 0) return nil;
+    NSString *optionsPath = [gameDirectory stringByAppendingPathComponent:@"options.txt"];
+    if (![ZLauncherGameDataUtils isPath:optionsPath insideDirectory:gameDirectory]) return nil;
+    return optionsPath;
+}
+
+- (NSString *)loadGraphicsAPIValue {
+    NSString *optionsPath = [self graphicsAPIOptionsPath];
+    if (optionsPath.length == 0) return @"default";
+
+    struct stat fileInfo;
+    if (lstat(optionsPath.fileSystemRepresentation, &fileInfo) != 0 ||
+        !S_ISREG(fileInfo.st_mode) || S_ISLNK(fileInfo.st_mode) || fileInfo.st_size > 1024 * 1024) {
+        return @"default";
+    }
+
+    NSString *contents = [NSString stringWithContentsOfFile:optionsPath
+                                                   encoding:NSUTF8StringEncoding
+                                                      error:nil];
+    if (contents.length == 0) return @"default";
+    for (NSString *line in [contents componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if (![line hasPrefix:@"preferredGraphicsBackend:"]) continue;
+        NSString *value = [[line substringFromIndex:@"preferredGraphicsBackend:".length]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if ([value isEqualToString:@"default"] || [value isEqualToString:@"opengl"] ||
+            [value isEqualToString:@"vulkan"]) {
+            return value;
+        }
+    }
+    return @"default";
+}
+
+- (BOOL)saveGraphicsAPIValue:(NSString *)value {
+    if (![self activeVersionSupportsGraphicsAPI] ||
+        ![@[@"default", @"opengl", @"vulkan"] containsObject:value]) {
+        showDialog(@"Graphics API", @"Choose a supported Minecraft version and a valid graphics API option.");
+        return NO;
+    }
+
+    NSString *optionsPath = [self graphicsAPIOptionsPath];
+    if (optionsPath.length == 0) {
+        showDialog(@"Graphics API", @"The selected profile's game-data directory is unavailable or unsafe.");
+        return NO;
+    }
+
+    NSString *gameDirectory = [optionsPath stringByDeletingLastPathComponent];
+    NSError *error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:gameDirectory
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:&error]) {
+        showDialog(@"Graphics API", error.localizedDescription ?: @"Could not prepare the game-data directory.");
+        return NO;
+    }
+
+    struct stat fileInfo;
+    int statResult = lstat(optionsPath.fileSystemRepresentation, &fileInfo);
+    int statError = errno;
+    BOOL fileExists = statResult == 0;
+    if (fileExists && (!S_ISREG(fileInfo.st_mode) || S_ISLNK(fileInfo.st_mode) ||
+                       fileInfo.st_size > 1024 * 1024)) {
+        showDialog(@"Graphics API", @"The existing options.txt is not a regular, bounded file. It was left unchanged.");
+        return NO;
+    }
+    if (!fileExists && statError != ENOENT) {
+        showDialog(@"Graphics API", @"Could not safely inspect options.txt. It was left unchanged.");
+        return NO;
+    }
+
+    NSString *contents = @"";
+    if (fileExists) {
+        contents = [NSString stringWithContentsOfFile:optionsPath
+                                             encoding:NSUTF8StringEncoding
+                                                error:&error];
+        if (contents == nil) {
+            showDialog(@"Graphics API", error.localizedDescription ?: @"Could not read options.txt.");
+            return NO;
+        }
+    }
+
+    BOOL hadTrailingNewline = [contents hasSuffix:@"\n"] || [contents hasSuffix:@"\r"];
+    contents = [contents stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    contents = [contents stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+    NSMutableArray<NSString *> *lines = contents.length > 0
+        ? [[contents componentsSeparatedByString:@"\n"] mutableCopy]
+        : [NSMutableArray array];
+    NSMutableArray<NSString *> *updatedLines = [NSMutableArray array];
+    BOOL replaced = NO;
+    NSString *settingLine = [@"preferredGraphicsBackend:" stringByAppendingString:value];
+    for (NSString *line in lines) {
+        if ([line hasPrefix:@"preferredGraphicsBackend:"]) {
+            if (!replaced) [updatedLines addObject:settingLine];
+            replaced = YES;
+        } else {
+            [updatedLines addObject:line];
+        }
+    }
+    if (!replaced) [updatedLines addObject:settingLine];
+
+    NSString *updatedContents = [updatedLines componentsJoinedByString:@"\n"];
+    if (hadTrailingNewline && ![updatedContents hasSuffix:@"\n"]) {
+        updatedContents = [updatedContents stringByAppendingString:@"\n"];
+    }
+    NSData *data = [updatedContents dataUsingEncoding:NSUTF8StringEncoding];
+    if (data == nil || ![data writeToFile:optionsPath options:NSDataWritingAtomic error:&error]) {
+        showDialog(@"Graphics API", error.localizedDescription ?: @"Could not safely update options.txt.");
+        return NO;
+    }
+
+    self.graphicsAPISelection = value;
+    return YES;
+}
+
 - (id)valueForRow:(NSDictionary *)row {
+    if ([row[@"key"] isEqualToString:@"graphicsAPI"]) {
+        return self.graphicsAPISelection ?: @"default";
+    }
     if ([row[@"key"] isEqualToString:@"rendererOverride"]) {
         NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
         NSDictionary *overrides = [profile[@"rendererOverrides"] isKindOfClass:NSDictionary.class]
@@ -771,6 +939,8 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     BOOL saved = NO;
     if ([row[@"key"] isEqualToString:@"rendererOverride"]) {
         saved = [self saveRendererOverride:optionValue];
+    } else if ([row[@"key"] isEqualToString:@"graphicsAPI"]) {
+        saved = [self saveGraphicsAPIValue:optionValue];
     } else {
         id previousValue = self.configuration[row[@"key"]];
         self.configuration[row[@"key"]] = optionValue;
@@ -788,6 +958,9 @@ static BOOL ZLIsJSONBooleanValue(id value) {
 
 - (NSString *)confirmationMessageForChoice:(id)value row:(NSDictionary *)row {
     NSString *key = row[@"key"];
+    if ([key isEqualToString:@"graphicsAPI"] && [value isEqualToString:@"vulkan"]) {
+        return @"Prefer Vulkan is experimental and may be slower or fail on some iOS devices. Minecraft can fall back to OpenGL if Vulkan cannot initialize. Choose Default for the safest game-managed behavior.";
+    }
     if ([key isEqualToString:@"customGLVersion"] && [value integerValue] != 0) {
         return @"This only changes the OpenGL version MobileGlues reports to Minecraft. It does not add GPU features or make unsupported functions available. Some mods may fail or crash when the reported version is too high.";
     }

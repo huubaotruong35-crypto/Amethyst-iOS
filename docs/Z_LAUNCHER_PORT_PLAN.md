@@ -39,7 +39,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 **JIT platform note:** an ordinary iOS app cannot grant itself JIT. Z Launcher can request JIT from a supported external helper and verify that JIT is active. Availability depends on signing, entitlement, iOS version, and helper setup.
 
 ### Graphics renderers
-- [x] Show the renderer engines present in the current app build: Automatic, GL4ES, ANGLE, MobileGlues, and Zink.
+- [x] Show only iOS-selectable renderer engines: Automatic, GL4ES 1.1.7, ANGLE, and MobileGlues; keep the legacy Zink entry hidden until its iOS Vulkan path is validated on device.
 - [x] Change the saved renderer setting from the home screen.
 - [ ] Build and test each renderer on supported devices, then document compatibility and recommended defaults.
 - [ ] Add a safe app-update path for newer native renderer builds.

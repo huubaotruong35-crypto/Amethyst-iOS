@@ -153,7 +153,7 @@ static NSArray<NSDictionary *> *ZLRendererModRecordsFromJAR(NSString *jarPath) {
     }
 
     NSMutableArray<NSDictionary *> *records = [NSMutableArray array];
-    NSSet<NSString *> *supportedRendererModIDs = [NSSet setWithArray:@[@"sodium", @"embeddium", @"iris", @"optifine", @"indium", @"distanthorizons", @"distant_horizons", @"journeymap", @"xaerominimap", @"xaeroworldmap", @"create", @"tacz", @"physicsmod"]];
+    NSSet<NSString *> *supportedRendererModIDs = [NSSet setWithArray:@[@"sodium", @"embeddium", @"iris", @"optifine", @"indium", @"distanthorizons", @"distant_horizons"]];
 
     UZKFileInfo *fabricEntry = metadataEntries[@"fabric.mod.json"];
     if (fabricEntry) {

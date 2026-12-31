@@ -256,7 +256,7 @@ check:
 		$(info $(shell printf "%-20s" "$(v)") = $(value $(v)))) \
 	)
 
-native: dep_mg
+native: dep_mg dep_gl4es
 	echo '[Amethyst v$(VERSION)] native - start'
 	mkdir -p $(WORKINGDIR)
 	cd $(WORKINGDIR) && cmake \
@@ -324,6 +324,12 @@ dep_mg:
 	cp $(WORKINGDIR)/mobileglues/libmobileglues.dylib $(WORKINGDIR)/libmobileglues.dylib
 	echo '[Amethyst v$(VERSION)] dep_mg - end'
 
+dep_gl4es:
+	echo '[Amethyst v$(VERSION)] dep_gl4es - start'
+	bash "$(SOURCEDIR)/Natives/scripts/build_gl4es_ios.sh" "$(SDKPATH)" "$(WORKINGDIR)/gl4es-ios" "$(JOBS)"
+	cp "$(WORKINGDIR)/gl4es-ios/libgl4es_117.dylib" "$(WORKINGDIR)/libgl4es_117.dylib"
+	echo '[Amethyst v$(VERSION)] dep_gl4es - end'
+
 dep_lwjgl34: java
 	echo '[Amethyst v$(VERSION)] dep_lwjgl34 - start'
 	bash "$(SOURCEDIR)/Natives/scripts/build_lwjgl34_ios.sh" "$(SOURCEDIR)" "$(WORKINGDIR)/lwjgl34" "$(BOOTJDK)" "$(JOBS)"
@@ -354,6 +360,7 @@ payload: native dep_mg java jre assets dep_lwjgl34
 	cp -R $(SOURCEDIR)/Natives/resources/en.lproj/LaunchScreen.storyboardc $(WORKINGDIR)/AngelAuraAmethyst.app/Base.lproj/ || exit 1
 	cp -R $(SOURCEDIR)/Natives/resources/* $(WORKINGDIR)/AngelAuraAmethyst.app/ || exit 1
 	cp $(WORKINGDIR)/*.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	rm -f $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/libgl4es_114.dylib
 	cp -R $(SOURCEDIR)/JavaApp/libs/others/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	cp $(SOURCEDIR)/JavaApp/build/*.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	cp -R $(WORKINGDIR)/lwjgl34/Frameworks341/* $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks341/ || exit 1
@@ -462,4 +469,4 @@ clean:
 
 		
 
-.PHONY: all clean check native java jre package package-trollstore dsym deploy help
+.PHONY: all clean check native dep_gl4es java jre package package-trollstore dsym deploy help
