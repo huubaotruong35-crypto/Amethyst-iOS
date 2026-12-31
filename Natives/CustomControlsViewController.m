@@ -1,3 +1,4 @@
+#import <stdint.h>
 #import "CustomControlsViewController.h"
 #import "DBNumberedSlider.h"
 #import "FileListViewController.h"
