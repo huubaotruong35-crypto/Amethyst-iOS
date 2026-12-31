@@ -4,6 +4,7 @@
 
 @interface MinecraftResourceDownloadTask : NSObject
 @property NSProgress *progress, *textProgress;
+@property(nonatomic, copy) NSString *gameDirectory;
 @property NSMutableArray *fileList, *progressList;
 @property NSMutableDictionary* metadata;
 @property(nonatomic, copy) void(^handleError)(void);
