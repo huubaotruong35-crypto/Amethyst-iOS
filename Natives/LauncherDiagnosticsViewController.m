@@ -1,4 +1,5 @@
 #import "LauncherDiagnosticsViewController.h"
+#import "LauncherLogViewerViewController.h"
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
 #import "utils.h"
@@ -215,7 +216,20 @@
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSArray *entries = indexPath.section == 0 ? self.logEntries : self.crashEntries;
     if (indexPath.row >= entries.count) return;
-    [self shareFileAtPath:entries[indexPath.row][@"path"] sourceView:[tableView cellForRowAtIndexPath:indexPath]];
+
+    NSDictionary *entry = entries[indexPath.row];
+    NSString *path = [entry[@"path"] isKindOfClass:NSString.class] ? entry[@"path"] : nil;
+    if (path.pathExtension.length > 0 && [path.pathExtension.lowercaseString isEqualToString:@"gz"]) {
+        // Keep compressed logs exportable without attempting an unbounded decompression in memory.
+        [self shareFileAtPath:path sourceView:[tableView cellForRowAtIndexPath:indexPath]];
+        return;
+    }
+
+    LauncherLogViewerViewController *viewer = [[LauncherLogViewerViewController alloc]
+        initWithFilePath:path
+                gameRoot:self.gameDirectory
+           isCrashReport:(indexPath.section == 1)];
+    [self.navigationController pushViewController:viewer animated:YES];
 }
 
 - (void)shareDiagnosticReport {
