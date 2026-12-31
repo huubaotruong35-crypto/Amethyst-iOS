@@ -328,7 +328,8 @@
         return;
     }
     self.savesDirectory = [gameDirectory stringByAppendingPathComponent:@"saves"];
-    if (![ZLauncherGameDataUtils isPath:self.savesDirectory insideDirectory:gameDirectory]) {
+    NSString *savesDirectory = [self.savesDirectory copy];
+    if (![ZLauncherGameDataUtils isPath:savesDirectory insideDirectory:gameDirectory]) {
         [self showMessage:@"Import failed" message:@"The selected installation's saves folder failed path validation."];
         return;
     }
@@ -341,7 +342,7 @@
         return;
     }
 
-    NSString *destination = [self.savesDirectory stringByAppendingPathComponent:name];
+    NSString *destination = [savesDirectory stringByAppendingPathComponent:name];
     if ([NSFileManager.defaultManager fileExistsAtPath:destination]) {
         NSUInteger suffix = 2;
         NSString *candidate = nil;
@@ -355,7 +356,7 @@
             return;
         }
     }
-    if (![ZLauncherGameDataUtils isPath:destination insideDirectory:self.savesDirectory]) {
+    if (![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory]) {
         if (accessed) [source stopAccessingSecurityScopedResource];
         [self showMessage:@"Import failed" message:@"The destination path failed validation."];
         return;
@@ -370,7 +371,7 @@
         if (![self validateImportedWorldAtURL:source error:&workError]) {
             // Validation failed. No files have been copied.
         } else {
-            if (![NSFileManager.defaultManager createDirectoryAtPath:self.savesDirectory
+            if (![NSFileManager.defaultManager createDirectoryAtPath:savesDirectory
                                          withIntermediateDirectories:YES
                                                           attributes:nil
                                                                error:&workError]) {
