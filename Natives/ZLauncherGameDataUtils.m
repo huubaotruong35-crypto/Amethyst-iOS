@@ -48,4 +48,18 @@
     return target;
 }
 
++ (NSString *)mobileGluesConfigurationDirectoryForProfile:(NSDictionary *)profile error:(NSError **)error {
+    NSString *gameDirectory = [self gameDataDirectoryForProfile:profile error:error];
+    if (gameDirectory.length == 0) return nil;
+
+    NSString *configurationDirectory = [[gameDirectory stringByAppendingPathComponent:@".zlauncher/renderer/mobileglues"]
+        stringByStandardizingPath];
+    if (![self isPath:configurationDirectory insideDirectory:gameDirectory]) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherGameData" code:4
+            userInfo:@{NSLocalizedDescriptionKey:@"The renderer configuration path escapes the selected installation."}];
+        return nil;
+    }
+    return configurationDirectory;
+}
+
 @end
