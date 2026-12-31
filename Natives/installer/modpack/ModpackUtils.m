@@ -113,12 +113,20 @@ static BOOL ZLauncherHasSymlinkInPath(NSString *path, NSString *root) {
         }
 
         NSString *canonical = [[relative precomposedStringWithCanonicalMapping] lowercaseString];
-        NSMutableSet<NSString *> *seen = entry.isDirectory ? seenDirectories : seenFiles;
-        if ([seen containsObject:canonical] || [seenFiles containsObject:canonical] || [seenDirectories containsObject:canonical]) {
-            operationError = ZLauncherModpackArchiveError(9, [NSString stringWithFormat:@"Duplicate path in modpack archive: %@", relative]);
-            break;
+        if (entry.isDirectory || [archiveName hasSuffix:@"/"]) {
+            if ([seenFiles containsObject:canonical]) {
+                operationError = ZLauncherModpackArchiveError(9, [NSString stringWithFormat:@"A directory conflicts with a file in the modpack archive: %@", relative]);
+                break;
+            }
+            // ZIP creators commonly repeat directory entries; they are safe to collapse.
+            [seenDirectories addObject:canonical];
+        } else {
+            if ([seenFiles containsObject:canonical] || [seenDirectories containsObject:canonical]) {
+                operationError = ZLauncherModpackArchiveError(9, [NSString stringWithFormat:@"Duplicate path in modpack archive: %@", relative]);
+                break;
+            }
+            [seenFiles addObject:canonical];
         }
-        [seen addObject:canonical];
 
         if (!entry.isDirectory) {
             if (entry.uncompressedSize > maximumFileBytes ||
