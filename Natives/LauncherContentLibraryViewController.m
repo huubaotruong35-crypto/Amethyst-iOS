@@ -74,6 +74,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (NSDictionary *)primaryFileForModrinthVersion:(NSDictionary *)version;
 - (BOOL)appendModrinthVersionToInstallPlan:(NSDictionary *)version title:(NSString *)title gameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders targetDirectory:(NSString *)targetDirectory visited:(NSMutableSet<NSString *> *)visited plan:(NSMutableArray<NSDictionary *> *)plan errorMessage:(NSString **)errorMessage;
 - (void)downloadNextInstallPlanItem;
+- (BOOL)persistPendingInstallPlan;
+- (void)clearPendingInstallPlan;
+- (void)restorePendingInstallPlanIfNeeded;
 @end
 
 @implementation LauncherContentLibraryViewController
