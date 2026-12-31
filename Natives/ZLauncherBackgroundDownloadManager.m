@@ -1,5 +1,6 @@
 #import "ZLauncherBackgroundDownloadManager.h"
 #include <errno.h>
+#include <sys/stat.h>
 
 static NSString * const ZLBackgroundDownloadRecordPrefix = @"zlauncher.background-download.record.";
 static NSString * const ZLBackgroundDownloadDirectoryName = @"ZLauncherBackgroundDownloads";
@@ -95,7 +96,31 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
                 withIntermediateDirectories:YES
                                  attributes:nil
                                       error:error]) return nil;
+    struct stat directoryInfo;
+    if (lstat(directory.fileSystemRepresentation, &directoryInfo) != 0 ||
+        S_ISLNK(directoryInfo.st_mode) || !S_ISDIR(directoryInfo.st_mode)) {
+        if (error) *error = [NSError errorWithDomain:ZLBackgroundDownloadErrorDomain
+                                                 code:EINVAL
+                                             userInfo:@{NSFilePathErrorKey:directory,
+                                                        NSLocalizedDescriptionKey:@"The persistent download directory is not a regular app-owned folder."}];
+        return nil;
+    }
     return directory;
+}
+
+- (BOOL)isManagedStagedFilePath:(NSString *)path {
+    if (![path isKindOfClass:NSString.class] || path.length == 0) return NO;
+    NSString *directory = [self persistentDownloadDirectoryWithError:nil];
+    if (directory.length == 0) return NO;
+    NSString *normalizedDirectory = directory.stringByStandardizingPath;
+    NSString *normalizedPath = path.stringByStandardizingPath;
+    NSString *prefix = [normalizedDirectory stringByAppendingString:@"/"];
+    if (![normalizedPath hasPrefix:prefix]) return NO;
+
+    struct stat fileInfo;
+    if (lstat(normalizedPath.fileSystemRepresentation, &fileInfo) != 0 ||
+        S_ISLNK(fileInfo.st_mode) || !S_ISREG(fileInfo.st_mode)) return NO;
+    return YES;
 }
 
 - (void)saveRecord:(NSDictionary *)record forIdentifier:(NSString *)identifier {
@@ -117,12 +142,14 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
     if (![self isValidIdentifier:identifier]) return;
     NSDictionary *record = [self downloadRecordForIdentifier:identifier];
     NSString *path = [record[@"filePath"] isKindOfClass:NSString.class] ? record[@"filePath"] : nil;
-    if (path.length > 0) {
+    if (path.length > 0 && [self isManagedStagedFilePath:path]) {
         NSError *removeError = nil;
         [NSFileManager.defaultManager removeItemAtPath:path error:&removeError];
-        if (removeError && removeError.code != NSFileNoSuchFileError) {
+        if (removeError) {
             NSLog(@"[ZLBackgroundDownload] Could not remove staged file %@: %@", path, removeError.localizedDescription);
         }
+    } else if (path.length > 0) {
+        NSLog(@"[ZLBackgroundDownload] Refused to remove a staged path outside the managed download folder.");
     }
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:[self recordKeyForIdentifier:identifier]];
 }
@@ -152,8 +179,9 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
     NSInteger statusCode = [record[@"statusCode"] integerValue];
     NSURL *fileURL = [filePath isKindOfClass:NSString.class] ? [NSURL fileURLWithPath:filePath] : nil;
     NSURL *url = [responseURL isKindOfClass:NSString.class] ? [NSURL URLWithString:responseURL] : nil;
-    NSDictionary *attributes = fileURL ? [NSFileManager.defaultManager attributesOfItemAtPath:fileURL.path error:nil] : nil;
-    if (!fileURL || !url || ![NSFileManager.defaultManager fileExistsAtPath:fileURL.path] ||
+    NSDictionary *attributes = fileURL && [self isManagedStagedFilePath:fileURL.path]
+        ? [NSFileManager.defaultManager attributesOfItemAtPath:fileURL.path error:nil] : nil;
+    if (!fileURL || !url || attributes == nil ||
         statusCode < 200 || statusCode >= 300 ||
         ![url.scheme.lowercaseString isEqualToString:@"https"] ||
         [attributes[NSFileSize] unsignedLongLongValue] == 0) {
