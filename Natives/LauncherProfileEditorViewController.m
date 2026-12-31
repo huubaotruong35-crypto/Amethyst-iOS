@@ -80,7 +80,7 @@
                 if (![ZLauncherGameDataUtils isPath:versionDirectory insideDirectory:profileGameDirectory]) continue;
                 BOOL isDirectory = NO;
                 if ([NSFileManager.defaultManager fileExistsAtPath:versionDirectory isDirectory:&isDirectory] && isDirectory) {
-                    [installedVersions addObject:@{@ "id": versionID, @"type": @"custom"}];
+                    [installedVersions addObject:@{@"id": versionID, @"type": @"custom"}];
                 }
             }
         }
