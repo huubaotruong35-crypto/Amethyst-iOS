@@ -4,6 +4,7 @@
 #import "LauncherNewsViewController.h"
 #import "LauncherPreferences.h"
 #import "LauncherPrefManageJREViewController.h"
+#import "LauncherWorldManagerViewController.h"
 #import "PLProfiles.h"
 #import "utils.h"
 
@@ -205,6 +206,12 @@
     quickActions.distribution = UIStackViewDistributionFillEqually;
     [contentStack addArrangedSubview:quickActions];
 
+    UIButton *worldsButton = [self buttonWithTitle:@"Manage Worlds & Saves"
+                                              symbol:@"globe.americas.fill"
+                                             primary:NO
+                                              action:@selector(openWorldManager:)];
+    [contentStack addArrangedSubview:worldsButton];
+
     UIImageView *libraryIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"]];
     libraryIcon.translatesAutoresizingMaskIntoConstraints = NO;
     libraryIcon.tintColor = [UIColor colorWithRed:0.48 green:0.38 blue:0.94 alpha:1.0];
@@ -385,6 +392,11 @@
 
 - (void)openContentLibrary:(id)sender {
     [self selectSidebarItemAtIndex:2];
+}
+
+- (void)openWorldManager:(id)sender {
+    LauncherWorldManagerViewController *manager = [LauncherWorldManagerViewController new];
+    [self.navigationController pushViewController:manager animated:YES];
 }
 
 - (void)openSettings:(id)sender {
