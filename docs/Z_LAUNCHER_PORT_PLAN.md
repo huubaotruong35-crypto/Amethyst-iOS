@@ -73,6 +73,17 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 **CurseForge note:** the official API requires an API key. Do not commit a key to this repository or embed a developer's private key in the app. A user-configurable secure credential flow and authenticated API client remain future work.
 
+### Accounts and offline use
+- [x] Reuse the inherited Microsoft browser sign-in flow (ASWebAuthenticationSession -> Xbox Live/XSTS -> Minecraft Services) and its iOS Keychain token storage; this is not a newly implemented MSAL/PKCE flow.
+- [x] Keep local/offline profiles available without a network refresh once created.
+- [x] Require a previously saved Microsoft account with a Keychain token before creating a new offline profile, following Zalith Launcher 2's current account policy.
+- [x] Validate offline profile names as 3-16 ASCII letters, digits, or underscores before using them as account-file names.
+- [x] Restore launcher interaction after a failed Microsoft refresh instead of leaving the UI disabled; distinguish temporary network failure from missing/corrupt credentials.
+- [ ] Validate token refresh, expired-token recovery, missing Keychain data, new offline-account creation, cold-start offline launch, and online multiplayer on a real device.
+- [ ] Review the inherited Microsoft authorization flow against current Microsoft identity-platform requirements; do not claim PKCE/MSAL compliance until that migration is designed and tested.
+
+**Offline limitation:** offline mode can only launch game files and versions that were already downloaded. Creating a new offline profile follows the previously-authenticated-account gate. Microsoft/Xbox online services, multiplayer authentication, and fresh downloads still require connectivity. An unavailable or invalid refresh token is not treated as a successful login.
+
 ## Remaining parity work
 
 1. **Installation manager:** create, rename, duplicate, select, and remove isolated instances; select game version and loader; isolate mods, configs, saves, resource packs, and shader packs per instance.
