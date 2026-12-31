@@ -230,44 +230,180 @@
     [self presentViewController:picker animated:YES completion:nil];
 }
 
+- (BOOL)validateImportedWorldAtURL:(NSURL *)source error:(NSError **)error {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSArray<NSURLResourceKey> *keys = @[NSURLIsSymbolicLinkKey, NSURLIsDirectoryKey, NSURLIsRegularFileKey, NSURLFileSizeKey];
+
+    NSDictionary *rootValues = [source resourceValuesForKeys:keys error:error];
+    if (!rootValues || ![rootValues[NSURLIsDirectoryKey] boolValue] || [rootValues[NSURLIsSymbolicLinkKey] boolValue]) {
+        if (error && !*error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:10
+            userInfo:@{NSLocalizedDescriptionKey:@"The selected world must be a regular folder, not a symbolic link."}];
+        return NO;
+    }
+
+    NSURL *levelURL = [source URLByAppendingPathComponent:@"level.dat" isDirectory:NO];
+    NSDictionary *levelValues = [levelURL resourceValuesForKeys:keys error:error];
+    if (!levelValues || ![levelValues[NSURLIsRegularFileKey] boolValue] || [levelValues[NSURLIsSymbolicLinkKey] boolValue]) {
+        if (error && !*error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:11
+            userInfo:@{NSLocalizedDescriptionKey:@"The selected folder must contain a regular level.dat file."}];
+        return NO;
+    }
+    if ([ZLauncherNBTReader readWorldMetadataAtPath:levelURL.path error:error] == nil) {
+        if (error && !*error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:12
+            userInfo:@{NSLocalizedDescriptionKey:@"The selected level.dat is not a supported Minecraft world save."}];
+        return NO;
+    }
+
+    NSString *rootPath = source.URLByStandardizingPath.path;
+    __block NSError *enumerationError = nil;
+    NSDirectoryEnumerator<NSURL *> *enumerator = [manager enumeratorAtURL:source
+        includingPropertiesForKeys:keys
+                           options:0
+                      errorHandler:^BOOL(NSURL *url, NSError *enumerationFailure) {
+        enumerationError = enumerationFailure;
+        return NO;
+    }];
+    if (!enumerator) {
+        if (error) *error = enumerationError ?: [NSError errorWithDomain:@"ZLauncherWorldImport" code:13
+            userInfo:@{NSLocalizedDescriptionKey:@"Unable to inspect the selected world folder."}];
+        return NO;
+    }
+
+    const NSUInteger maximumEntries = 150000;
+    const unsigned long long maximumBytes = 20ULL * 1024ULL * 1024ULL * 1024ULL;
+    NSUInteger entryCount = 0;
+    unsigned long long totalBytes = 0;
+    for (NSURL *itemURL in enumerator) {
+        entryCount += 1;
+        if (entryCount > maximumEntries) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:14
+                userInfo:@{NSLocalizedDescriptionKey:@"This world contains too many files to import safely."}];
+            return NO;
+        }
+        NSString *itemPath = itemURL.URLByStandardizingPath.path;
+        if (![itemPath hasPrefix:[rootPath stringByAppendingString:@"/"]]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:15
+                userInfo:@{NSLocalizedDescriptionKey:@"A world item resolves outside the selected folder."}];
+            return NO;
+        }
+
+        NSError *valueError = nil;
+        NSDictionary *values = [itemURL resourceValuesForKeys:keys error:&valueError];
+        if (!values) {
+            if (error) *error = valueError ?: [NSError errorWithDomain:@"ZLauncherWorldImport" code:16
+                userInfo:@{NSLocalizedDescriptionKey:@"Unable to inspect a file inside the selected world."}];
+            return NO;
+        }
+        if ([values[NSURLIsSymbolicLinkKey] boolValue]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:17
+                userInfo:@{NSLocalizedDescriptionKey:@"This world contains a symbolic link. Import was blocked to prevent files escaping the save folder."}];
+            return NO;
+        }
+        if ([values[NSURLIsRegularFileKey] boolValue]) {
+            unsigned long long size = [values[NSURLFileSizeKey] unsignedLongLongValue];
+            if (size > maximumBytes - totalBytes) {
+                if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:18
+                    userInfo:@{NSLocalizedDescriptionKey:@"This world is larger than the 20 GB import safety limit."}];
+                return NO;
+            }
+            totalBytes += size;
+        }
+    }
+    if (enumerationError) {
+        if (error) *error = enumerationError;
+        return NO;
+    }
+    return YES;
+}
+
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *source = urls.firstObject;
     if (!source) return;
 
+    NSError *pathError = nil;
+    NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    if (gameDirectory.length == 0) {
+        [self showMessage:@"Import failed" message:pathError.localizedDescription ?: @"The selected installation folder is unavailable."];
+        return;
+    }
+    self.savesDirectory = [gameDirectory stringByAppendingPathComponent:@"saves"];
+    if (![ZLauncherGameDataUtils isPath:self.savesDirectory insideDirectory:gameDirectory]) {
+        [self showMessage:@"Import failed" message:@"The selected installation's saves folder failed path validation."];
+        return;
+    }
+
     BOOL accessed = [source startAccessingSecurityScopedResource];
-    NSError *error = nil;
-    BOOL isDirectory = NO;
-    if (![NSFileManager.defaultManager fileExistsAtPath:source.path isDirectory:&isDirectory] || !isDirectory) {
-        error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:1 userInfo:@{NSLocalizedDescriptionKey:@"The selected item is not a folder."}];
-    } else if (![NSFileManager.defaultManager fileExistsAtPath:[source.path stringByAppendingPathComponent:@"level.dat"]]) {
-        error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:2 userInfo:@{NSLocalizedDescriptionKey:@"The selected folder does not contain a Minecraft world (level.dat)."}];
-    } else if ([ZLauncherNBTReader readWorldMetadataAtPath:[source.path stringByAppendingPathComponent:@"level.dat"] error:nil] == nil) {
-        error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:5 userInfo:@{NSLocalizedDescriptionKey:@"The selected level.dat file is not a supported, readable Minecraft world save."}];
-    }
-
     NSString *name = source.lastPathComponent;
-    if (!error && ![self isSafeWorldFolderName:name]) {
-        error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:3 userInfo:@{NSLocalizedDescriptionKey:@"The selected folder has an invalid name."}];
+    if (![self isSafeWorldFolderName:name]) {
+        if (accessed) [source stopAccessingSecurityScopedResource];
+        [self showMessage:@"Import failed" message:@"The selected folder has an invalid name."];
+        return;
     }
 
-    NSString *destination = [self.savesDirectory stringByAppendingPathComponent:name ?: @""];
-    if (!error && [NSFileManager.defaultManager fileExistsAtPath:destination]) {
+    NSString *destination = [self.savesDirectory stringByAppendingPathComponent:name];
+    if ([NSFileManager.defaultManager fileExistsAtPath:destination]) {
         NSUInteger suffix = 2;
         NSString *candidate = nil;
         do {
             candidate = [NSString stringWithFormat:@"%@ (%lu)", name, (unsigned long)suffix++];
             destination = [self.savesDirectory stringByAppendingPathComponent:candidate];
         } while ([NSFileManager.defaultManager fileExistsAtPath:destination] && suffix < 1000);
-        if (suffix >= 1000) error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:4 userInfo:@{NSLocalizedDescriptionKey:@"Too many worlds already use this name."}];
+        if (suffix >= 1000) {
+            if (accessed) [source stopAccessingSecurityScopedResource];
+            [self showMessage:@"Import failed" message:@"Too many worlds already use this name."];
+            return;
+        }
+    }
+    if (![ZLauncherGameDataUtils isPath:destination insideDirectory:self.savesDirectory]) {
+        if (accessed) [source stopAccessingSecurityScopedResource];
+        [self showMessage:@"Import failed" message:@"The destination path failed validation."];
+        return;
     }
 
-    if (!error) [NSFileManager.defaultManager createDirectoryAtPath:self.savesDirectory withIntermediateDirectories:YES attributes:nil error:&error];
-    if (!error && ![NSFileManager.defaultManager copyItemAtURL:source toURL:[NSURL fileURLWithPath:destination isDirectory:YES] error:&error]) {
-        [NSFileManager.defaultManager removeItemAtPath:destination error:nil];
-    }
-    if (accessed) [source stopAccessingSecurityScopedResource];
-    if (error) [self showMessage:@"Import failed" message:error.localizedDescription];
-    [self reloadWorlds];
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Importing world"
+                                                                       message:@"Checking world files and copying the save folder…"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:progress animated:YES completion:nil];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *workError = nil;
+        if (![self validateImportedWorldAtURL:source error:&workError]) {
+            // Validation failed. No files have been copied.
+        } else {
+            if (![NSFileManager.defaultManager createDirectoryAtPath:self.savesDirectory
+                                         withIntermediateDirectories:YES
+                                                          attributes:nil
+                                                               error:&workError]) {
+                // Preserve the directory creation error.
+            } else {
+                NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+                __block NSError *copyError = nil;
+                NSError *coordinationError = nil;
+                [coordinator coordinateReadingItemAtURL:source
+                                                   options:NSFileCoordinatorReadingWithoutChanges
+                                                     error:&coordinationError
+                                                byAccessor:^(NSURL *coordinatedURL) {
+                    [NSFileManager.defaultManager copyItemAtURL:coordinatedURL
+                                                          toURL:[NSURL fileURLWithPath:destination isDirectory:YES]
+                                                          error:&copyError];
+                }];
+                workError = copyError ?: coordinationError;
+                if (!workError && [ZLauncherNBTReader readWorldMetadataAtPath:[destination stringByAppendingPathComponent:@"level.dat"] error:&workError] == nil && !workError) {
+                    workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:19
+                        userInfo:@{NSLocalizedDescriptionKey:@"The copied world failed its final metadata check."}];
+                }
+                if (workError) [NSFileManager.defaultManager removeItemAtPath:destination error:nil];
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (accessed) [source stopAccessingSecurityScopedResource];
+            [progress dismissViewControllerAnimated:YES completion:^{
+                if (workError) [self showMessage:@"Import failed" message:workError.localizedDescription ?: @"Unable to import this world."];
+                else [self showMessage:@"World imported" message:@"The world was copied into the selected installation's saves folder."];
+                [self reloadWorlds];
+            }];
+        });
+    });
 }
 
 - (void)showMessage:(NSString *)title message:(NSString *)message {
