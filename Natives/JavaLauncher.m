@@ -47,8 +47,10 @@ void init_loadDefaultEnv() {
     // Fix white color on banner and sheep, since GL4ES 1.1.5
     setenv("LIBGL_NORMALIZE", "1", 1);
 
-    // Override OpenGL version to 4.1 for Zink
-    setenv("MESA_GL_VERSION_OVERRIDE", "4.1", 1);
+    // Renderer-specific variables are resolved after the selected installation is known.
+    unsetenv("MESA_GL_VERSION_OVERRIDE");
+    unsetenv("MG_DIR_PATH");
+    unsetenv("RENDERER");
 
     // Runs JVM in a separate thread
     setenv("HACK_IGNORE_START_ON_FIRST_THREAD", "1", 1);
@@ -98,6 +100,106 @@ void init_loadCustomJvmFlags(int* argc, const char** argv) {
 
         NSLog(@"[JavaLauncher] Added custom JVM flag: %s", argv[*argc]);
     }
+}
+
+
+static BOOL ZLParseMinecraftVersion(NSString *version, NSInteger *majorOut, NSInteger *minorOut, NSInteger *patchOut) {
+    if (![version isKindOfClass:NSString.class]) return NO;
+    NSArray<NSString *> *parts = [version componentsSeparatedByString:@"."];
+    if (parts.count < 2) return NO;
+
+    NSInteger major = [parts[0] integerValue];
+    NSInteger minor = [parts[1] integerValue];
+    NSInteger patch = parts.count > 2 ? [parts[2] integerValue] : 0;
+    if (major <= 0 || minor < 0 || patch < 0) return NO;
+
+    if (majorOut) *majorOut = major;
+    if (minorOut) *minorOut = minor;
+    if (patchOut) *patchOut = patch;
+    return YES;
+}
+
+static NSString *ZLDetectRendererMod(NSString *gameDirectory) {
+    NSString *modsDirectory = [gameDirectory stringByAppendingPathComponent:@"mods"];
+    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:modsDirectory error:nil];
+    NSArray<NSString *> *hints = @[@"sodium", @"iris", @"embeddium", @"rubidium", @"oculus",
+                                   @"canvas", @"angelica", @"actinium"];
+    for (NSString *file in files) {
+        if (![file.pathExtension.lowercaseString isEqualToString:@"jar"]) continue;
+        NSString *lowercaseName = file.lowercaseString;
+        for (NSString *hint in hints) {
+            if ([lowercaseName containsString:hint]) return hint;
+        }
+    }
+    return nil;
+}
+
+static BOOL ZLRendererLibraryExists(NSString *rendererLibrary) {
+    if (rendererLibrary.length == 0) return NO;
+    NSString *frameworkDirectory = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks"];
+    NSString *path = [frameworkDirectory stringByAppendingPathComponent:rendererLibrary];
+    return [fm fileExistsAtPath:path];
+}
+
+static NSString *ZLResolveRenderer(NSString *requestedRenderer,
+                                   NSString *minecraftVersion,
+                                   NSString *gameDirectory,
+                                   NSString **selectionReason) {
+    NSString *requested = [requestedRenderer isKindOfClass:NSString.class] ? requestedRenderer : @"auto";
+    BOOL automatic = requested.length == 0 || [requested isEqualToString:@"auto"];
+    NSString *candidate = requested;
+    NSString *reason = automatic ? @"automatic compatibility policy" : @"profile override";
+
+    if (automatic) {
+        NSString *rendererMod = ZLDetectRendererMod(gameDirectory);
+        NSInteger major = 0, minor = 0, patch = 0;
+        BOOL knownVersion = ZLParseMinecraftVersion(minecraftVersion, &major, &minor, &patch);
+        BOOL legacy = knownVersion && major == 1 && minor < 17;
+        BOOL angleEra = knownVersion &&
+            (major > 1 || (major == 1 && (minor > 20 || (minor == 20 && patch >= 2))));
+
+        // Known renderer-heavy mod families are routed to MobileGlues first.
+        // Older games without those hints keep the legacy GL4ES path.
+        if (rendererMod.length > 0) {
+            candidate = @(RENDERER_NAME_MOBILEGLUES);
+            reason = [NSString stringWithFormat:@"detected mod hint: %@", rendererMod];
+        } else if (legacy) {
+            candidate = @(RENDERER_NAME_GL4ES);
+            reason = @"legacy Minecraft version before 1.17";
+        } else if (angleEra) {
+            // Retains the existing source-level 1.20.2+ ANGLE workaround,
+            // instead of applying that workaround to every version.
+            candidate = @(RENDERER_NAME_MTL_ANGLE);
+            reason = @"Minecraft 1.20.2 or newer";
+        } else {
+            candidate = @(RENDERER_NAME_MOBILEGLUES);
+            reason = knownVersion ? @"modern Minecraft version" : @"unknown version; MobileGlues fallback";
+        }
+    }
+
+    if (ZLRendererLibraryExists(candidate)) {
+        if (selectionReason) *selectionReason = reason;
+        return candidate;
+    }
+
+    NSLog(@"[Graphics] Renderer %@ is not bundled; searching an available fallback.", candidate);
+    NSArray<NSString *> *fallbacks = @[
+        @(RENDERER_NAME_MOBILEGLUES),
+        @(RENDERER_NAME_MTL_ANGLE),
+        @(RENDERER_NAME_GL4ES),
+        @(RENDERER_NAME_VK_ZINK)
+    ];
+    for (NSString *fallback in fallbacks) {
+        if (ZLRendererLibraryExists(fallback)) {
+            if (selectionReason) {
+                *selectionReason = [NSString stringWithFormat:@"%@; requested library missing, fallback selected", reason];
+            }
+            return fallback;
+        }
+    }
+
+    if (selectionReason) *selectionReason = @"no bundled renderer library was found";
+    return nil;
 }
 
 int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {
@@ -170,12 +272,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             defaultJRETag = @"1_17_newer";
         }
 
-        // Setup RENDERER
-        NSString *renderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
-        NSLog(@"[JavaLauncher] RENDERER is set to %@\n", renderer);
-        setenv("RENDERER", renderer.UTF8String, 1);
-        // Resolve and validate the profile's game-data path using the same
-        // canonical containment checks as the file, world, and server managers.
+        // Resolve and validate the profile's game-data path before choosing the renderer.
         NSError *gameDirectoryError = nil;
         NSDictionary *selectedProfile = PLProfiles.current.selectedProfile;
         gameDir = [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile
@@ -187,6 +284,47 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             showDialog(localize(@"Error", nil),
                        gameDirectoryError.localizedDescription ?: @"The selected installation folder is invalid.");
             return 1;
+        }
+
+        NSString *versionIdentifier = [launchTarget isKindOfClass:NSDictionary.class]
+            ? launchTarget[@"id"] : selectedProfile[@"lastVersionId"];
+        NSString *requestedRenderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
+        NSString *rendererReason = nil;
+        NSString *renderer = ZLResolveRenderer(requestedRenderer, versionIdentifier, gameDir, &rendererReason);
+        if (renderer.length == 0) {
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Error", nil), @"No supported renderer library is available in this iOS build.");
+            return 1;
+        }
+
+        NSLog(@"[Graphics] Minecraft %@ | requested=%@ | selected=%@ | reason=%@",
+              versionIdentifier ?: @"unknown", requestedRenderer ?: @"auto", renderer, rendererReason ?: @"unknown");
+        setenv("RENDERER", renderer.UTF8String, 1);
+
+        if ([renderer isEqualToString:@(RENDERER_NAME_MOBILEGLUES)]) {
+            NSError *mobileGluesPathError = nil;
+            NSString *mobileGluesDirectory =
+                [ZLauncherGameDataUtils mobileGluesConfigurationDirectoryForProfile:selectedProfile
+                                                                               error:&mobileGluesPathError];
+            if (mobileGluesDirectory.length == 0 ||
+                ![fm createDirectoryAtPath:mobileGluesDirectory
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:&mobileGluesPathError]) {
+                UIKit_returnToSplitView();
+                showDialog(localize(@"Error", nil),
+                           mobileGluesPathError.localizedDescription ?: @"Could not prepare MobileGlues settings.");
+                return 1;
+            }
+            setenv("MG_DIR_PATH", mobileGluesDirectory.UTF8String, 1);
+        } else {
+            unsetenv("MG_DIR_PATH");
+        }
+
+        if ([renderer isEqualToString:@(RENDERER_NAME_VK_ZINK)]) {
+            setenv("MESA_GL_VERSION_OVERRIDE", "4.1", 1);
+        } else {
+            unsetenv("MESA_GL_VERSION_OVERRIDE");
         }
     } else {
         defaultJRETag = @"execute_jar";
@@ -258,13 +396,9 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     //margv[++margc] = "-Dorg.lwjgl.util.NoChecks=true";
     margv[++margc] = "-Dlog4j2.formatMsgNoLookups=true";
 
-    // Preset OpenGL libname
+    // The renderer has already been selected and checked against bundled libraries.
     const char *glLibName = getenv("RENDERER");
-    if (glLibName) {
-        if (!strcmp(glLibName, "auto")) {
-            // workaround only applies to 1.20.2+
-            glLibName = RENDERER_NAME_MTL_ANGLE;
-        }
+    if (glLibName && strcmp(glLibName, "auto") != 0) {
         margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.opengl.libname=%s", glLibName].UTF8String;
     }
 
