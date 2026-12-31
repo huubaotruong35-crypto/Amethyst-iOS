@@ -142,13 +142,23 @@ static BOOL ZLauncherHasSymlinkInPath(NSString *path, NSString *root) {
     if (!operationError) {
         for (NSString *file in seenFiles) {
             NSArray<NSString *> *components = [file componentsSeparatedByString:@"/"];
-            if (components.count < 2) continue;
-            NSMutableArray<NSString *> *parents = [NSMutableArray array];
-            for (NSUInteger index = 0; index + 1 < components.count; index++) {
-                [parents addObject:components[index]];
-                NSString *parent = [[parents componentsJoinedByString:@"/"] lowercaseString];
-                if ([seenFiles containsObject:parent]) {
-                    operationError = ZLauncherModpackArchiveError(11, [NSString stringWithFormat:@"A file conflicts with a child path in the modpack: %@", file]);
+            if (components.count > 1) {
+                NSMutableArray<NSString *> *parents = [NSMutableArray array];
+                for (NSUInteger index = 0; index + 1 < components.count; index++) {
+                    [parents addObject:components[index]];
+                    NSString *parent = [[parents componentsJoinedByString:@"/"] lowercaseString];
+                    if ([seenFiles containsObject:parent]) {
+                        operationError = ZLauncherModpackArchiveError(11, [NSString stringWithFormat:@"A file conflicts with a child path in the modpack: %@", file]);
+                        break;
+                    }
+                }
+            }
+            if (operationError) break;
+
+            NSString *directoryPrefix = [file stringByAppendingString:@"/"];
+            for (NSString *directory in seenDirectories) {
+                if ([directory hasPrefix:directoryPrefix]) {
+                    operationError = ZLauncherModpackArchiveError(12, [NSString stringWithFormat:@"A file is also used as a parent directory in the modpack: %@", file]);
                     break;
                 }
             }
