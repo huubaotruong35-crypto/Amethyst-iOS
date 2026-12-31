@@ -60,6 +60,14 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
 
 @implementation LauncherNavigationController
 
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskLandscape;
+}
+
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
