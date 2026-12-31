@@ -27,6 +27,12 @@ assert make_current_body.index("br_make_current(window)") < make_current_body.in
 init_open_body = function_body("int pojavInitOpenGL()")
 assert "RTLD_LAZY | RTLD_GLOBAL" in init_open_body
 assert 'dlsym(g_rendererLibraryHandle, "initialize_gl4es")' in init_open_body
+assert "return 1;" in init_open_body
+assert "return JNI_FALSE;" not in init_open_body
+
+create_body = function_body("void* pojavCreateContext(basic_render_window_t* contextSrc)")
+assert create_body.index("pojavInitOpenGL() != 0") < create_body.index("inited = YES")
+assert "return NULL" in create_body
 
 assert "-DNO_INIT_CONSTRUCTOR" in build
 assert 'grep -Eq " _initialize_gl4es$"' in build

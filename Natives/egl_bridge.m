@@ -98,7 +98,7 @@ int pojavInitOpenGL() {
         const char *loadError = dlerror();
         NSDebugLog(@"EGLBridge: failed to load renderer %@: %s", renderer,
                    loadError ? loadError : "unknown error");
-        return JNI_FALSE;
+        return 1;
     }
 
     if (g_isGL4ESRenderer) {
@@ -108,7 +108,7 @@ int pojavInitOpenGL() {
         if (symbolError || !g_gl4esInitialize) {
             NSDebugLog(@"EGLBridge: GL4ES initialize_gl4es symbol is unavailable: %s",
                        symbolError ? symbolError : "unknown symbol error");
-            return JNI_FALSE;
+            return 1;
         }
     }
 
@@ -152,8 +152,11 @@ void* pojavCreateContext(basic_render_window_t* contextSrc) {
 
     static BOOL inited = NO;
     if (!inited) {
+        if (pojavInitOpenGL() != 0) {
+            NSDebugLog(@"EGLBridge: renderer initialization failed; refusing to create a GL context");
+            return NULL;
+        }
         inited = YES;
-        pojavInitOpenGL();
     }
 
     return br_init_context(contextSrc);
