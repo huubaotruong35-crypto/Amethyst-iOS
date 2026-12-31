@@ -21,6 +21,7 @@
 #import "PLLogOutputView.h"
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
+#import "external/UnzipKit/UZKArchive.h"
 
 #define fm NSFileManager.defaultManager
 
@@ -126,16 +127,126 @@ static BOOL ZLParseMinecraftVersion(NSString *version, NSInteger *majorOut, NSIn
     return YES;
 }
 
+static NSArray<NSDictionary *> *ZLRendererModRecordsFromJAR(NSString *jarPath) {
+    NSError *archiveError = nil;
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:jarPath error:&archiveError];
+    if (!archive) return @[];
+
+    NSArray<UZKFileInfo *> *entries = [archive listFileInfo:&archiveError];
+    if (![entries isKindOfClass:NSArray.class]) return @[];
+
+    NSMutableDictionary<NSString *, UZKFileInfo *> *metadataEntries = [NSMutableDictionary dictionary];
+    NSSet<NSString *> *metadataPaths = [NSSet setWithArray:@[
+        @"fabric.mod.json",
+        @"quilt.mod.json",
+        @"META-INF/mods.toml",
+        @"META-INF/neoforge.mods.toml"
+    ]];
+
+    for (UZKFileInfo *entry in entries) {
+        NSString *name = [entry.filename isKindOfClass:NSString.class] ? entry.filename : @"";
+        if (![metadataPaths containsObject:name]) continue;
+        if (entry.uncompressedSize == 0 || entry.uncompressedSize > 128 * 1024) continue;
+        metadataEntries[name] = entry;
+    }
+
+    NSMutableArray<NSDictionary *> *records = [NSMutableArray array];
+    NSSet<NSString *> *supportedRendererModIDs = [NSSet setWithArray:@[@"sodium", @"iris"]];
+
+    UZKFileInfo *fabricEntry = metadataEntries[@"fabric.mod.json"];
+    if (fabricEntry) {
+        NSError *readError = nil;
+        NSData *data = [archive extractDataFromFile:fabricEntry.filename error:&readError];
+        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&readError] : nil;
+        if ([parsed isKindOfClass:NSDictionary.class]) {
+            NSDictionary *json = parsed;
+            NSString *modID = [json[@"id"] isKindOfClass:NSString.class]
+                ? [json[@"id"] lowercaseString] : nil;
+            NSString *version = [json[@"version"] isKindOfClass:NSString.class]
+                ? json[@"version"] : @"unknown";
+            if (modID.length > 0 && [supportedRendererModIDs containsObject:modID]) {
+                [records addObject:@{@"id": modID, @"version": version, @"loader": @"fabric"}];
+            }
+        }
+    }
+
+    UZKFileInfo *quiltEntry = metadataEntries[@"quilt.mod.json"];
+    if (quiltEntry) {
+        NSError *readError = nil;
+        NSData *data = [archive extractDataFromFile:quiltEntry.filename error:&readError];
+        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&readError] : nil;
+        NSDictionary *root = [parsed isKindOfClass:NSDictionary.class] ? parsed : nil;
+        NSDictionary *loader = [root[@"quilt_loader"] isKindOfClass:NSDictionary.class]
+            ? root[@"quilt_loader"] : nil;
+        NSString *modID = [loader[@"id"] isKindOfClass:NSString.class]
+            ? [loader[@"id"] lowercaseString] : nil;
+        NSString *version = [loader[@"version"] isKindOfClass:NSString.class]
+            ? loader[@"version"] : @"unknown";
+        if (modID.length > 0 && [supportedRendererModIDs containsObject:modID]) {
+            [records addObject:@{@"id": modID, @"version": version, @"loader": @"quilt"}];
+        }
+    }
+
+    for (NSString *tomlPath in @[@"META-INF/mods.toml", @"META-INF/neoforge.mods.toml"]) {
+        UZKFileInfo *tomlEntry = metadataEntries[tomlPath];
+        if (!tomlEntry) continue;
+        NSError *readError = nil;
+        NSData *data = [archive extractDataFromFile:tomlEntry.filename error:&readError];
+        NSString *toml = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+        if (toml.length == 0) continue;
+
+        NSRegularExpression *idExpression =
+            [NSRegularExpression regularExpressionWithPattern:@"(?m)^\\s*modId\\s*=\\s*[\\"']([A-Za-z0-9_.-]+)[\\"']"
+                                                        options:0 error:nil];
+        NSArray<NSTextCheckingResult *> *matches =
+            [idExpression matchesInString:toml options:0 range:NSMakeRange(0, toml.length)];
+        for (NSTextCheckingResult *match in matches) {
+            if (match.numberOfRanges < 2) continue;
+            NSString *modID = [[toml substringWithRange:[match rangeAtIndex:1]] lowercaseString];
+            if (![supportedRendererModIDs containsObject:modID]) continue;
+            if ([records indexOfObjectPassingTest:^BOOL(NSDictionary *record, NSUInteger idx, BOOL *stop) {
+                return [record[@"id"] isEqualToString:modID];
+            }] != NSNotFound) continue;
+            [records addObject:@{@"id": modID, @"version": @"declared in mods.toml", @"loader": @"forge"}];
+        }
+    }
+
+    return records;
+}
+
 static NSString *ZLDetectRendererMod(NSString *gameDirectory) {
     NSString *modsDirectory = [gameDirectory stringByAppendingPathComponent:@"mods"];
-    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:modsDirectory error:nil];
-    NSArray<NSString *> *hints = @[@"sodium", @"iris", @"embeddium", @"rubidium", @"oculus",
-                                   @"canvas", @"angelica", @"actinium"];
+    BOOL isDirectory = NO;
+    if (![fm fileExistsAtPath:modsDirectory isDirectory:&isDirectory] || !isDirectory) return nil;
+
+    NSArray<NSString *> *files =
+        [[fm contentsOfDirectoryAtPath:modsDirectory error:nil] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    if (![files isKindOfClass:NSArray.class]) return nil;
+
+    NSUInteger inspectedJARs = 0;
+    const unsigned long long maximumJARBytes = 256ULL * 1024ULL * 1024ULL;
     for (NSString *file in files) {
         if (![file.pathExtension.lowercaseString isEqualToString:@"jar"]) continue;
-        NSString *lowercaseName = file.lowercaseString;
-        for (NSString *hint in hints) {
-            if ([lowercaseName containsString:hint]) return hint;
+        if (++inspectedJARs > 128) break;
+
+        NSString *path = [[modsDirectory stringByAppendingPathComponent:file] stringByStandardizingPath];
+        if (![ZLauncherGameDataUtils isPath:path insideDirectory:modsDirectory]) continue;
+
+        NSDictionary *attributes = [fm attributesOfItemAtPath:path error:nil];
+        if (![attributes[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
+        unsigned long long fileSize = [attributes[NSFileSize] unsignedLongLongValue];
+        if (fileSize == 0 || fileSize > maximumJARBytes) continue;
+
+        NSURL *url = [NSURL fileURLWithPath:path];
+        NSNumber *isSymbolicLink = nil;
+        [url getResourceValue:&isSymbolicLink forKey:NSURLIsSymbolicLinkKey error:nil];
+        if (isSymbolicLink.boolValue) continue;
+
+        for (NSDictionary *record in ZLRendererModRecordsFromJAR(path)) {
+            NSString *modID = record[@"id"];
+            NSString *version = record[@"version"];
+            NSString *loader = record[@"loader"];
+            return [NSString stringWithFormat:@"%@ %@ (%@, metadata)", modID, version ?: @"unknown", loader ?: @"unknown"];
         }
     }
     return nil;
