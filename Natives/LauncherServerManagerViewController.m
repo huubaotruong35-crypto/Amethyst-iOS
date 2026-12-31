@@ -1,6 +1,9 @@
 #import "LauncherServerManagerViewController.h"
 #import "ZLauncherServerStatusPinger.h"
+#import "ZLauncherNBTReader.h"
+#import "ZLauncherGameDataUtils.h"
 #import "utils.h"
+#import "PLProfiles.h"
 
 @interface LauncherServerManagerViewController ()
 @property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *servers;
@@ -37,7 +40,8 @@
 
     UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addServer)];
     UIBarButtonItem *refresh = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refreshAll)];
-    self.navigationItem.rightBarButtonItems = @[refresh, add];
+    UIBarButtonItem *import = [[UIBarButtonItem alloc] initWithTitle:@"Import" style:UIBarButtonItemStylePlain target:self action:@selector(importMinecraftServers)];
+    self.navigationItem.rightBarButtonItems = @[refresh, add, import];
     self.navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
     self.navigationItem.leftItemsSupplementBackButton = YES;
     [self updateEmptyState];
@@ -131,6 +135,56 @@
         }];
         return [UIMenu menuWithTitle:server[@"name"] children:@[ping, copy, edit, remove]];
     }];
+}
+
+- (void)importMinecraftServers {
+    NSError *pathError = nil;
+    NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    if (gameDirectory.length == 0) {
+        [self showMessage:@"Cannot import servers" message:pathError.localizedDescription ?: @"The selected installation folder is unavailable."];
+        return;
+    }
+
+    NSString *serversDatPath = [gameDirectory stringByAppendingPathComponent:@"servers.dat"];
+    NSError *readError = nil;
+    NSArray<NSDictionary *> *imported = [ZLauncherNBTReader readServerListAtPath:serversDatPath error:&readError];
+    if (imported == nil) {
+        [self showMessage:@"Cannot import servers" message:readError.localizedDescription ?: @"No readable servers.dat was found in this installation."];
+        return;
+    }
+
+    NSUInteger added = 0;
+    for (NSDictionary *entry in imported) {
+        NSError *addressError = nil;
+        NSString *address = [ZLauncherServerStatusPinger normalizedAddress:entry[@"address"] error:&addressError];
+        if (address.length == 0) continue;
+
+        BOOL alreadySaved = NO;
+        for (NSDictionary *saved in self.servers) {
+            NSError *existingError = nil;
+            NSString *existing = [ZLauncherServerStatusPinger normalizedAddress:saved[@"address"] error:&existingError];
+            if (existing.length > 0 && [existing caseInsensitiveCompare:address] == NSOrderedSame) {
+                alreadySaved = YES;
+                break;
+            }
+        }
+        if (alreadySaved) continue;
+
+        [self.servers addObject:@{
+            @"id":NSUUID.UUID.UUIDString,
+            @"name":entry[@"name"] ?: address,
+            @"address":address
+        }];
+        added += 1;
+    }
+
+    [self saveServers];
+    [self updateEmptyState];
+    [self.tableView reloadData];
+    [self refreshAll];
+    [self showMessage:@"Server import complete"
+              message:[NSString stringWithFormat:@"Added %lu new server(s) from the selected installation's servers.dat. The original file was not changed.", (unsigned long)added]];
 }
 
 - (void)addServer {

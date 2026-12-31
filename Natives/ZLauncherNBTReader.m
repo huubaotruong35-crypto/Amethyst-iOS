@@ -188,7 +188,97 @@ static NSData *ZLDecompressGzip(NSData *compressed, NSError **error) {
     return output;
 }
 
+static BOOL ZLParseServerCompound(ZLNBTCursor *cursor, NSUInteger depth, NSMutableDictionary *server) {
+    if (depth > 64) return NO;
+    for (NSUInteger item = 0; item < 100000; item++) {
+        uint8_t type = 0;
+        if (!ZLNBTReadU8(cursor, &type)) return NO;
+        if (type == 0) return YES;
+
+        NSString *name = nil;
+        if (type > 12 || !ZLNBTReadString(cursor, &name)) return NO;
+        if ((type == 8) && ([name isEqualToString:@"name"] || [name isEqualToString:@"ip"])) {
+            NSString *value = nil;
+            if (!ZLNBTReadString(cursor, &value)) return NO;
+            server[name] = value;
+        } else if (!ZLParseNBTPayload(cursor, type, depth + 1, [NSMutableDictionary dictionary])) {
+            return NO;
+        }
+    }
+    return NO;
+}
+
+static NSArray<NSDictionary *> *ZLParseServerList(NSData *data, NSError **error) {
+    ZLNBTCursor cursor = {data.bytes, data.length, 0};
+    uint8_t rootType = 0;
+    NSString *rootName = nil;
+    if (!ZLNBTReadU8(&cursor, &rootType) || rootType != 10 || !ZLNBTReadString(&cursor, &rootName)) {
+        if (error) *error = ZLNBTReturnError(6, @"The servers.dat NBT root is invalid.");
+        return nil;
+    }
+    (void)rootName;
+
+    NSMutableArray<NSDictionary *> *servers = [NSMutableArray array];
+    BOOL foundServerList = NO;
+    BOOL rootEnded = NO;
+    for (NSUInteger item = 0; item < 100000; item++) {
+        uint8_t type = 0;
+        if (!ZLNBTReadU8(&cursor, &type)) break;
+        if (type == 0) {
+            rootEnded = YES;
+            break;
+        }
+
+        NSString *name = nil;
+        if (type > 12 || !ZLNBTReadString(&cursor, &name)) break;
+        if (type == 9 && [name isEqualToString:@"servers"]) {
+            uint8_t elementType = 0;
+            uint32_t count = 0;
+            if (!ZLNBTReadU8(&cursor, &elementType) || !ZLNBTReadU32(&cursor, &count) ||
+                elementType != 10 || (int32_t)count < 0 || count > 10000U) {
+                if (error) *error = ZLNBTReturnError(7, @"The servers list in servers.dat is malformed.");
+                return nil;
+            }
+            foundServerList = YES;
+            for (uint32_t index = 0; index < count; index++) {
+                NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+                if (!ZLParseServerCompound(&cursor, 0, entry)) {
+                    if (error) *error = ZLNBTReturnError(8, @"A server entry in servers.dat could not be parsed.");
+                    return nil;
+                }
+                NSString *serverName = entry[@"name"];
+                NSString *address = entry[@"ip"];
+                if ([serverName isKindOfClass:NSString.class] && serverName.length > 0 &&
+                    [address isKindOfClass:NSString.class] && address.length > 0) {
+                    [servers addObject:@{@"name":serverName, @"address":address}];
+                }
+            }
+        } else {
+            NSMutableDictionary *unused = [NSMutableDictionary dictionary];
+            if (!ZLParseNBTNamedPayload(&cursor, type, name, 0, unused)) {
+                if (error) *error = ZLNBTReturnError(9, @"The servers.dat file contains an unsupported NBT field.");
+                return nil;
+            }
+        }
+    }
+
+    if (!rootEnded || !foundServerList) {
+        if (error) *error = ZLNBTReturnError(10, @"No valid servers list was found in servers.dat.");
+        return nil;
+    }
+    return servers;
+}
+
 @implementation ZLauncherNBTReader
+
++ (NSArray<NSDictionary *> *)readServerListAtPath:(NSString *)serversDatPath error:(NSError **)error {
+    NSData *compressed = [NSData dataWithContentsOfFile:serversDatPath options:NSDataReadingMappedIfSafe error:error];
+    if (compressed == nil) return nil;
+
+    NSData *data = ZLDecompressGzip(compressed, error);
+    if (data == nil) return nil;
+    return ZLParseServerList(data, error);
+}
 
 + (NSDictionary *)readWorldMetadataAtPath:(NSString *)levelDatPath error:(NSError **)error {
     NSData *compressed = [NSData dataWithContentsOfFile:levelDatPath options:NSDataReadingMappedIfSafe error:error];

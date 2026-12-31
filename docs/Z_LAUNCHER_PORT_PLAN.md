@@ -85,6 +85,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 **Offline limitation:** offline mode can only launch game files and versions that were already downloaded. Creating a new offline profile follows the previously-authenticated-account gate. Microsoft/Xbox online services, multiplayer authentication, and fresh downloads still require connectivity. An unavailable or invalid refresh token is not treated as a successful login.
 
 ### File manager
+- [x] Import the active installation's Minecraft Java server list (`servers.dat`) into Z Launcher favorites without modifying the original file.
 - [x] Add a saved Java Edition server list with address validation, ping status, MOTD, version, online/max players, latency, edit/remove, and copy address.
 - [ ] Resolve SRV records, legacy status protocol fallback, server icons, and direct integration with the installation's `servers.dat` file.
 - [x] Add an installation-scoped file browser with folder navigation, hidden-file toggle, file sizes, and modification dates.
