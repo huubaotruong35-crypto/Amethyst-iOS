@@ -228,7 +228,8 @@
         UIMenuItem *actionAddJoystick = [[UIMenuItem alloc] initWithTitle:localize(@"custom_controls.control_menu.add_joystick", nil) action:@selector(actionMenuAddJoystick)];
         UIMenuItem *actionImportLayout = [[UIMenuItem alloc] initWithTitle:@"Import Layout" action:@selector(actionMenuImportLayout)];
         UIMenuItem *actionExportLayout = [[UIMenuItem alloc] initWithTitle:@"Export Layout" action:@selector(actionMenuExportLayout)];
-        [menuController setMenuItems:@[actionExit, actionSave, actionLoad, actionImportLayout, actionExportLayout, actionSafeArea, actionAddButton, actionAddDrawer, actionAddJoystick]];
+        UIMenuItem *actionStyleCabinet = [[UIMenuItem alloc] initWithTitle:@"Style Cabinet" action:@selector(actionMenuStyleCabinet)];
+        [menuController setMenuItems:@[actionExit, actionSave, actionLoad, actionImportLayout, actionExportLayout, actionStyleCabinet, actionSafeArea, actionAddButton, actionAddDrawer, actionAddJoystick]];
 
         CGPoint point = [sender locationInView:sender.view];
         self.selectedPoint = CGRectMake(point.x, point.y, 1.0, 1.0);
@@ -510,6 +511,66 @@
         [NSFileManager.defaultManager removeItemAtPath:self.exportTemporaryDirectory error:nil];
         self.exportTemporaryDirectory = nil;
     }
+}
+
+- (void)applyControlStyleWithBackground:(uint32_t)background
+                                  stroke:(uint32_t)stroke
+                              strokeSize:(CGFloat)strokeSize
+                            cornerRadius:(CGFloat)cornerRadius
+                                 opacity:(CGFloat)opacity {
+    NSUndoManager *undo = self.undoManager;
+    [undo beginUndoGrouping];
+    NSUInteger changed = 0;
+
+    for (UIView *view in self.ctrlView.subviews) {
+        if (![view isKindOfClass:ControlButton.class]) continue;
+        ControlButton *button = (ControlButton *)view;
+        if (![button.properties isKindOfClass:NSMutableDictionary.class]) continue;
+
+        NSMutableDictionary *before = [button.properties mutableCopy];
+        NSMutableDictionary *after = [before mutableCopy];
+        after[@"bgColor"] = @((int32_t)background);
+        after[@"strokeColor"] = @((int32_t)stroke);
+        after[@"strokeWidth"] = @(strokeSize);
+        after[@"cornerRadius"] = @(cornerRadius);
+        after[@"opacity"] = @(opacity);
+        [self doUpdateButton:button from:before to:after];
+        changed++;
+    }
+
+    [undo endUndoGrouping];
+    if (changed > 0) {
+        undo.actionName = @"Control style";
+        showDialog(@"Style applied", [NSString stringWithFormat:@"Updated %lu control elements. Use Undo to restore the previous appearance.", (unsigned long)changed]);
+    }
+}
+
+- (void)actionMenuStyleCabinet {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Control Style Cabinet"
+                                                                   message:@"Choose an appearance preset. Button positions and key bindings are kept unchanged."
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Ocean Glass" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self applyControlStyleWithBackground:0xB3124650 stroke:0xFF55E6D0 strokeSize:1.5 cornerRadius:34 opacity:0.90];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Neon Cyan" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self applyControlStyleWithBackground:0xCC062B36 stroke:0xFF00F5D4 strokeSize:2.0 cornerRadius:22 opacity:0.94];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Slate Minimal" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self applyControlStyleWithBackground:0x990D1520 stroke:0x667F91A4 strokeSize:0.8 cornerRadius:16 opacity:0.78];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"High Contrast" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self applyControlStyleWithBackground:0xEE080C14 stroke:0xFFFFD166 strokeSize:2.2 cornerRadius:14 opacity:0.98];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+
+    UIPopoverPresentationController *popover = sheet.popoverPresentationController;
+    if (popover) {
+        popover.sourceView = self.view;
+        popover.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+        popover.permittedArrowDirections = 0;
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)actionMenuSafeArea {
