@@ -43,11 +43,14 @@
     UIAction *importAction = [UIAction actionWithTitle:@"Import from current installation" image:[UIImage systemImageNamed:@"tray.and.arrow.down"] identifier:nil handler:^(UIAction *action) {
         [self importMinecraftServers];
     }];
+    UIAction *syncAction = [UIAction actionWithTitle:@"Merge saved servers into current installation" image:[UIImage systemImageNamed:@"arrow.triangle.merge"] identifier:nil handler:^(UIAction *action) {
+        [self confirmSyncServersToCurrentInstallation];
+    }];
     UIAction *exportAction = [UIAction actionWithTitle:@"Export as servers.dat" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *action) {
         [self exportMinecraftServers];
     }];
     UIBarButtonItem *more = [[UIBarButtonItem alloc] initWithTitle:@"More" style:UIBarButtonItemStylePlain target:nil action:nil];
-    more.menu = [UIMenu menuWithTitle:@"" children:@[importAction, exportAction]];
+    more.menu = [UIMenu menuWithTitle:@"" children:@[importAction, syncAction, exportAction]];
     self.navigationItem.rightBarButtonItems = @[refresh, add, more];
     self.navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
     self.navigationItem.leftItemsSupplementBackButton = YES;
@@ -192,6 +195,114 @@
     [self refreshAll];
     [self showMessage:@"Server import complete"
               message:[NSString stringWithFormat:@"Added %lu new server(s) from the selected installation's servers.dat. The original file was not changed.", (unsigned long)added]];
+}
+
+- (void)confirmSyncServersToCurrentInstallation {
+    if (self.servers.count == 0) {
+        [self showMessage:@"Nothing to sync" message:@"Add or import at least one saved server first."];
+        return;
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Merge servers into this installation?"
+                                                                   message:@"Existing servers in this Minecraft installation will be kept. Saved servers with duplicate addresses will be skipped."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Merge servers" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self syncSavedServersToCurrentInstallation];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)syncSavedServersToCurrentInstallation {
+    NSError *pathError = nil;
+    NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    if (gameDirectory.length == 0) {
+        [self showMessage:@"Server sync failed" message:pathError.localizedDescription ?: @"The selected installation folder is unavailable."];
+        return;
+    }
+
+    NSString *serversDatPath = [gameDirectory stringByAppendingPathComponent:@"servers.dat"];
+    if (![ZLauncherGameDataUtils isPath:serversDatPath insideDirectory:gameDirectory]) {
+        [self showMessage:@"Server sync failed" message:@"The servers.dat destination failed path validation."];
+        return;
+    }
+
+    NSFileManager *manager = NSFileManager.defaultManager;
+    BOOL existingIsDirectory = NO;
+    BOOL existingExists = [manager fileExistsAtPath:serversDatPath isDirectory:&existingIsDirectory];
+    NSDictionary *existingAttributes = existingExists ? [manager attributesOfItemAtPath:serversDatPath error:nil] : nil;
+    if (existingIsDirectory || [existingAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+        [self showMessage:@"Server sync failed" message:@"The current servers.dat path is not a regular file. Nothing was changed."];
+        return;
+    }
+
+    NSMutableArray<NSDictionary *> *merged = [NSMutableArray array];
+    if (existingExists) {
+        NSError *readError = nil;
+        NSArray<NSDictionary *> *existingServers = [ZLauncherNBTReader readServerListAtPath:serversDatPath error:&readError];
+        if (existingServers == nil) {
+            [self showMessage:@"Server sync failed" message:readError.localizedDescription ?: @"The existing servers.dat could not be read. It was preserved."];
+            return;
+        }
+        [merged addObjectsFromArray:existingServers];
+    }
+
+    NSMutableSet<NSString *> *addresses = [NSMutableSet set];
+    for (NSDictionary *server in merged) {
+        NSError *addressError = nil;
+        NSString *address = [ZLauncherServerStatusPinger normalizedAddress:server[@"address"] error:&addressError];
+        if (address.length > 0) [addresses addObject:address.lowercaseString];
+    }
+
+    NSUInteger added = 0;
+    for (NSDictionary *server in self.servers.copy) {
+        NSError *addressError = nil;
+        NSString *address = [ZLauncherServerStatusPinger normalizedAddress:server[@"address"] error:&addressError];
+        if (address.length == 0 || [addresses containsObject:address.lowercaseString]) continue;
+        [addresses addObject:address.lowercaseString];
+        [merged addObject:@{
+            @"name": [server[@"name"] isKindOfClass:NSString.class] ? server[@"name"] : address,
+            @"address": address
+        }];
+        added += 1;
+    }
+
+    NSString *temporaryPath = [gameDirectory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".zlauncher-servers-%@.dat", NSUUID.UUID.UUIDString]];
+    NSString *backupPath = [gameDirectory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".servers.dat-backup-%@", NSUUID.UUID.UUIDString]];
+    if (![ZLauncherGameDataUtils isPath:temporaryPath insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:backupPath insideDirectory:gameDirectory]) {
+        [self showMessage:@"Server sync failed" message:@"The temporary server-list paths failed validation."];
+        return;
+    }
+
+    NSError *writeError = nil;
+    if (![ZLauncherNBTReader writeServerList:merged toPath:temporaryPath error:&writeError]) {
+        [manager removeItemAtPath:temporaryPath error:nil];
+        [self showMessage:@"Server sync failed" message:writeError.localizedDescription ?: @"Unable to create the merged Minecraft server list."];
+        return;
+    }
+
+    if (existingExists && ![manager moveItemAtPath:serversDatPath toPath:backupPath error:&writeError]) {
+        [manager removeItemAtPath:temporaryPath error:nil];
+        [self showMessage:@"Server sync failed" message:writeError.localizedDescription ?: @"Unable to preserve the existing servers.dat file."];
+        return;
+    }
+
+    NSError *installError = nil;
+    if (![manager moveItemAtPath:temporaryPath toPath:serversDatPath error:&installError]) {
+        NSError *restoreError = nil;
+        if (existingExists) [manager moveItemAtPath:backupPath toPath:serversDatPath error:&restoreError];
+        [manager removeItemAtPath:temporaryPath error:nil];
+        NSString *message = installError.localizedDescription ?: @"Unable to install the merged server list.";
+        if (restoreError) message = [message stringByAppendingFormat:@" The backup could not be restored automatically: %@", restoreError.localizedDescription];
+        [self showMessage:@"Server sync failed" message:message];
+        return;
+    }
+
+    if (existingExists) [manager removeItemAtPath:backupPath error:nil];
+    [self showMessage:@"Servers synced" message:[NSString stringWithFormat:@"Added %lu saved server(s). Existing entries and duplicate addresses were preserved without duplication.", (unsigned long)added]];
 }
 
 - (void)exportMinecraftServers {
