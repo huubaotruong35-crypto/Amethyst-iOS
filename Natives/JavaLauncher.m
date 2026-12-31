@@ -21,6 +21,7 @@
 #import "PLLogOutputView.h"
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
+#import "ZLauncherSDL3Bridge.h"
 #import "external/UnzipKit/UZKArchive.h"
 
 #define fm NSFileManager.defaultManager
@@ -623,6 +624,18 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             UIKit_returnToSplitView();
             showDialog(localize(@"Unsupported Minecraft version", nil), backendError);
             return 1;
+        }
+
+        // Initialize the SDL3 input/window bridge before the JVM starts the
+        // LWJGL SDL backend. All native input callbacks then route to SDL3.
+        if (sdlLibraryPath.length > 0) {
+            NSError *sdlBridgeError = nil;
+            if (!ZLSDL3Prepare(sdlLibraryPath, &sdlBridgeError)) {
+                UIKit_returnToSplitView();
+                showDialog(localize(@"SDL3 initialization failed", nil),
+                           sdlBridgeError.localizedDescription ?: @"Could not initialize the SDL3 iOS bridge.");
+                return 1;
+            }
         }
 
         NSString *requestedRenderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
