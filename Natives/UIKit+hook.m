@@ -1,10 +1,24 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <dlfcn.h>
 #import "LauncherPreferences.h"
 #import "UIKit+hook.h"
 #import "utils.h"
 
+
 __weak UIWindow *mainWindow, *externalWindow;
+
+// Resolve this optional UIKit private capability at runtime. A direct weak import
+// still produced an arm64 undefined-symbol failure in the iOS SDK linker.
+BOOL ZLIsLiquidGlassEnabled(void) {
+    typedef BOOL (*ZLSolariumEnabledFunction)(void);
+    static ZLSolariumEnabledFunction solariumEnabled = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        solariumEnabled = (ZLSolariumEnabledFunction)dlsym(RTLD_DEFAULT, "_UISolariumEnabled");
+    });
+    return solariumEnabled != NULL && solariumEnabled();
+}
 
 void swizzle(Class class, SEL originalAction, SEL swizzledAction) {
     method_exchangeImplementations(class_getInstanceMethod(class, originalAction), class_getInstanceMethod(class, swizzledAction));
