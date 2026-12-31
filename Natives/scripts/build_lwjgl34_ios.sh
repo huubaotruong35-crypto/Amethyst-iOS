@@ -52,7 +52,7 @@ for dylib in libSDL3.dylib liblwjgl.dylib liblwjgl_opengl.dylib liblwjgl_stb.dyl
 done
 
 for dylib in "$OUTPUT"/Frameworks341/*.dylib; do
-    lipo -verify_arch arm64 "$dylib" >/dev/null
+    lipo "$dylib" -verify_arch arm64 >/dev/null
 done
 
 echo "[LWJGL34] Preparing isolated JavaApp build"
@@ -211,6 +211,6 @@ EOF
 echo "[LWJGL34] Verifying staged runtime"
 test -s "$OUTPUT/libs341/lwjgl.jar"
 for dylib in "$OUTPUT"/Frameworks341/*.dylib; do
-    lipo -verify_arch arm64 "$dylib" >/dev/null
+    lipo "$dylib" -verify_arch arm64 >/dev/null
 done
 echo "[LWJGL34] Staged SDL $SDL_VERSION + LWJGL $LWJGL_VERSION arm64 runtime."
