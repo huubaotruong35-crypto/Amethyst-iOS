@@ -267,16 +267,32 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
     }];
     CFTypeRef resultData = nil;
     OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)dict, &resultData);
-    if (status == errSecSuccess) {
-        NSError *error = nil;
-        NSDictionary *result = [NSKeyedUnarchiver unarchivedObjectOfClasses:@[NSDictionary.class, NSString.class] fromData:(__bridge NSData *)resultData error:nil];
-        if (error) {
-            NSDebugLog(@"[MicrosoftAuthenticator] Failed to unarchive token data: %@", error);
-        }
-        return result;
-    } else {
+    if (status != errSecSuccess || resultData == nil) {
         return nil;
     }
+
+    NSError *error = nil;
+    NSData *archiveData = CFBridgingRelease(resultData);
+    NSSet<Class> *allowedClasses = [NSSet setWithObjects:NSDictionary.class, NSString.class, nil];
+    id decoded = [NSKeyedUnarchiver unarchivedObjectOfClasses:allowedClasses
+                                                     fromData:archiveData
+                                                        error:&error];
+    if (![decoded isKindOfClass:NSDictionary.class]) {
+        if (error) {
+            NSDebugLog(@"[MicrosoftAuthenticator] Failed to unarchive token data: %@", error);
+        } else {
+            NSDebugLog(@"[MicrosoftAuthenticator] Keychain token payload has an unexpected type.");
+        }
+        return nil;
+    }
+
+    NSDictionary *tokens = (NSDictionary *)decoded;
+    if (![tokens[@"accessToken"] isKindOfClass:NSString.class] ||
+        ![tokens[@"refreshToken"] isKindOfClass:NSString.class]) {
+        NSDebugLog(@"[MicrosoftAuthenticator] Keychain token payload is missing a valid access or refresh token.");
+        return nil;
+    }
+    return tokens;
 }
 
 + (void)clearTokenDataOfProfile:(NSString *)profile {
