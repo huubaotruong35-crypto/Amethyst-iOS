@@ -190,8 +190,12 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     BOOL isActive = [PLProfiles.current.selectedProfileName isEqualToString:profileName];
     NSString *version = profile[@"lastVersionId"] ?: @"Unknown version";
     NSString *gameDir = profile[@"gameDir"] ?: @".";
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@  •  %@",
-        version, [gameDir isEqualToString:@"."] ? @"Shared game data" : @"Isolated game data"];
+    NSString *javaVersion = profile[@"javaVersion"];
+    if (![javaVersion isKindOfClass:NSString.class] || javaVersion.length == 0 || [javaVersion isEqualToString:@"0"]) javaVersion = @"Auto";
+    NSString *renderer = profile[@"renderer"];
+    if (![renderer isKindOfClass:NSString.class] || renderer.length == 0) renderer = @"Default";
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@  •  %@\nJava %@  •  Renderer %@",
+        version, [gameDir isEqualToString:@"."] ? @"Shared game data" : @"Isolated game data", javaVersion, renderer];
     cell.accessoryType = isActive ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
     cell.imageView.layer.magnificationFilter = kCAFilterNearest;
 
@@ -403,19 +407,8 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
 
     NSString *relative = profile[@"gameDir"];
     if (![relative isKindOfClass:NSString.class] || relative.length == 0) relative = @".";
-    if (deleteData && ![relative isEqualToString:@"."]) {
-        NSString *normalizedRelative = relative.stringByStandardizingPath;
-        for (NSString *otherName in PLProfiles.current.profiles) {
-            if ([otherName isEqualToString:profileName]) continue;
-            NSDictionary *other = PLProfiles.current.profiles[otherName];
-            NSString *otherRelative = other[@"gameDir"];
-            if (![otherRelative isKindOfClass:NSString.class] || otherRelative.length == 0) otherRelative = @".";
-            if ([normalizedRelative isEqualToString:otherRelative.stringByStandardizingPath]) {
-                [self showProfileOperationError:@"Another installation uses this same game-data folder. Remove the profile but keep its data instead."];
-                return;
-            }
-        }
-
+    NSString *normalizedRelative = relative.stringByStandardizingPath;
+    if (deleteData && ![normalizedRelative isEqualToString:@"."]) {
         NSError *pathError = nil;
         NSString *directory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
         NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
@@ -424,6 +417,20 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
             ![ZLauncherGameDataUtils isPath:directory insideDirectory:instancesBase]) {
             [self showProfileOperationError:pathError.localizedDescription ?: @"The isolated game-data folder failed path validation and was not deleted."];
             return;
+        }
+
+        NSString *canonicalDirectory = [directory stringByResolvingSymlinksInPath].stringByStandardizingPath;
+        for (NSString *otherName in PLProfiles.current.profiles) {
+            if ([otherName isEqualToString:profileName]) continue;
+            NSDictionary *other = PLProfiles.current.profiles[otherName];
+            NSError *otherPathError = nil;
+            NSString *otherDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:other error:&otherPathError];
+            if (otherDirectory.length == 0) continue;
+            NSString *canonicalOtherDirectory = [otherDirectory stringByResolvingSymlinksInPath].stringByStandardizingPath;
+            if ([canonicalDirectory isEqualToString:canonicalOtherDirectory]) {
+                [self showProfileOperationError:@"Another installation resolves to this same game-data folder. Remove the profile but keep its data instead."];
+                return;
+            }
         }
 
         BOOL isDirectory = NO;
