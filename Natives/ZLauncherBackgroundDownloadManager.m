@@ -1,4 +1,5 @@
 #import "ZLauncherBackgroundDownloadManager.h"
+#include <errno.h>
 
 static NSString * const ZLBackgroundDownloadRecordPrefix = @"zlauncher.background-download.record.";
 static NSString * const ZLBackgroundDownloadDirectoryName = @"ZLauncherBackgroundDownloads";
@@ -191,10 +192,13 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
 
     NSDictionary *existingRecord = [self downloadRecordForIdentifier:identifier];
     if ([existingRecord[@"status"] isEqualToString:@"completed"]) {
-        [self invokeCompletionForIdentifier:identifier record:existingRecord error:nil];
-        return;
-    }
-    if ([existingRecord[@"status"] isEqualToString:@"failed"]) {
+        NSString *savedPath = [existingRecord[@"filePath"] isKindOfClass:NSString.class] ? existingRecord[@"filePath"] : nil;
+        if (savedPath.length > 0 && [NSFileManager.defaultManager fileExistsAtPath:savedPath]) {
+            [self invokeCompletionForIdentifier:identifier record:existingRecord error:nil];
+            return;
+        }
+        [self removeDownloadRecordForIdentifier:identifier];
+    } else if ([existingRecord[@"status"] isEqualToString:@"failed"]) {
         [self removeDownloadRecordForIdentifier:identifier];
     }
 
