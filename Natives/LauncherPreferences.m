@@ -133,36 +133,58 @@ NSString* getSelectedJavaHome(NSString* defaultJRETag, int minVersion) {
 }
 
 #pragma mark Renderer
+static BOOL ZLRendererIsSelectableOnIOS(NSString *rendererKey) {
+    if ([rendererKey isEqualToString:@"auto"]) return YES;
+
+    // The current iOS bundle contains an OSMesa binary labelled as the old
+    // Zink option, but there is no validated iOS Zink/MoltenVK runtime path.
+    // Keep legacy profile values readable, but do not advertise this as a
+    // working renderer until it passes device-side Vulkan conformance tests.
+    if ([rendererKey isEqualToString:@ RENDERER_NAME_VK_ZINK]) return NO;
+
+    NSString *frameworks = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks"];
+    NSString *libraryPath = [frameworks stringByAppendingPathComponent:rendererKey];
+    BOOL isDirectory = NO;
+    return [NSFileManager.defaultManager fileExistsAtPath:libraryPath isDirectory:&isDirectory] && !isDirectory;
+}
+
 NSArray* getRendererKeys(BOOL containsDefault) {
-    NSMutableArray *array = @[
+    NSArray<NSString *> *allKeys = @[
         @"auto",
         @ RENDERER_NAME_GL4ES,
         @ RENDERER_NAME_MTL_ANGLE,
         @ RENDERER_NAME_MOBILEGLUES,
         @ RENDERER_NAME_VK_ZINK
-    ].mutableCopy;
-
-    if (containsDefault) {
-        [array insertObject:@"(default)" atIndex:0];
+    ];
+    NSMutableArray *array = [NSMutableArray array];
+    for (NSString *key in allKeys) {
+        if (ZLRendererIsSelectableOnIOS(key)) [array addObject:key];
     }
-    
+
+    if (containsDefault) [array insertObject:@"(default)" atIndex:0];
     return array;
 }
 
 NSArray* getRendererNames(BOOL containsDefault) {
-    NSMutableArray *array;
-
-    array = @[
+    NSArray<NSString *> *allKeys = @[
+        @"auto",
+        @ RENDERER_NAME_GL4ES,
+        @ RENDERER_NAME_MTL_ANGLE,
+        @ RENDERER_NAME_MOBILEGLUES,
+        @ RENDERER_NAME_VK_ZINK
+    ];
+    NSArray<NSString *> *allNames = @[
         localize(@"preference.title.renderer.debug.auto", nil),
         localize(@"preference.title.renderer.debug.gl4es", nil),
         localize(@"preference.title.renderer.debug.angle", nil),
         localize(@"preference.title.renderer.debug.mg", nil),
-        localize(@"preference.title.renderer.debug.zink", nil)
-    ].mutableCopy;
-
-    if (containsDefault) {
-        [array insertObject:@"(default)" atIndex:0];
+        [localize(@"preference.title.renderer.debug.zink", nil) stringByAppendingString:@" (not validated on iOS)"]
+    ];
+    NSMutableArray *array = [NSMutableArray array];
+    for (NSUInteger index = 0; index < allKeys.count; index++) {
+        if (ZLRendererIsSelectableOnIOS(allKeys[index])) [array addObject:allNames[index]];
     }
 
+    if (containsDefault) [array insertObject:@"(default)" atIndex:0];
     return array;
 }
