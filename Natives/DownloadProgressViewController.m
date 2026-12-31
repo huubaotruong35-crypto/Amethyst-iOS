@@ -52,6 +52,19 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
         }
         self.observingTotalProgress = NO;
     }
+
+    // Break progress <-> reusable-cell associations when the sheet closes.
+    for (UITableViewCell *cell in self.tableView.visibleCells) {
+        NSProgress *progress = objc_getAssociatedObject(cell, @"progress");
+        if (!progress) continue;
+        objc_setAssociatedObject(progress, @"cell", nil, OBJC_ASSOCIATION_ASSIGN);
+        @try {
+            [progress removeObserver:self forKeyPath:@"fractionCompleted" context:CellProgressObserverContext];
+        } @catch (NSException *exception) {
+            NSLog(@"[ZLauncher] File progress observer cleanup: %@", exception.reason);
+        }
+        objc_setAssociatedObject(cell, @"progress", nil, OBJC_ASSOCIATION_ASSIGN);
+    }
 }
 
 - (void)actionCancel {
