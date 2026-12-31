@@ -375,21 +375,71 @@ static NSDictionary *ZLResolveWindowBackend(NSString *versionID, NSString *gameD
     };
 }
 
+static NSString *ZLValidateBundledSDL343Runtime(void) {
+    if (@available(iOS 15.0, *)) {
+        // MoltenVK 1.4.2 requires iOS 15 or newer.
+    } else {
+        return @"Minecraft 26.3+ needs the SDL3/Vulkan runtime, which requires iOS 15 or newer. Older Minecraft versions can still use the GLFW backend.";
+    }
+
+    NSString *bundlePath = NSBundle.mainBundle.bundlePath;
+    NSString *manifestPath = [bundlePath stringByAppendingPathComponent:@"libs341/manifest.json"];
+    NSData *manifestData = [NSData dataWithContentsOfFile:manifestPath];
+    NSError *jsonError = nil;
+    id parsedManifest = manifestData
+        ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:&jsonError]
+        : nil;
+    if (![parsedManifest isKindOfClass:NSDictionary.class]) {
+        return @"The SDL3 runtime manifest is missing or invalid. Rebuild the app with the matching LWJGL 3.4.3 and MoltenVK iOS runtime.";
+    }
+
+    NSDictionary *manifest = (NSDictionary *)parsedManifest;
+    if (![manifest[@"lwjglVersion"] isEqualToString:@"3.4.3"] ||
+        ![manifest[@"sdlVersion"] isEqualToString:@"3.4.16"] ||
+        ![manifest[@"moltenVKVersion"] isEqualToString:@"1.4.2"] ||
+        ![manifest[@"vulkanLibrary"] isEqualToString:@"Frameworks341/MoltenVK.framework/MoltenVK"]) {
+        return @"The bundled SDL3 runtime manifest does not match the required LWJGL 3.4.3, SDL 3.4.16, and MoltenVK 1.4.2 combination.";
+    }
+
+    NSArray<NSString *> *requiredPaths = @[
+        @"libs341/lwjgl.jar",
+        @"Frameworks341/libSDL3.dylib",
+        @"Frameworks341/liblwjgl.dylib",
+        @"Frameworks341/liblwjgl_opengl.dylib",
+        @"Frameworks341/liblwjgl_stb.dylib",
+        @"Frameworks341/liblwjgl_tinyfd.dylib",
+        @"Frameworks341/MoltenVK.framework/MoltenVK"
+    ];
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    for (NSString *relativePath in requiredPaths) {
+        NSString *absolutePath = [bundlePath stringByAppendingPathComponent:relativePath];
+        BOOL isDirectory = NO;
+        if (![fileManager fileExistsAtPath:absolutePath isDirectory:&isDirectory] || isDirectory) {
+            return [NSString stringWithFormat:@"The SDL3 runtime is incomplete. Missing required file: %@. The game was not started.", relativePath];
+        }
+    }
+    return nil;
+}
+
 static NSString *ZLWindowBackendPreflightError(NSDictionary *selection) {
     NSString *backend = selection[@"backend"];
     NSString *required = selection[@"requiredLWJGL"];
-    NSString *bundled = @"3.3.3";
 
     if ([required isEqualToString:@"conflicting"]) {
         return @"The selected Minecraft profile declares conflicting LWJGL versions. Review its version metadata before launching.";
     }
-    if (required.length > 0 && ![required isEqualToString:bundled]) {
-        return [NSString stringWithFormat:
-            @"Minecraft %@ requires LWJGL %@ with the %@ window backend, but this iOS build currently bundles LWJGL %@ and the legacy GLFW bridge. Java and native LWJGL files must be upgraded together. The game was not started.",
-            selection[@"versionID"] ?: @"unknown", required, backend ?: @"unknown", bundled];
-    }
+
     if ([backend isEqualToString:@"SDL3"]) {
-        return @"This Minecraft version requires SDL3. SDL3 and the matching LWJGL 3.4.3 iOS runtime are not bundled in this build, so it was not started with an incompatible GLFW backend.";
+        if (![required isEqualToString:@"3.4.3"]) {
+            return [NSString stringWithFormat:@"Minecraft %@ requires SDL3 with a compatible LWJGL version, but this build supports the verified LWJGL 3.4.3 iOS runtime only. The game was not started.", selection[@"versionID"] ?: @"unknown"];
+        }
+        return ZLValidateBundledSDL343Runtime();
+    }
+
+    if (required.length > 0 && ![required isEqualToString:@"3.3.3"]) {
+        return [NSString stringWithFormat:
+            @"Minecraft %@ requires LWJGL %@ with the %@ window backend, but this iOS build bundles the legacy LWJGL 3.3.3 GLFW runtime. The matching native and Java libraries are required before launch.",
+            selection[@"versionID"] ?: @"unknown", required, backend ?: @"unknown"];
     }
     return nil;
 }
@@ -462,6 +512,8 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
     return nil;
 }
 
+static void *ZLMoltenVKHandle = NULL;
+
 int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {
     NSLog(@"[JavaLauncher] Beginning JVM launch");
 
@@ -514,6 +566,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     BOOL launchJar = NO;
     NSString *gameDir;
     NSString *defaultJRETag;
+    NSString *vulkanLibraryPath = nil;
     NSCAssert(launchTarget, @"Unexpected nil launchTarget");
     if ([launchTarget isKindOfClass:NSDictionary.class]) {
         // Get preferred Java version from current profile
@@ -551,6 +604,10 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
 
         NSDictionary *windowBackend = ZLResolveWindowBackend(versionIdentifier, gameDir);
         NSString *backendError = ZLWindowBackendPreflightError(windowBackend);
+        if ([windowBackend[@"backend"] isEqualToString:@"SDL3"] && backendError.length == 0) {
+            vulkanLibraryPath = [NSBundle.mainBundle.bundlePath
+                stringByAppendingPathComponent:@"Frameworks341/MoltenVK.framework/MoltenVK"];
+        }
         NSLog(@"[Graphics] Minecraft %@ | window backend=%@ | reason=%@ | LWJGL required=%@ | version JSON=%@",
               versionIdentifier ?: @"unknown",
               windowBackend[@"backend"] ?: @"unknown",
@@ -642,6 +699,10 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     } else {
         allocmem = getPrefInt(@"java.allocated_memory");
     }
+    if (launchJar && allocmem > 768) {
+        NSLog(@"[Installer] Capping the installer JVM heap from %d MB to 768 MB to leave room for native buffers and iOS memory overhead.", allocmem);
+        allocmem = 768;
+    }
     NSLog(@"[JavaLauncher] Max RAM allocation is set to %d MB", allocmem);
     if (!validateVirtualMemorySpace(allocmem)) {
         UIKit_returnToSplitView();
@@ -673,6 +734,20 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     margv[++margc] = [NSString stringWithFormat:@"-DUIScreen.maximumFramesPerSecond=%d", (int)UIScreen.mainScreen.maximumFramesPerSecond].UTF8String;
     margv[++margc] = "-Dorg.lwjgl.glfw.checkThread0=false";
     margv[++margc] = "-Dorg.lwjgl.system.allocator=system";
+    if (vulkanLibraryPath.length > 0) {
+        if (ZLMoltenVKHandle == NULL) {
+            ZLMoltenVKHandle = dlopen(vulkanLibraryPath.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+        }
+        if (ZLMoltenVKHandle == NULL) {
+            const char *loadError = dlerror();
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Vulkan runtime error", nil),
+                       [NSString stringWithFormat:@"Could not load the bundled MoltenVK framework: %s",
+                        loadError ?: "unknown dynamic loader error"]);
+            return 1;
+        }
+        margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.vulkan.libname=%@", vulkanLibraryPath].UTF8String;
+    }
     //margv[++margc] = "-Dorg.lwjgl.util.NoChecks=true";
     margv[++margc] = "-Dlog4j2.formatMsgNoLookups=true";
 
