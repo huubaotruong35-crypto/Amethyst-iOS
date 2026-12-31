@@ -166,13 +166,19 @@ Three iOS-native parity improvements are now implemented at source level: safe i
 
 ## Build and validation requirements
 
-The development workflow now uses the standard GitHub-hosted Intel macOS runner label `macos-15-intel`, checks out submodules, provisions JDK 8, and installs the native build tools. GitHub lists this as a supported standard runner for public repositories; macOS runner demand can still delay job startup. The separate release workflow still uses the repository's `MacStadium` runner. A workflow run being created or queued is not evidence that an IPA compiled.
+The development workflow uses the standard GitHub-hosted Intel macOS runner `macos-15-intel`, recursive submodule checkout, and JDK 8. The runner image supplies Xcode and CMake. GNU Make is installed through Homebrew; `ldid` is downloaded from the official Procursus release `v2.1.5-procursus8` for macOS x86_64 and verified against its published SHA-256 before use. The workflow no longer asks Homebrew to upgrade CMake or build/link OpenSSL as an `ldid` dependency.
+
+The build produces separate artifact groups: ordinary `.ipa` files for re-signing with SideStore/AltStore/eSign; TrollStore-only `.tipa` files; and debug symbols/runtime bundle. The regular IPA is created before the TrollStore-specific ldid pass mutates the staging payload, so the two outputs are not mixed.
+
+Run #162 failed before compilation because Homebrew attempted to link `openssl@3` over a pre-existing `openssl@1.1` symlink. The pinned prebuilt ldid path is intended to remove that dependency conflict. A queued or started workflow still does not prove that the code compiled or that the artifacts were produced.
 
 - [x] Route development builds to the supported GitHub-hosted macOS Intel runner instead of the custom `J316sAP` label.
-- [ ] Confirm the hosted runner accepts the queued job, then resolve compile/link/package errors from its actual logs.
-- [ ] Install the generated IPA on a supported iPhone/iPad.
-- [ ] Test JIT, Java 8/17/21/25, renderers, account authentication, controls, vanilla versions, loader installs, mods, packs, and saves.
-- [ ] Publish an IPA only after the actual build and device checks succeed.
+- [x] Pin and checksum-verify the macOS Intel ldid binary.
+- [x] Separate sideload IPA, TrollStore TIPA, and debug/runtime artifacts.
+- [ ] Complete a real arm64 iOS build and resolve any compiler/linker/package errors from its logs.
+- [ ] Verify IPA/TIPA archive integrity and expected contents.
+- [ ] Install the build on a supported iPhone/iPad and test launch, account, Java runtimes, renderers, controls, versions/loaders, modpacks, worlds, backups, and servers.
+- [ ] Publish only after the actual build and device checks pass.
 
 ## Current project safety
 
