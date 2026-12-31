@@ -6,8 +6,10 @@
 
 + (BOOL)isPath:(NSString *)path insideDirectory:(NSString *)directory {
     if (path.length == 0 || directory.length == 0) return NO;
-    NSString *root = directory.stringByStandardizingPath;
-    NSString *target = path.stringByStandardizingPath;
+    // Resolve symbolic links before checking containment. Lexical normalization
+    // alone can allow a path inside the root to point outside the installation.
+    NSString *root = [directory stringByResolvingSymlinksInPath].stringByStandardizingPath;
+    NSString *target = [path stringByResolvingSymlinksInPath].stringByStandardizingPath;
     if ([root isEqualToString:@"/"]) return NO;
     return [target isEqualToString:root] || [target hasPrefix:[root stringByAppendingString:@"/"]];
 }

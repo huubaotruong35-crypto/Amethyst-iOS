@@ -84,6 +84,12 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 **Offline limitation:** offline mode can only launch game files and versions that were already downloaded. Creating a new offline profile follows the previously-authenticated-account gate. Microsoft/Xbox online services, multiplayer authentication, and fresh downloads still require connectivity. An unavailable or invalid refresh token is not treated as a successful login.
 
+### File manager
+- [x] Add an installation-scoped file browser with folder navigation, hidden-file toggle, file sizes, and modification dates.
+- [x] Add folder creation, multi-item import through Files, export/share, Quick Look preview, rename, and confirmed deletion.
+- [x] Keep navigation and mutations inside the selected installation's data root; symbolic links are not followed.
+- [ ] Add archive compression/extraction, multi-select copy/move, trash/undo, text editing, and on-device tests.
+
 ### Saved projects and profile-aware content paths
 - [x] Add Modrinth catalog sort modes: relevance, downloads, follows, newest, and recently updated.
 - [x] Add persistent Modrinth project favorites with saved metadata and favorite/unfavorite controls in catalog results.

@@ -149,6 +149,7 @@ add_executable(AngelAuraAmethyst
   LauncherNavigationController.m
   LauncherNewsViewController.m
   LauncherWorldManagerViewController.m
+  LauncherFileManagerViewController.m
   ZLauncherGameDataUtils.m
   LauncherPreferences.m
   LauncherPreferencesViewController.m
@@ -200,6 +201,7 @@ target_link_libraries(AngelAuraAmethyst
   "-framework GameController"
   "-framework IOKit"
   "-framework QuartzCore"
+  "-framework QuickLook"
   "-framework UIKit"
   "-framework UniformTypeIdentifiers"
   "-framework UnzipKit"

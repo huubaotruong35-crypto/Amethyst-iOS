@@ -5,6 +5,8 @@
 #import "LauncherPreferences.h"
 #import "LauncherPrefManageJREViewController.h"
 #import "LauncherWorldManagerViewController.h"
+#import "LauncherFileManagerViewController.h"
+#import "ZLauncherGameDataUtils.h"
 #import "PLProfiles.h"
 #import "utils.h"
 
@@ -212,6 +214,12 @@
                                               action:@selector(openWorldManager:)];
     [contentStack addArrangedSubview:worldsButton];
 
+     UIButton *filesButton = [self buttonWithTitle:@"File Manager"
+                                              symbol:@"folder.fill"
+                                             primary:NO
+                                              action:@selector(openFileManager:)];
+     [contentStack addArrangedSubview:filesButton];
+
     UIImageView *libraryIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"]];
     libraryIcon.translatesAutoresizingMaskIntoConstraints = NO;
     libraryIcon.tintColor = [UIColor colorWithRed:0.48 green:0.38 blue:0.94 alpha:1.0];
@@ -396,6 +404,22 @@
 
 - (void)openWorldManager:(id)sender {
     LauncherWorldManagerViewController *manager = [LauncherWorldManagerViewController new];
+    [self.navigationController pushViewController:manager animated:YES];
+}
+
+- (void)openFileManager:(id)sender {
+    NSError *error = nil;
+    NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
+    NSString *directory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&error];
+    if (directory.length == 0) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"File Manager unavailable"
+                                                                       message:error.localizedDescription ?: @"The selected installation folder could not be resolved."
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    LauncherFileManagerViewController *manager = [[LauncherFileManagerViewController alloc] initWithRootDirectory:directory currentDirectory:directory];
     [self.navigationController pushViewController:manager animated:YES];
 }
 
