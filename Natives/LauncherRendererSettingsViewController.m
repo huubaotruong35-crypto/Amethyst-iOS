@@ -286,7 +286,7 @@
             @"multidrawOrderArraysIndirect", @"multidrawOrderElementsIndirect",
             // Remove legacy settings from the earlier iOS MobileGlues bridge.
             @"enableANGLE", @"enableExtGL43", @"angleDepthClearFixMode", @"multidrawMode"
-        ]
+        ];
         [strongSelf.configuration removeObjectsForKeys:keys];
         if ([strongSelf saveConfiguration]) [strongSelf.tableView reloadData];
     }]];
