@@ -37,7 +37,7 @@
 @end
 
 static BOOL ZLPickTextFieldPrefersPopoverPresentation(void) {
-    BOOL hasLiquidGlass = _UISolariumEnabled && _UISolariumEnabled();
+    BOOL hasLiquidGlass = ZLIsLiquidGlassEnabled();
     return hasLiquidGlass || NSProcessInfo.processInfo.isMacCatalystApp;
 }
 
