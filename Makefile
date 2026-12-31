@@ -308,6 +308,7 @@ jre: native
 dep_mg:
 	echo '[Amethyst v$(VERSION)] dep_mg - start'
 	mkdir -p $(WORKINGDIR)/mobileglues
+	python3 "$(SOURCEDIR)/Natives/scripts/patch_mobileglues_ios_config.py" "$(SOURCEDIR)/Natives/external/MobileGlues/src/main/cpp/config/settings.cpp"
 	cd $(WORKINGDIR)/mobileglues && cmake \
 		-DMACOS="1" \
 		-DCMAKE_CROSSCOMPILING=true \
