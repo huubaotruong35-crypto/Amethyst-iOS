@@ -22,8 +22,10 @@
 int clientAPI;
 
 typedef void (*ZLInitializeGL4ESFunction)(void);
+typedef void (*ZLCloseGL4ESFunction)(void);
 static void *g_rendererLibraryHandle = NULL;
 static ZLInitializeGL4ESFunction g_gl4esInitialize = NULL;
+static ZLCloseGL4ESFunction g_gl4esClose = NULL;
 static bool g_isGL4ESRenderer = false;
 static bool g_gl4esInitialized = false;
 static pthread_mutex_t g_gl4esInitMutex = PTHREAD_MUTEX_INITIALIZER;
@@ -53,16 +55,26 @@ void JNI_LWJGL_changeRenderer(const char* value_c) {
 void pojavTerminate() {
     CallbackBridge_nativeSetInputReady(NO);
 
+    // Keep the EGL context current while GL4ES frees its GL-side resources.
+    // The library is built in shared-library mode so close_gl4es() decrements
+    // its internal initialization count and allows the next game session to reinitialize.
     pthread_mutex_lock(&g_openGLInitMutex);
+    pthread_mutex_lock(&g_gl4esInitMutex);
+    if (g_isGL4ESRenderer && g_gl4esInitialized && g_gl4esClose) {
+        g_gl4esClose();
+        NSDebugLog(@"EGLBridge: GL4ES shutdown completed before EGL context teardown");
+    }
+    g_gl4esInitialized = false;
+    g_gl4esInitialize = NULL;
+    g_gl4esClose = NULL;
+    g_isGL4ESRenderer = false;
+    pthread_mutex_unlock(&g_gl4esInitMutex);
+
     if (g_openGLInitialized && br_terminate) {
         br_terminate();
     }
     g_openGLInitialized = NO;
     pthread_mutex_unlock(&g_openGLInitMutex);
-
-    pthread_mutex_lock(&g_gl4esInitMutex);
-    g_gl4esInitialized = false;
-    pthread_mutex_unlock(&g_gl4esInitMutex);
 }
 
 void* pojavGetCurrentContext() {
@@ -100,6 +112,7 @@ int pojavInitOpenGL() {
     g_isGL4ESRenderer = [renderer isEqualToString:@ RENDERER_NAME_GL4ES];
     g_gl4esInitialized = false;
     g_gl4esInitialize = NULL;
+    g_gl4esClose = NULL;
     pthread_mutex_unlock(&g_gl4esInitMutex);
 
     if (g_rendererLibraryHandle) {
@@ -121,16 +134,24 @@ int pojavInitOpenGL() {
         dlerror();
         ZLInitializeGL4ESFunction initializeFunction =
             (ZLInitializeGL4ESFunction)dlsym(g_rendererLibraryHandle, "initialize_gl4es");
-        const char *symbolError = dlerror();
-        if (symbolError || !initializeFunction) {
-            NSDebugLog(@"EGLBridge: GL4ES initialize_gl4es symbol is unavailable: %s",
-                       symbolError ? symbolError : "unknown symbol error");
+        const char *initializeSymbolError = dlerror();
+
+        dlerror();
+        ZLCloseGL4ESFunction closeFunction =
+            (ZLCloseGL4ESFunction)dlsym(g_rendererLibraryHandle, "close_gl4es");
+        const char *closeSymbolError = dlerror();
+
+        if (initializeSymbolError || !initializeFunction || closeSymbolError || !closeFunction) {
+            NSDebugLog(@"EGLBridge: GL4ES lifecycle symbols are unavailable (init: %s, close: %s)",
+                       initializeSymbolError ? initializeSymbolError : (initializeFunction ? "ok" : "missing"),
+                       closeSymbolError ? closeSymbolError : (closeFunction ? "ok" : "missing"));
             dlclose(g_rendererLibraryHandle);
             g_rendererLibraryHandle = NULL;
             return 1;
         }
         pthread_mutex_lock(&g_gl4esInitMutex);
         g_gl4esInitialize = initializeFunction;
+        g_gl4esClose = closeFunction;
         pthread_mutex_unlock(&g_gl4esInitMutex);
     }
 
