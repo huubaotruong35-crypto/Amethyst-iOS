@@ -187,7 +187,7 @@
                 @{
                     @"title": @"Window backend",
                     @"type": @"info",
-                    @"detail": @"This iOS target currently ships its GLFW-based window and input bridge. SDL3/Hybrid is not bundled or wired into the iOS event loop."
+                    @"detail": @"Auto reads each installation version JSON and detects GLFW versus SDL3 plus its exact LWJGL version. This build ships LWJGL 3.3.3 with GLFW. Minecraft 26.2 requires 3.4.1 and Minecraft 26.3+ requires SDL3/LWJGL 3.4.3, so unsupported combinations are blocked before launch until their matching iOS runtime is bundled."
                 },
                 @{
                     @"title": @"SFPEW compatibility layer",

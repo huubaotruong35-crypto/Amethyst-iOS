@@ -141,6 +141,148 @@ static NSString *ZLDetectRendererMod(NSString *gameDirectory) {
     return nil;
 }
 
+
+// The window/input backend is separate from the OpenGL renderer.
+// Minecraft 26.3 moved from GLFW to SDL3. The launcher must not combine
+// LWJGL Java classes and native libraries from different releases.
+static NSDictionary *ZLLoadVersionJSON(NSString *versionID, NSString *gameDirectory, NSUInteger depth) {
+    if (depth > 8 || versionID.length == 0 ||
+        [versionID containsString:@"/"] || [versionID containsString:@"\\"] ||
+        [versionID isEqualToString:@"."] || [versionID isEqualToString:@".."]) {
+        return nil;
+    }
+
+    NSString *versionsRoot = [gameDirectory stringByAppendingPathComponent:@"versions"];
+    NSString *jsonPath = [[versionsRoot stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"%@/%@.json", versionID, versionID]] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:jsonPath insideDirectory:versionsRoot]) return nil;
+
+    NSData *data = [NSData dataWithContentsOfFile:jsonPath options:NSDataReadingMappedIfSafe error:nil];
+    if (data.length == 0) return nil;
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![parsed isKindOfClass:NSDictionary.class]) return nil;
+
+    NSMutableDictionary *resolved = [parsed mutableCopy];
+    NSString *parentID = [resolved[@"inheritsFrom"] isKindOfClass:NSString.class]
+        ? resolved[@"inheritsFrom"] : nil;
+    if (parentID.length > 0) {
+        NSDictionary *parent = ZLLoadVersionJSON(parentID, gameDirectory, depth + 1);
+        NSArray *parentLibraries = [parent[@"libraries"] isKindOfClass:NSArray.class]
+            ? parent[@"libraries"] : @[];
+        NSArray *childLibraries = [resolved[@"libraries"] isKindOfClass:NSArray.class]
+            ? resolved[@"libraries"] : @[];
+        NSMutableArray *mergedLibraries = [parentLibraries mutableCopy];
+        for (id child in childLibraries) {
+            if (![child isKindOfClass:NSDictionary.class]) continue;
+            NSString *childName = [child[@"name"] isKindOfClass:NSString.class] ? child[@"name"] : @"";
+            if (childName.length == 0) continue;
+            BOOL replaced = NO;
+            for (NSUInteger index = 0; index < mergedLibraries.count; index++) {
+                NSDictionary *existing = [mergedLibraries[index] isKindOfClass:NSDictionary.class]
+                    ? mergedLibraries[index] : nil;
+                NSString *existingName = [existing[@"name"] isKindOfClass:NSString.class]
+                    ? existing[@"name"] : @"";
+                NSArray *a = [childName componentsSeparatedByString:@":"];
+                NSArray *b = [existingName componentsSeparatedByString:@":"];
+                if (a.count >= 2 && b.count >= 2 &&
+                    [a[0] isEqualToString:b[0]] && [a[1] isEqualToString:b[1]]) {
+                    mergedLibraries[index] = child;
+                    replaced = YES;
+                    break;
+                }
+            }
+            if (!replaced) [mergedLibraries addObject:child];
+        }
+        resolved[@"libraries"] = mergedLibraries;
+    }
+    return resolved;
+}
+
+static NSDictionary *ZLResolveWindowBackend(NSString *versionID, NSString *gameDirectory) {
+    NSDictionary *versionJSON = ZLLoadVersionJSON(versionID, gameDirectory, 0);
+    NSArray *libraries = [versionJSON[@"libraries"] isKindOfClass:NSArray.class]
+        ? versionJSON[@"libraries"] : @[];
+
+    BOOL hasSDL = NO;
+    BOOL hasGLFW = NO;
+    NSMutableSet<NSString *> *lwjglVersions = [NSMutableSet set];
+    for (id item in libraries) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        NSString *name = [item[@"name"] isKindOfClass:NSString.class] ? item[@"name"] : nil;
+        if (name.length == 0) continue;
+        NSArray<NSString *> *parts = [name componentsSeparatedByString:@":"];
+        if (parts.count < 3 || ![parts[0] isEqualToString:@"org.lwjgl"]) continue;
+
+        NSString *artifact = parts[1];
+        NSString *version = parts[2];
+        if ([artifact isEqualToString:@"lwjgl"] && version.length > 0) {
+            [lwjglVersions addObject:version];
+        } else if ([artifact isEqualToString:@"lwjgl-sdl"]) {
+            hasSDL = YES;
+            if (version.length > 0) [lwjglVersions addObject:version];
+        } else if ([artifact isEqualToString:@"lwjgl-glfw"]) {
+            hasGLFW = YES;
+            if (version.length > 0) [lwjglVersions addObject:version];
+        }
+    }
+
+    NSInteger major = 0, minor = 0, patch = 0;
+    BOOL knownVersion = ZLParseMinecraftVersion(versionID, &major, &minor, &patch);
+    BOOL requiresSDLByVersion = knownVersion &&
+        (major > 26 || (major == 26 && minor >= 3));
+    NSString *backend = nil;
+    NSString *reason = nil;
+
+    if (hasSDL || requiresSDLByVersion) {
+        backend = @"SDL3";
+        reason = hasSDL ? @"version JSON declares org.lwjgl:lwjgl-sdl"
+                        : @"Minecraft 26.3+ uses SDL3";
+    } else {
+        backend = @"GLFW";
+        reason = hasGLFW ? @"version JSON declares org.lwjgl:lwjgl-glfw"
+                         : @"legacy GLFW window backend";
+    }
+
+    NSString *requiredLWJGL = nil;
+    if (lwjglVersions.count == 1) {
+        requiredLWJGL = lwjglVersions.anyObject;
+    } else if (lwjglVersions.count > 1) {
+        requiredLWJGL = @"conflicting";
+    } else if (knownVersion && major == 26 && minor == 2) {
+        requiredLWJGL = @"3.4.1";
+        reason = [reason stringByAppendingString:@"; Minecraft 26.2 requires LWJGL 3.4.1"];
+    } else if (requiresSDLByVersion) {
+        requiredLWJGL = @"3.4.3";
+    }
+
+    return @{
+        @"backend": backend,
+        @"reason": reason ?: @"unknown",
+        @"requiredLWJGL": requiredLWJGL ?: @"",
+        @"versionJSONFound": @(versionJSON != nil),
+        @"versionID": versionID ?: @"unknown"
+    };
+}
+
+static NSString *ZLWindowBackendPreflightError(NSDictionary *selection) {
+    NSString *backend = selection[@"backend"];
+    NSString *required = selection[@"requiredLWJGL"];
+    NSString *bundled = @"3.3.3";
+
+    if ([required isEqualToString:@"conflicting"]) {
+        return @"The selected Minecraft profile declares conflicting LWJGL versions. Review its version metadata before launching.";
+    }
+    if (required.length > 0 && ![required isEqualToString:bundled]) {
+        return [NSString stringWithFormat:
+            @"Minecraft %@ requires LWJGL %@ with the %@ window backend, but this iOS build currently bundles LWJGL %@ and the legacy GLFW bridge. Java and native LWJGL files must be upgraded together. The game was not started.",
+            selection[@"versionID"] ?: @"unknown", required, backend ?: @"unknown", bundled];
+    }
+    if ([backend isEqualToString:@"SDL3"]) {
+        return @"This Minecraft version requires SDL3. SDL3 and the matching LWJGL 3.4.3 iOS runtime are not bundled in this build, so it was not started with an incompatible GLFW backend.";
+    }
+    return nil;
+}
+
 static BOOL ZLRendererLibraryExists(NSString *rendererLibrary) {
     if (rendererLibrary.length == 0) return NO;
     NSString *frameworkDirectory = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks"];
@@ -295,6 +437,21 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
 
         NSString *versionIdentifier = [launchTarget isKindOfClass:NSDictionary.class]
             ? (launchTarget[@"id"] ?: selectedProfile[@"lastVersionId"]) : selectedProfile[@"lastVersionId"];
+
+        NSDictionary *windowBackend = ZLResolveWindowBackend(versionIdentifier, gameDir);
+        NSString *backendError = ZLWindowBackendPreflightError(windowBackend);
+        NSLog(@"[Graphics] Minecraft %@ | window backend=%@ | reason=%@ | LWJGL required=%@ | version JSON=%@",
+              versionIdentifier ?: @"unknown",
+              windowBackend[@"backend"] ?: @"unknown",
+              windowBackend[@"reason"] ?: @"unknown",
+              [windowBackend[@"requiredLWJGL"] length] > 0 ? windowBackend[@"requiredLWJGL"] : @"(bundle default)",
+              [windowBackend[@"versionJSONFound"] boolValue] ? @"found" : @"not found");
+        if (backendError.length > 0) {
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Unsupported Minecraft version", nil), backendError);
+            return 1;
+        }
+
         NSString *requestedRenderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
         if (![requestedRenderer isKindOfClass:NSString.class] ||
             requestedRenderer.length == 0 || [requestedRenderer isEqualToString:@"(default)"]) {

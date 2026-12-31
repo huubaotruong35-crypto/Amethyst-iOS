@@ -5,6 +5,10 @@
 
 
 
+### Window backend compatibility
+
+The launcher reads each installed version's resolved JSON (including `inheritsFrom`) and detects LWJGL GLFW versus SDL3 dependencies before launch. This iOS build currently ships the legacy GLFW/LWJGL 3.3.3 stack. Minecraft 26.2 requires LWJGL 3.4.1; Minecraft 26.3+ requires SDL3 with LWJGL 3.4.3. Unsupported combinations are refused before JVM startup rather than launched with mismatched Java/native libraries. SDL3 integration and the matching 3.4.x iOS native stack remain a separate, not-yet-bundled port.
+
 ## Introduction
 Z Launcher is an independent, work-in-progress iOS fork based on [AngelAuraMC/Amethyst-iOS](https://github.com/AngelAuraMC/Amethyst-iOS), itself a Minecraft: Java Edition launcher based on zhuowei's [Boardwalk](https://github.com/zhuowei/Boardwalk) project. The original Java/JVM launcher engine and native iOS integration are retained while the interface and content library are being developed for Z Launcher.
 
