@@ -297,4 +297,46 @@ done
 install_name_tool -id "@rpath/libspirv-cross.dylib" "$SPIRV_CROSS_LIBRARY"
 cp "$SPIRV_CROSS_LIBRARY" "$OUTPUT/Frameworks341/libspirv-cross.dylib"
 
+echo "[LWJGL34] Final runtime verification"
+for dylib in \
+    "$OUTPUT/Frameworks341/libSDL3.dylib" \
+    "$OUTPUT/Frameworks341/liblwjgl.dylib" \
+    "$OUTPUT/Frameworks341/liblwjgl_opengl.dylib" \
+    "$OUTPUT/Frameworks341/liblwjgl_stb.dylib" \
+    "$OUTPUT/Frameworks341/liblwjgl_tinyfd.dylib" \
+    "$OUTPUT/Frameworks341/libshaderc.dylib" \
+    "$OUTPUT/Frameworks341/libspirv-cross.dylib"; do
+    test -s "$dylib" || { echo "Missing native runtime library: $dylib" >&2; exit 1; }
+    lipo "$dylib" -verify_arch arm64 >/dev/null
+    otool -L "$dylib" > "$TMP/$(basename "$dylib").dependencies.txt"
+done
+
+test -s "$OUTPUT/Frameworks/MoltenVK.framework/MoltenVK" || {
+    echo "Missing MoltenVK dynamic framework executable." >&2
+    exit 1
+}
+lipo "$OUTPUT/Frameworks/MoltenVK.framework/MoltenVK" -verify_arch arm64 >/dev/null
+test -s "$OUTPUT/libs341/lwjgl.jar"
+test -s "$OUTPUT/manifest.json"
+python3 - "$OUTPUT/manifest.json" "$OUTPUT" <<'PY'
+import json
+import pathlib
+import sys
+
+manifest_path = pathlib.Path(sys.argv[1])
+output_root = pathlib.Path(sys.argv[2])
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+for relative in manifest["nativeLibraries"]:
+    if not (output_root / "Frameworks341" / relative).is_file():
+        raise SystemExit(f"Manifest native library is missing: {relative}")
+for key in ("lwjglVersion", "sdlVersion", "moltenVKVersion"):
+    if not manifest.get(key):
+        raise SystemExit(f"Manifest metadata is missing: {key}")
+if manifest["vulkanLibrary"] != "Frameworks/MoltenVK.framework/MoltenVK":
+    raise SystemExit("Manifest has an unexpected MoltenVK framework path.")
+if not (output_root / manifest["vulkanLibrary"]).is_file():
+    raise SystemExit("Manifest MoltenVK library path does not exist.")
+print("Runtime manifest and all native-library paths verified.")
+PY
+
 echo "[LWJGL34] Staged SDL $SDL_VERSION + LWJGL $LWJGL_VERSION arm64 runtime."
