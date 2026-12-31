@@ -73,15 +73,34 @@
         if (![manager fileExistsAtPath:path isDirectory:&childIsDirectory] || !childIsDirectory) continue;
         if (![manager fileExistsAtPath:[path stringByAppendingPathComponent:@"level.dat"]]) continue;
 
-        NSString *levelNamePath = [path stringByAppendingPathComponent:@"levelname.txt"];
-        NSString *levelName = [NSString stringWithContentsOfFile:levelNamePath encoding:NSUTF8StringEncoding error:nil];
-        levelName = [levelName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *levelDatPath = [path stringByAppendingPathComponent:@"level.dat"];
+        NSDictionary *metadata = [ZLauncherNBTReader readWorldMetadataAtPath:levelDatPath error:nil];
+        NSString *levelName = metadata[@"levelName"];
+        if (levelName.length == 0) {
+            NSString *legacyNamePath = [path stringByAppendingPathComponent:@"levelname.txt"];
+            levelName = [[NSString stringWithContentsOfFile:legacyNamePath encoding:NSUTF8StringEncoding error:nil]
+                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        }
         if (levelName.length == 0) levelName = folder;
+
         NSDictionary *attributes = [manager attributesOfItemAtPath:path error:nil];
         NSDate *modified = attributes[NSFileModificationDate] ?: [NSDate distantPast];
-        [self.worlds addObject:@{@"folder":folder, @"name":levelName, @"path":path, @"modified":modified}];
+        NSDate *lastPlayed = [metadata[@"lastPlayed"] respondsToSelector:@selector(doubleValue)]
+            ? [NSDate dateWithTimeIntervalSince1970:[metadata[@"lastPlayed"] doubleValue]]
+            : modified;
+        [self.worlds addObject:@{
+            @"folder":folder,
+            @"name":levelName,
+            @"path":path,
+            @"modified":modified,
+            @"lastPlayed":lastPlayed
+        }];
+
     }
 
+    [self.worlds sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"lastPlayed"] compare:a[@"lastPlayed"]];
+    }];
     [self updateEmptyState:nil];
     [self.tableView reloadData];
 }
@@ -117,7 +136,8 @@
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.dateStyle = NSDateFormatterMediumStyle;
     formatter.timeStyle = NSDateFormatterShortStyle;
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@  •  %@", world[@"folder"], [formatter stringFromDate:world[@"modified"]]];
+    NSDate *lastPlayed = world[@"lastPlayed"] ?: world[@"modified"];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@  •  Last played %@", world[@"folder"], [formatter stringFromDate:lastPlayed]];
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;

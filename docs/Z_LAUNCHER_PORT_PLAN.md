@@ -102,6 +102,10 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Refresh saved Modrinth project metadata from the API and mark projects returning HTTP 404 as unavailable without deleting the user's favorite.
 - [ ] Add multi-platform favorites and on-device regression tests.
 
+### World manager metadata
+- [x] Read compressed Minecraft `level.dat` NBT with bounded gzip decompression to display the stored world name and last-played time.
+- [x] Sort world saves by last played while falling back to the folder modification time for unsupported legacy metadata.
+
 ## Remaining parity work
 
 1. **Installation manager:** create, rename, duplicate, select, and remove isolated instances; select game version and loader; isolate mods, configs, saves, resource packs, and shader packs per instance.
