@@ -103,6 +103,10 @@ void init_loadCustomJvmFlags(int* argc, const char** argv) {
 }
 
 
+static NSString *ZLRendererName(const char *name) {
+    return name ? [NSString stringWithUTF8String:name] : nil;
+}
+
 static BOOL ZLParseMinecraftVersion(NSString *version, NSInteger *majorOut, NSInteger *minorOut, NSInteger *patchOut) {
     if (![version isKindOfClass:NSString.class]) return NO;
     NSArray<NSString *> *parts = [version componentsSeparatedByString:@"."];
@@ -161,15 +165,15 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
         // Known renderer-heavy mod families are routed to MobileGlues first.
         // Older games without those hints keep the legacy GL4ES path.
         if (rendererMod.length > 0) {
-            candidate = @(RENDERER_NAME_MOBILEGLUES);
+            candidate = ZLRendererName(RENDERER_NAME_MOBILEGLUES);
             reason = [NSString stringWithFormat:@"detected mod hint: %@", rendererMod];
         } else if (legacy) {
-            candidate = @(RENDERER_NAME_GL4ES);
+            candidate = ZLRendererName(RENDERER_NAME_GL4ES);
             reason = @"legacy Minecraft version before 1.17";
         } else if (angleEra) {
             // Retains the existing source-level 1.20.2+ ANGLE workaround,
             // instead of applying that workaround to every version.
-            candidate = @(RENDERER_NAME_MTL_ANGLE);
+            candidate = ZLRendererName(RENDERER_NAME_MTL_ANGLE);
             reason = @"Minecraft 1.20.2 or newer";
         } else {
             candidate = @(RENDERER_NAME_MOBILEGLUES);
@@ -184,10 +188,10 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
 
     NSLog(@"[Graphics] Renderer %@ is not bundled; searching an available fallback.", candidate);
     NSArray<NSString *> *fallbacks = @[
-        @(RENDERER_NAME_MOBILEGLUES),
-        @(RENDERER_NAME_MTL_ANGLE),
-        @(RENDERER_NAME_GL4ES),
-        @(RENDERER_NAME_VK_ZINK)
+        ZLRendererName(RENDERER_NAME_MOBILEGLUES),
+        ZLRendererName(RENDERER_NAME_MTL_ANGLE),
+        ZLRendererName(RENDERER_NAME_GL4ES),
+        ZLRendererName(RENDERER_NAME_VK_ZINK)
     ];
     for (NSString *fallback in fallbacks) {
         if (ZLRendererLibraryExists(fallback)) {
@@ -287,7 +291,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         }
 
         NSString *versionIdentifier = [launchTarget isKindOfClass:NSDictionary.class]
-            ? launchTarget[@"id"] : selectedProfile[@"lastVersionId"];
+            ? (launchTarget[@"id"] ?: selectedProfile[@"lastVersionId"]) : selectedProfile[@"lastVersionId"];
         NSString *requestedRenderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
         NSString *rendererReason = nil;
         NSString *renderer = ZLResolveRenderer(requestedRenderer, versionIdentifier, gameDir, &rendererReason);
@@ -301,7 +305,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
               versionIdentifier ?: @"unknown", requestedRenderer ?: @"auto", renderer, rendererReason ?: @"unknown");
         setenv("RENDERER", renderer.UTF8String, 1);
 
-        if ([renderer isEqualToString:@(RENDERER_NAME_MOBILEGLUES)]) {
+        if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_MOBILEGLUES)]) {
             NSError *mobileGluesPathError = nil;
             NSString *mobileGluesDirectory =
                 [ZLauncherGameDataUtils mobileGluesConfigurationDirectoryForProfile:selectedProfile
@@ -321,7 +325,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             unsetenv("MG_DIR_PATH");
         }
 
-        if ([renderer isEqualToString:@(RENDERER_NAME_VK_ZINK)]) {
+        if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_VK_ZINK)]) {
             setenv("MESA_GL_VERSION_OVERRIDE", "4.1", 1);
         } else {
             unsetenv("MESA_GL_VERSION_OVERRIDE");
