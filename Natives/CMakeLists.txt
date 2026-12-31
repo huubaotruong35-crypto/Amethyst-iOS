@@ -146,6 +146,7 @@ add_executable(AngelAuraAmethyst
   JavaGUIViewController.m
   LauncherMenuViewController.m
   LauncherContentLibraryViewController.m
+  LauncherDiagnosticsViewController.m
   LauncherNavigationController.m
   LauncherNewsViewController.m
   LauncherWorldManagerViewController.m
