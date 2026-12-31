@@ -1,4 +1,5 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <math.h>
 #import "LauncherWorldManagerViewController.h"
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
