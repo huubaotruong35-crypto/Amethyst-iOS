@@ -15,12 +15,13 @@
 // Nothing
 @end
 
-@interface CustomControlsViewController () <UIGestureRecognizerDelegate, UIPopoverPresentationControllerDelegate>{
+@interface CustomControlsViewController () <UIGestureRecognizerDelegate, UIPopoverPresentationControllerDelegate, UIDocumentPickerDelegate>{
 }
 
 @property(nonatomic) NSString* currentFileName;
 @property(nonatomic) CGRect selectedPoint;
 @property(nonatomic) UINavigationBar* navigationBar;
+@property(nonatomic, copy) NSString *exportTemporaryDirectory;
 
 @end
 
@@ -225,7 +226,9 @@
         UIMenuItem *actionAddButton = [[UIMenuItem alloc] initWithTitle:localize(@"custom_controls.control_menu.add_button", nil) action:@selector(actionMenuAddButton)];
         UIMenuItem *actionAddDrawer = [[UIMenuItem alloc] initWithTitle:localize(@"custom_controls.control_menu.add_drawer", nil) action:@selector(actionMenuAddDrawer)];
         UIMenuItem *actionAddJoystick = [[UIMenuItem alloc] initWithTitle:localize(@"custom_controls.control_menu.add_joystick", nil) action:@selector(actionMenuAddJoystick)];
-        [menuController setMenuItems:@[actionExit, actionSave, actionLoad, actionSafeArea, actionAddButton, actionAddDrawer, actionAddJoystick]];
+        UIMenuItem *actionImportLayout = [[UIMenuItem alloc] initWithTitle:@"Import Layout" action:@selector(actionMenuImportLayout)];
+        UIMenuItem *actionExportLayout = [[UIMenuItem alloc] initWithTitle:@"Export Layout" action:@selector(actionMenuExportLayout)];
+        [menuController setMenuItems:@[actionExit, actionSave, actionLoad, actionImportLayout, actionExportLayout, actionSafeArea, actionAddButton, actionAddDrawer, actionAddJoystick]];
 
         CGPoint point = [sender locationInView:sender.view];
         self.selectedPoint = CGRectMake(point.x, point.y, 1.0, 1.0);
@@ -272,13 +275,25 @@
     [controller addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSArray *textFields = controller.textFields;
         UITextField *field = textFields[0];
+        NSString *layoutName = [field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSCharacterSet *allowedNameCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-"];
+        if (layoutName.length == 0 || layoutName.length > 48 ||
+            [layoutName rangeOfCharacterFromSet:allowedNameCharacters.invertedSet].location != NSNotFound) {
+            showDialog(@"Invalid layout name", @"Use 1–48 letters, numbers, spaces, hyphens or underscores.");
+            return;
+        }
+        NSString *controlDirectory = [NSString stringWithFormat:@"%s/controlmap", getenv("AME_HOME")];
         NSError *error;
+        if (![NSFileManager.defaultManager createDirectoryAtPath:controlDirectory withIntermediateDirectories:YES attributes:nil error:&error]) {
+            showDialog(@"Unable to save layout", error.localizedDescription);
+            return;
+        }
         NSData *jsonData = [NSJSONSerialization dataWithJSONObject:self.ctrlView.layoutDictionary options:NSJSONWritingPrettyPrinted error:&error];
         if (jsonData == nil) {
             showDialog(localize(@"custom_controls.control_menu.save.error.json", nil), error.localizedDescription);
             return;
         }
-        BOOL success = [jsonData writeToFile:[NSString stringWithFormat:@"%s/controlmap/%@.json", getenv("AME_HOME"), field.text] options:NSDataWritingAtomic error:&error];
+        BOOL success = [jsonData writeToFile:[controlDirectory stringByAppendingPathComponent:[layoutName stringByAppendingPathExtension:@"json"]] options:NSDataWritingAtomic error:&error];
         if (!success) {
             showDialog(localize(@"custom_controls.control_menu.save.error.write", nil), error.localizedDescription);
             return;
@@ -288,7 +303,7 @@
             [self dismissViewControllerAnimated:!isInGame completion:nil];
         }
 
-        self.currentFileName = field.text;
+        self.currentFileName = layoutName;
         [self.undoManager removeAllActions];
     }]];
     if (exit) {
@@ -326,6 +341,148 @@
         [self loadControlFile:name];
         self.setDefaultCtrl(name);
     }];
+}
+
+- (BOOL)isSupportedControlLayout:(id)object {
+    if (![object isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *layout = (NSDictionary *)object;
+    NSArray *buttons = layout[@"mControlDataList"];
+    if (![buttons isKindOfClass:NSArray.class] || buttons.count > 512) return NO;
+    if (layout[@"scaledAt"] && ![layout[@"scaledAt"] isKindOfClass:NSNumber.class]) return NO;
+    for (id button in buttons) {
+        if (![button isKindOfClass:NSDictionary.class]) return NO;
+    }
+    return YES;
+}
+
+- (NSString *)safeImportedLayoutNameFromURL:(NSURL *)url {
+    NSString *name = [[url.lastPathComponent stringByDeletingPathExtension]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-"];
+    NSMutableString *safe = [NSMutableString string];
+    for (NSUInteger index = 0; index < name.length && safe.length < 48; index++) {
+        unichar character = [name characterAtIndex:index];
+        NSString *candidate = [NSString stringWithCharacters:&character length:1];
+        [safe appendString:[candidate rangeOfCharacterFromSet:allowed].location == NSNotFound ? @"_" : candidate];
+    }
+    safe = [[safe stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] mutableCopy];
+    while ([safe containsString:@"  "]) [safe replaceOccurrencesOfString:@"  " withString:@" " options:0 range:NSMakeRange(0, safe.length)];
+    if (safe.length == 0) return @"Imported Controls";
+    return safe;
+}
+
+- (void)actionMenuImportLayout {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initWithDocumentTypes:@[@"public.json"] inMode:UIDocumentPickerModeImport];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    picker.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)actionMenuExportLayout {
+    if (![self isSupportedControlLayout:self.ctrlView.layoutDictionary]) {
+        showDialog(@"Cannot export controls", @"The current control layout is not a valid Z Launcher layout.");
+        return;
+    }
+    NSError *error = nil;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:self.ctrlView.layoutDictionary
+                                                       options:NSJSONWritingPrettyPrinted
+                                                         error:&error];
+    if (!jsonData) {
+        showDialog(@"Cannot export controls", error.localizedDescription ?: @"The layout could not be serialized.");
+        return;
+    }
+
+    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"ZLauncher-Control-Export-%@", NSUUID.UUID.UUIDString]];
+    if (![NSFileManager.defaultManager createDirectoryAtPath:directory
+                                 withIntermediateDirectories:YES attributes:nil error:&error]) {
+        showDialog(@"Cannot export controls", error.localizedDescription);
+        return;
+    }
+    NSString *baseName = self.currentFileName.length ? self.currentFileName : @"Z Launcher Controls";
+    NSString *filePath = [directory stringByAppendingPathComponent:[baseName stringByAppendingPathExtension:@"json"]];
+    if (![jsonData writeToFile:filePath options:NSDataWritingAtomic error:&error]) {
+        [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        showDialog(@"Cannot export controls", error.localizedDescription);
+        return;
+    }
+
+    self.exportTemporaryDirectory = directory;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initWithURL:[NSURL fileURLWithPath:filePath] inMode:UIDocumentPickerModeExportToService];
+    picker.delegate = self;
+    picker.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if (self.exportTemporaryDirectory.length > 0) {
+        [NSFileManager.defaultManager removeItemAtPath:self.exportTemporaryDirectory error:nil];
+        self.exportTemporaryDirectory = nil;
+        return;
+    }
+    NSURL *sourceURL = urls.firstObject;
+    if (!sourceURL) return;
+
+    BOOL accessed = [sourceURL startAccessingSecurityScopedResource];
+    NSError *error = nil;
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:sourceURL.path error:&error];
+    unsigned long long fileSize = [attributes[NSFileSize] unsignedLongLongValue];
+    if (error || fileSize == 0 || fileSize > 2 * 1024 * 1024) {
+        if (accessed) [sourceURL stopAccessingSecurityScopedResource];
+        showDialog(@"Cannot import controls", @"Choose a non-empty JSON layout smaller than 2 MB.");
+        return;
+    }
+
+    NSData *data = [NSData dataWithContentsOfURL:sourceURL options:NSDataReadingMappedIfSafe error:&error];
+    if (accessed) [sourceURL stopAccessingSecurityScopedResource];
+    if (!data) {
+        showDialog(@"Cannot import controls", error.localizedDescription ?: @"The selected file could not be read.");
+        return;
+    }
+
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:&error];
+    if (![self isSupportedControlLayout:parsed]) {
+        showDialog(@"Unsupported control layout", @"This JSON does not contain a compatible Pojav/Amethyst control layout.");
+        return;
+    }
+
+    NSString *directory = [NSString stringWithFormat:@"%s/controlmap", getenv("AME_HOME")];
+    if (![NSFileManager.defaultManager createDirectoryAtPath:directory
+                                 withIntermediateDirectories:YES attributes:nil error:&error]) {
+        showDialog(@"Cannot import controls", error.localizedDescription);
+        return;
+    }
+
+    NSString *baseName = [self safeImportedLayoutNameFromURL:sourceURL];
+    NSString *name = baseName;
+    NSString *destination = [directory stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"json"]];
+    NSUInteger suffix = 2;
+    while ([NSFileManager.defaultManager fileExistsAtPath:destination] && suffix < 1000) {
+        name = [NSString stringWithFormat:@"%@ %lu", baseName, (unsigned long)suffix++];
+        destination = [directory stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"json"]];
+    }
+    if ([NSFileManager.defaultManager fileExistsAtPath:destination] ||
+        ![data writeToFile:destination options:NSDataWritingAtomic error:&error]) {
+        showDialog(@"Cannot import controls", error.localizedDescription ?: @"A unique destination could not be created.");
+        return;
+    }
+
+    NSString *fileName = [name stringByAppendingPathExtension:@"json"];
+    [self.ctrlView loadControlFile:fileName];
+    self.currentFileName = name;
+    self.setDefaultCtrl(fileName);
+    [self.undoManager removeAllActions];
+    showDialog(@"Controls imported", [NSString stringWithFormat:@"Imported “%@”.", name]);
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    if (self.exportTemporaryDirectory.length > 0) {
+        [NSFileManager.defaultManager removeItemAtPath:self.exportTemporaryDirectory error:nil];
+        self.exportTemporaryDirectory = nil;
+    }
 }
 
 - (void)actionMenuSafeArea {
