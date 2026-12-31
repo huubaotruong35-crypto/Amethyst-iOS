@@ -167,6 +167,16 @@
         self.profile[@"name"] = self.oldName;
     }
 
+    NSString *profileName = [self.profile[@"name"] isKindOfClass:NSString.class] ? self.profile[@"name"] : @"";
+    NSCharacterSet *invalidNameCharacters = [NSCharacterSet characterSetWithCharactersInString:@"/\\:"];
+    if (profileName.length == 0 || profileName.length > 48 ||
+        [profileName isEqualToString:@"."] || [profileName isEqualToString:@".."] ||
+        [profileName rangeOfCharacterFromSet:invalidNameCharacters].location != NSNotFound ||
+        [profileName rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+        showDialog(localize(@"Error", nil), @"Installation names must be 1-48 characters and cannot contain path separators or control characters.");
+        return;
+    }
+
     if ([self.oldName isEqualToString:self.profile[@"name"]]) {
         // Not a rename, directly create/replace
         PLProfiles.current.profiles[self.oldName] = self.profile;
