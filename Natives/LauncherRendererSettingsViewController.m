@@ -768,6 +768,55 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     return cell;
 }
 
+- (void)applyChoiceValue:(id)optionValue row:(NSDictionary *)row indexPath:(NSIndexPath *)indexPath {
+    BOOL saved = NO;
+    if ([row[@"key"] isEqualToString:@"rendererOverride"]) {
+        saved = [self saveRendererOverride:optionValue];
+    } else {
+        id previousValue = self.configuration[row[@"key"]];
+        self.configuration[row[@"key"]] = optionValue;
+        saved = [self saveConfiguration];
+        if (!saved) {
+            if (previousValue) self.configuration[row[@"key"]] = previousValue;
+            else [self.configuration removeObjectForKey:row[@"key"]];
+        }
+    }
+    if (saved) {
+        [self.tableView reloadRowsAtIndexPaths:@[indexPath]
+                              withRowAnimation:UITableViewRowAnimationNone];
+    }
+}
+
+- (NSString *)confirmationMessageForChoice:(id)value row:(NSDictionary *)row {
+    NSString *key = row[@"key"];
+    if ([key isEqualToString:@"customGLVersion"] && [value integerValue] != 0) {
+        return @"This only changes the OpenGL version MobileGlues reports to Minecraft. It does not add GPU features or make unsupported functions available. Some mods may fail or crash when the reported version is too high.";
+    }
+    if ([key isEqualToString:@"enableNoError"] && [value integerValue] >= 2) {
+        return @"This suppresses some or all OpenGL error checks. It can hide real driver problems and make debugging harder; it is not a guaranteed FPS boost.";
+    }
+    if ([key isEqualToString:@"fsr1Setting"] && [value integerValue] > 0) {
+        return @"FSR 1 changes how the game image is upscaled. It may improve performance at lower render resolution, but can alter sharpness and increase GPU work. You can switch it off again if the image looks wrong.";
+    }
+    return nil;
+}
+
+- (BOOL)saveSwitchValue:(BOOL)enabled row:(NSDictionary *)row indexPath:(NSIndexPath *)indexPath {
+    NSString *key = row[@"key"];
+    id previousValue = self.configuration[key];
+    self.configuration[key] = @(enabled ? 1 : 0);
+    if (![self saveConfiguration]) {
+        if (previousValue) self.configuration[key] = previousValue;
+        else [self.configuration removeObjectForKey:key];
+        [self.tableView reloadRowsAtIndexPaths:@[indexPath]
+                              withRowAnimation:UITableViewRowAnimationNone];
+        return NO;
+    }
+    [self.tableView reloadRowsAtIndexPaths:@[indexPath]
+                          withRowAnimation:UITableViewRowAnimationNone];
+    return YES;
+}
+
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSDictionary *row = self.settingGroups[indexPath.section][@"rows"][indexPath.row];
@@ -790,20 +839,24 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                                                        handler:^(UIAlertAction *selectedAction) {
             LauncherRendererSettingsViewController *strongSelf = weakSelf;
             if (!strongSelf) return;
-            BOOL saved = NO;
-            if ([row[@"key"] isEqualToString:@"rendererOverride"]) {
-                saved = [strongSelf saveRendererOverride:optionValue];
+            NSString *warning = [strongSelf confirmationMessageForChoice:optionValue row:row];
+            if (warning.length > 0) {
+                UIAlertController *confirmation =
+                    [UIAlertController alertControllerWithTitle:@"Advanced renderer setting"
+                                                        message:warning
+                                                 preferredStyle:UIAlertControllerStyleAlert];
+                [confirmation addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                                                  style:UIAlertActionStyleCancel
+                                                                handler:nil]];
+                [confirmation addAction:[UIAlertAction actionWithTitle:@"Apply"
+                                                                  style:UIAlertActionStyleDefault
+                                                                handler:^(UIAlertAction *confirmAction) {
+                    [strongSelf applyChoiceValue:optionValue row:row indexPath:indexPath];
+                }]];
+                [strongSelf presentViewController:confirmation animated:YES completion:nil];
             } else {
-                id previousValue = strongSelf.configuration[row[@"key"]];
-                strongSelf.configuration[row[@"key"]] = optionValue;
-                saved = [strongSelf saveConfiguration];
-                if (!saved) {
-                    if (previousValue) strongSelf.configuration[row[@"key"]] = previousValue;
-                    else [strongSelf.configuration removeObjectForKey:row[@"key"]];
-                }
+                [strongSelf applyChoiceValue:optionValue row:row indexPath:indexPath];
             }
-            if (saved) [strongSelf.tableView reloadRowsAtIndexPaths:@[indexPath]
-                                                   withRowAnimation:UITableViewRowAnimationNone];
         }];
         [alert addAction:action];
     }
@@ -829,17 +882,30 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     NSIndexPath *indexPath = nil;
     NSDictionary *row = [self rowForTag:sender.tag indexPath:&indexPath];
     if (!row) return;
-    id previousValue = self.configuration[row[@"key"]];
-    // Store numeric JSON values: MobileGlues' cJSON config_get_int does not
-    // accept true/false JSON booleans.
-    self.configuration[row[@"key"]] = @(sender.isOn ? 1 : 0);
-    if (![self saveConfiguration]) {
-        if (previousValue) self.configuration[row[@"key"]] = previousValue;
-        else [self.configuration removeObjectForKey:row[@"key"]];
-        sender.on = [previousValue respondsToSelector:@selector(boolValue)] ? [previousValue boolValue] : NO;
+
+    if ([row[@"key"] isEqualToString:@"enableExtComputeShader"] && sender.isOn) {
+        sender.on = NO;
+        UIAlertController *confirmation =
+            [UIAlertController alertControllerWithTitle:@"Enable compute-shader extension?"
+                                                message:@"This exposes an optional compute-shader path. If the current GPU or Minecraft version does not support the required functions, rendering may fail or fall back. Keep it off unless you are testing a game that needs it."
+                                         preferredStyle:UIAlertControllerStyleAlert];
+        [confirmation addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                                          style:UIAlertActionStyleCancel
+                                                        handler:nil]];
+        __weak typeof(self) weakSelf = self;
+        [confirmation addAction:[UIAlertAction actionWithTitle:@"Enable"
+                                                          style:UIAlertActionStyleDefault
+                                                        handler:^(UIAlertAction *action) {
+            typeof(self) strongSelf = weakSelf;
+            if (strongSelf) [strongSelf saveSwitchValue:YES row:row indexPath:indexPath];
+        }]];
+        [self presentViewController:confirmation animated:YES completion:nil];
         return;
     }
-    [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+
+    // Store numeric JSON values: MobileGlues' cJSON config_get_int does not
+    // accept true/false JSON booleans.
+    [self saveSwitchValue:sender.isOn row:row indexPath:indexPath];
 }
 
 - (void)settingSliderChanged:(UISlider *)sender {
