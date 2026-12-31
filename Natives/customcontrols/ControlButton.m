@@ -13,6 +13,53 @@
 #define INSERT_VALUE(KEY, VALUE) \
   string = [string stringByReplacingOccurrencesOfString:[NSString stringWithFormat:@"${%@}", @(KEY)] withString:VALUE];
 
+static BOOL ZLIsSafeControlPositionExpression(NSString *expression) {
+    if (![expression isKindOfClass:NSString.class] || expression.length == 0 ||
+        expression.length > 4096) {
+        return NO;
+    }
+
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+        @"0123456789.+-*/() \t\r\npi"];
+    if ([expression rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) {
+        return NO;
+    }
+
+    // Only the numeric constant "pi" is exposed to the expression context.
+    NSUInteger index = 0;
+    while (index < expression.length) {
+        unichar character = [expression characterAtIndex:index];
+        BOOL isLetter = (character >= 'A' && character <= 'Z') ||
+                        (character >= 'a' && character <= 'z') || character == '_';
+        if (!isLetter) {
+            index++;
+            continue;
+        }
+        if (index + 1 >= expression.length ||
+            [expression characterAtIndex:index] != 'p' ||
+            [expression characterAtIndex:index + 1] != 'i') {
+            return NO;
+        }
+
+        BOOL leftBoundary = index == 0;
+        if (!leftBoundary) {
+            unichar previous = [expression characterAtIndex:index - 1];
+            leftBoundary = !((previous >= 'A' && previous <= 'Z') ||
+                             (previous >= 'a' && previous <= 'z') || previous == '_');
+        }
+        NSUInteger after = index + 2;
+        BOOL rightBoundary = after == expression.length;
+        if (!rightBoundary) {
+            unichar next = [expression characterAtIndex:after];
+            rightBoundary = !((next >= 'A' && next <= 'Z') ||
+                              (next >= 'a' && next <= 'z') || next == '_');
+        }
+        if (!leftBoundary || !rightBoundary) return NO;
+        index += 2;
+    }
+    return YES;
+}
+
 @implementation ControlButton
 
 + (void)load {
@@ -98,61 +145,17 @@
 }
 
 - (NSString *)processFunctions:(NSString *)string {
-    NSString *tmpStr;
+    if (![string isKindOfClass:NSString.class]) return @"";
     CGFloat screenScale = UIScreen.mainScreen.scale;
+    if (!isfinite(screenScale) || screenScale <= 0) return @"";
 
-    // FIXME: on certain iOS versions, we cannot invoke dp: and px: in _NSPredicateUtilities
-    // we gotta do direct replaces here
-
-    // float dp(float px) => px / screenScale
-    tmpStr = [string stringByReplacingOccurrencesOfString:@"dp(" withString:[NSString stringWithFormat:@"(1.0 / %f * ", screenScale]];
-
-    // float px(float dp) => screenScale * dp
-    tmpStr = [tmpStr stringByReplacingOccurrencesOfString:@"px(" withString:[NSString stringWithFormat:@"(%f * ", screenScale]];
-    rstatic BOOL ZLIsSafeControlPositionExpression(NSString *expression) {
-    if (![expression isKindOfClass:NSString.class] || expression.length == 0 ||
-        expression.length > 4096) {
-        return NO;
-    }
-
-    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
-        @"0123456789.+-*/() \\t\\r\\npi"];
-    if ([expression rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) {
-        return NO;
-    }
-
-    // "pi" is the only identifier available to the expression context.
-    NSUInteger index = 0;
-    while (index < expression.length) {
-        unichar character = [expression characterAtIndex:index];
-        BOOL isLetter = (character >= 'A' && character <= 'Z') ||
-                        (character >= 'a' && character <= 'z') || character == '_';
-        if (!isLetter) {
-            index++;
-            continue;
-        }
-        if (index + 1 >= expression.length ||
-            [expression characterAtIndex:index] != 'p' ||
-            [expression characterAtIndex:index + 1] != 'i') {
-            return NO;
-        }
-        BOOL leftBoundary = index == 0;
-        if (!leftBoundary) {
-            unichar previous = [expression characterAtIndex:index - 1];
-            leftBoundary = !((previous >= 'A' && previous <= 'Z') ||
-                             (previous >= 'a' && previous <= 'z') || previous == '_');
-        }
-        NSUInteger after = index + 2;
-        BOOL rightBoundary = after == expression.length;
-        if (!rightBoundary) {
-            unichar next = [expression characterAtIndex:after];
-            rightBoundary = !((next >= 'A' && next <= 'Z') ||
-                              (next >= 'a' && next <= 'z') || next == '_');
-        }
-        if (!leftBoundary || !rightBoundary) return NO;
-        index += 2;
-    }
-    return YES;
+    // FIXME: on certain iOS versions, we cannot invoke dp: and px: in _NSPredicateUtilities.
+    // Keep these as numeric substitutions rather than exposing expression functions.
+    NSString *tmpStr = [string stringByReplacingOccurrencesOfString:@"dp("
+                                                         withString:[NSString stringWithFormat:@"(1.0 / %f * ", screenScale]];
+    tmpStr = [tmpStr stringByReplacingOccurrencesOfString:@"px("
+                                               withString:[NSString stringWithFormat:@"(%f * ", screenScale]];
+    return tmpStr;
 }
 
 - (CGFloat)calculateDynamicPos:(NSString *)string {
@@ -170,7 +173,7 @@
     CGFloat width = [self.properties[@"width"] floatValue];
     CGFloat height = [self.properties[@"height"] floatValue];
 
-    // Substitute only known numeric layout values before expression parsing.
+    // Substitute only the known numeric layout variables.
     INSERT_VALUE("top", @"0");
     INSERT_VALUE("left", @"0");
     INSERT_VALUE("right", ([NSString stringWithFormat:@"%f", screenWidth - dpToPx(width)]));
@@ -200,7 +203,6 @@
         NSLog(@"[Controls] Position expression evaluation failed: %@", exception.reason);
         return 0;
     }
-} / screenScale;
 }
 
 // NOTE: Unlike Android's impl, this method uses dp instead of px (no call to dpToPx)

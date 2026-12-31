@@ -454,7 +454,7 @@ void loadControlObject(UIView* targetView, NSMutableDictionary* controlDictionar
         NSArray *drawerDataList = [drawerEntries isKindOfClass:NSArray.class] ? drawerEntries : @[];
         for (id rawDrawerData in drawerDataList) {
             if (![rawDrawerData isKindOfClass:NSDictionary.class]) {
-                [errorString appendString:@"Skipped an invalid drawer entry.\\n"];
+                [errorString appendString:@"Skipped an invalid drawer entry.\n"];
                 continue;
             }
             NSDictionary *drawerData = (NSDictionary *)rawDrawerData;
@@ -462,7 +462,7 @@ void loadControlObject(UIView* targetView, NSMutableDictionary* controlDictionar
             @try {
                 drawer = [ControlDrawer buttonWithData:[drawerData mutableCopy]];
             } @catch (NSException *exception) {
-                [errorString appendFormat:@"%@: %@\\n", drawerData[@"name"] ?: @"Drawer", exception.reason];
+                [errorString appendFormat:@"%@: %@\n", drawerData[@"name"] ?: @"Drawer", exception.reason];
             }
             if (!drawer) continue;
 
@@ -473,7 +473,7 @@ void loadControlObject(UIView* targetView, NSMutableDictionary* controlDictionar
             NSArray *subButtons = [rawSubButtons isKindOfClass:NSArray.class] ? rawSubButtons : @[];
             for (id rawSubButton in subButtons) {
                 if (![rawSubButton isKindOfClass:NSDictionary.class]) {
-                    [errorString appendFormat:@"%@: skipped an invalid sub-button.\\n",
+                    [errorString appendFormat:@"%@: skipped an invalid sub-button.\n",
                         drawerData[@"name"] ?: @"Drawer"];
                     continue;
                 }
@@ -484,14 +484,14 @@ void loadControlObject(UIView* targetView, NSMutableDictionary* controlDictionar
                     [drawer addButton:subView];
                     [targetView addSubview:subView];
                 } @catch (NSException *exception) {
-                    [errorString appendFormat:@"%@: %@\\n",
+                    [errorString appendFormat:@"%@: %@\n",
                         drawerData[@"name"] ?: @"Drawer", exception.reason];
                 }
             }
             @try {
                 [drawer update];
             } @catch (NSException *exception) {
-                [errorString appendFormat:@"%@: %@\\n",
+                [errorString appendFormat:@"%@: %@\n",
                     drawerData[@"name"] ?: @"Drawer", exception.reason];
                 [drawer removeFromSuperview];
             }
