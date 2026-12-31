@@ -17,6 +17,119 @@
 - (BOOL)saveConfiguration;
 @end
 
+
+@interface ZLRendererOrderEditorViewController : UITableViewController
+@property(nonatomic, copy) NSString *editorTitle;
+@property(nonatomic, strong) NSMutableArray<NSDictionary *> *orderedOptions;
+@property(nonatomic, copy) void (^saveHandler)(NSArray<NSString *> *orderedValues);
+@property(nonatomic, copy) void (^resetHandler)(void);
+@end
+
+@implementation ZLRendererOrderEditorViewController
+
+- (instancetype)initWithTitle:(NSString *)title
+                      options:(NSArray<NSDictionary *> *)options
+                        order:(NSArray<NSString *> *)order
+                   saveHandler:(void (^)(NSArray<NSString *> *))saveHandler
+                  resetHandler:(void (^)(void))resetHandler {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        _editorTitle = [title copy];
+        _saveHandler = [saveHandler copy];
+        _resetHandler = [resetHandler copy];
+        NSMutableDictionary<NSString *, NSDictionary *> *byValue = [NSMutableDictionary dictionary];
+        for (NSDictionary *option in options) {
+            NSString *value = [option[@"value"] isKindOfClass:NSString.class] ? option[@"value"] : nil;
+            if (value.length > 0) byValue[value] = option;
+        }
+        _orderedOptions = [NSMutableArray array];
+        NSMutableSet<NSString *> *seen = [NSMutableSet set];
+        for (NSString *value in order) {
+            NSDictionary *option = byValue[value];
+            if (option && ![seen containsObject:value]) {
+                [_orderedOptions addObject:option];
+                [seen addObject:value];
+            }
+        }
+        for (NSDictionary *option in options) {
+            NSString *value = option[@"value"];
+            if (value.length > 0 && ![seen containsObject:value]) {
+                [_orderedOptions addObject:option];
+                [seen addObject:value];
+            }
+        }
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = self.editorTitle;
+    self.tableView.allowsSelection = NO;
+    self.tableView.tableFooterView = [UIView new];
+    self.tableView.editing = YES;
+    self.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"Use default"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(resetOrder)];
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                     target:self
+                                                     action:@selector(saveOrder)];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.orderedOptions.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString * const reuseIdentifier = @"renderer-multidraw-order";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:reuseIdentifier];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                                      reuseIdentifier:reuseIdentifier];
+    }
+    NSDictionary *option = self.orderedOptions[indexPath.row];
+    cell.textLabel.text = option[@"title"] ?: option[@"value"];
+    cell.detailTextLabel.text = option[@"detail"];
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.showsReorderControl = YES;
+    return cell;
+}
+
+- (BOOL)tableView:(UITableView *)tableView canMoveRowAtIndexPath:(NSIndexPath *)indexPath {
+    return YES;
+}
+
+- (void)tableView:(UITableView *)tableView
+ moveRowAtIndexPath:(NSIndexPath *)sourceIndexPath
+      toIndexPath:(NSIndexPath *)destinationIndexPath {
+    if (sourceIndexPath.row >= self.orderedOptions.count ||
+        destinationIndexPath.row >= self.orderedOptions.count) return;
+    NSDictionary *item = self.orderedOptions[sourceIndexPath.row];
+    [self.orderedOptions removeObjectAtIndex:sourceIndexPath.row];
+    [self.orderedOptions insertObject:item atIndex:destinationIndexPath.row];
+}
+
+- (void)saveOrder {
+    NSMutableArray<NSString *> *values = [NSMutableArray arrayWithCapacity:self.orderedOptions.count];
+    for (NSDictionary *option in self.orderedOptions) {
+        NSString *value = [option[@"value"] isKindOfClass:NSString.class] ? option[@"value"] : nil;
+        if (value.length > 0) [values addObject:value];
+    }
+    if (self.saveHandler) self.saveHandler(values);
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)resetOrder {
+    if (self.resetHandler) self.resetHandler();
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+@end
+
 static BOOL ZLIsJSONBooleanValue(id value) {
     if (![value isKindOfClass:NSNumber.class]) return NO;
     return CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
