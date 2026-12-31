@@ -196,7 +196,7 @@ static NSArray<NSDictionary *> *ZLRendererModRecordsFromJAR(NSString *jarPath) {
         if (toml.length == 0) continue;
 
         NSRegularExpression *idExpression =
-            [NSRegularExpression regularExpressionWithPattern:@"(?m)^\\s*modId\\s*=\\s*[\\"']([A-Za-z0-9_.-]+)[\\"']"
+            [NSRegularExpression regularExpressionWithPattern:@"(?m)^\\s*modId\\s*=\\s*[\"']([A-Za-z0-9_.-]+)[\"']"
                                                         options:0 error:nil];
         NSArray<NSTextCheckingResult *> *matches =
             [idExpression matchesInString:toml options:0 range:NSMakeRange(0, toml.length)];
