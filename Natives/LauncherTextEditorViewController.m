@@ -8,6 +8,7 @@
 @property(nonatomic, strong) UITextView *textView;
 @property(nonatomic) BOOL dirty;
 @property(nonatomic) BOOL loadFailed;
+- (BOOL)persistDocument;
 @end
 
 @implementation LauncherTextEditorViewController
@@ -89,6 +90,7 @@
     }
     self.textView.text = content;
     self.dirty = NO;
+    self.navigationItem.rightBarButtonItem.enabled = NO;
 }
 
 - (void)textViewDidChange:(UITextView *)textView {
@@ -97,29 +99,35 @@
     self.title = [self.filePath.lastPathComponent stringByAppendingString:@" •"];
 }
 
-- (void)saveDocument {
-    if (self.loadFailed) return;
+- (BOOL)persistDocument {
+    if (self.loadFailed) return NO;
     if (![ZLauncherGameDataUtils isPath:self.filePath insideDirectory:self.rootDirectory]) {
         [self showMessage:@"Save blocked" message:@"The file path is no longer inside the selected installation."];
-        return;
+        return NO;
     }
     BOOL isDirectory = NO;
     if (![NSFileManager.defaultManager fileExistsAtPath:self.filePath isDirectory:&isDirectory] || isDirectory) {
         [self showMessage:@"Save failed" message:@"The original file no longer exists or is not a regular file."];
-        return;
+        return NO;
     }
 
     NSData *data = [self.textView.text dataUsingEncoding:NSUTF8StringEncoding];
     NSError *error = nil;
-    if (![data writeToFile:self.filePath options:NSDataWritingAtomic error:&error]) {
+    if (data == nil || ![data writeToFile:self.filePath options:NSDataWritingAtomic error:&error]) {
         [self showMessage:@"Save failed" message:error.localizedDescription ?: @"Unable to save this file."];
-        return;
+        return NO;
     }
 
     self.dirty = NO;
     self.title = self.filePath.lastPathComponent;
     self.navigationItem.rightBarButtonItem.enabled = NO;
-    [self showMessage:@"Saved" message:@"The file was saved successfully."];
+    return YES;
+}
+
+- (void)saveDocument {
+    if ([self persistDocument]) {
+        [self showMessage:@"Saved" message:@"The file was saved successfully."];
+    }
 }
 
 - (void)closeEditor {
@@ -133,9 +141,8 @@
                                                                    message:@"Save your changes before closing this file?"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     [alert addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        if (!self.loadFailed) {
-            [self saveDocument];
-            if (!self.dirty) [self.navigationController popViewControllerAnimated:YES];
+        if ([self persistDocument]) {
+            [self.navigationController popViewControllerAnimated:YES];
         }
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Discard changes" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
