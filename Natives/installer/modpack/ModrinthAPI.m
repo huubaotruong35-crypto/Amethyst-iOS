@@ -157,10 +157,22 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
     NSString *packName = [indexDict[@"name"] isKindOfClass:NSString.class] ? [indexDict[@"name"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
     NSString *minecraftVersion = [dependencies[@"minecraft"] isKindOfClass:NSString.class] ? dependencies[@"minecraft"] : nil;
     if ([indexDict[@"formatVersion"] integerValue] != 1 ||
+        ![indexDict[@"game"] isKindOfClass:NSString.class] ||
         ![indexDict[@"game"] isEqualToString:@"minecraft"] ||
         indexFiles == nil || dependencies == nil || packName.length == 0 ||
         packName.length > 80 || minecraftVersion.length == 0) {
         [downloader finishDownloadWithErrorString:@"This .mrpack manifest is missing required Minecraft fields or uses an unsupported format version."];
+        return;
+    }
+
+    if ([dependencies[@"forge"] isKindOfClass:NSString.class] ||
+        [dependencies[@"neoforge"] isKindOfClass:NSString.class]) {
+        [downloader finishDownloadWithErrorString:@"This modpack requires Forge or NeoForge. Z Launcher can download and run their installers manually, but automatic Forge/NeoForge installation from .mrpack files is not yet connected. No modpack files were installed."];
+        return;
+    }
+
+    if (![destPath isKindOfClass:NSString.class] || !destPath.isAbsolutePath) {
+        [downloader finishDownloadWithErrorString:@"The modpack destination path is invalid."];
         return;
     }
 
@@ -179,20 +191,20 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
         return;
     }
 
-    downloader.progress.totalUnitCount = indexFiles.count;
+    NSMutableArray<NSDictionary *> *downloadPlan = [NSMutableArray array];
     NSMutableSet<NSString *> *seenPaths = [NSMutableSet set];
+    unsigned long long totalPublishedBytes = 0;
+    const unsigned long long maximumPackFileBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
+    const unsigned long long maximumPackBytes = 20ULL * 1024ULL * 1024ULL * 1024ULL;
+
     for (id candidate in indexFiles) {
-        if (downloader.progress.cancelled) return;
         if (![candidate isKindOfClass:NSDictionary.class]) {
             [downloader finishDownloadWithErrorString:@"The modpack manifest contains an invalid file entry."];
             return;
         }
         NSDictionary *indexFile = candidate;
         NSDictionary *environment = [indexFile[@"env"] isKindOfClass:NSDictionary.class] ? indexFile[@"env"] : @{};
-        if ([environment[@"client"] isEqualToString:@"unsupported"]) {
-            downloader.progress.completedUnitCount += 1;
-            continue;
-        }
+        if ([environment[@"client"] isEqualToString:@"unsupported"]) continue;
 
         NSString *relativePath = [indexFile[@"path"] isKindOfClass:NSString.class] ? indexFile[@"path"] : nil;
         if (![ModpackUtils isSafeRelativePath:relativePath]) {
@@ -225,11 +237,23 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
         NSString *sha = [hashes[@"sha512"] isKindOfClass:NSString.class] ? hashes[@"sha512"] :
             ([hashes[@"sha256"] isKindOfClass:NSString.class] ? hashes[@"sha256"] :
              ([hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : @""));
-        NSNumber *fileSize = [indexFile[@"fileSize"] isKindOfClass:NSNumber.class] ? indexFile[@"fileSize"] : @0;
-        if (fileSize.longLongValue < 0 || fileSize.unsignedLongLongValue > NSUIntegerMax) {
-            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The published file size is invalid for %@.", relativePath]];
+        if (sha.length > 0) {
+            NSRegularExpression *hexPattern = [NSRegularExpression regularExpressionWithPattern:@"^[0-9a-fA-F]+$" options:0 error:nil];
+            NSUInteger expectedLength = sha.length == 128 ? 128 : (sha.length == 64 ? 64 : (sha.length == 40 ? 40 : 0));
+            if (expectedLength == 0 || [hexPattern numberOfMatchesInString:sha options:0 range:NSMakeRange(0, sha.length)] != 1) {
+                [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The modpack published an unsupported checksum for %@.", relativePath]];
+                return;
+            }
+        }
+
+        NSNumber *fileSize = [indexFile[@"fileSize"] isKindOfClass:NSNumber.class] ? indexFile[@"fileSize"] : nil;
+        if (!fileSize || fileSize.longLongValue < 0 ||
+            fileSize.unsignedLongLongValue > maximumPackFileBytes ||
+            totalPublishedBytes > maximumPackBytes - fileSize.unsignedLongLongValue) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The published file size is missing, invalid, or exceeds the safe modpack limit: %@.", relativePath]];
             return;
         }
+        totalPublishedBytes += fileSize.unsignedLongLongValue;
 
         NSString *filePath = [[destPath stringByAppendingPathComponent:relativePath] stringByStandardizingPath];
         if (![ZLauncherGameDataUtils isPath:filePath insideDirectory:destPath] ||
@@ -238,14 +262,54 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
             [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The modpack file path escapes the installation or crosses a symbolic link: %@", relativePath]];
             return;
         }
+        NSDictionary *existingAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:filePath error:nil];
+        if ([existingAttributes[NSFileType] isEqualToString:NSFileTypeDirectory]) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"A folder already exists where the modpack expects a file: %@", relativePath]];
+            return;
+        }
 
-        NSURLSessionDownloadTask *task = [downloader createDownloadTask:urlString
-                                                                    size:(NSUInteger)fileSize.unsignedLongLongValue
-                                                                    sha:sha
-                                                                altName:relativePath
-                                                                 toPath:filePath];
+        [downloadPlan addObject:@{
+            @"path": relativePath,
+            @"url": urlString,
+            @"sha": sha,
+            @"size": fileSize,
+            @"destination": filePath
+        }];
+    }
+
+    for (NSString *filePath in seenPaths) {
+        NSArray<NSString *> *components = [filePath componentsSeparatedByString:@"/"];
+        if (components.count < 2) continue;
+        NSMutableArray<NSString *> *parents = [NSMutableArray array];
+        for (NSUInteger index = 0; index + 1 < components.count; index++) {
+            [parents addObject:components[index]];
+            NSString *parent = [[parents componentsJoinedByString:@"/"] lowercaseString];
+            if ([seenPaths containsObject:parent]) {
+                [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"A modpack file conflicts with a child path: %@", filePath]];
+                return;
+            }
+        }
+    }
+
+    downloader.progress.totalUnitCount = indexFiles.count;
+    for (id candidate in indexFiles) {
+        if ([candidate isKindOfClass:NSDictionary.class]) {
+            NSDictionary *environment = [candidate[@"env"] isKindOfClass:NSDictionary.class] ? candidate[@"env"] : @{};
+            if ([environment[@"client"] isEqualToString:@"unsupported"]) {
+                downloader.progress.completedUnitCount += 1;
+            }
+        }
+    }
+
+    for (NSDictionary *item in downloadPlan) {
+        if (downloader.progress.cancelled) return;
+        NSURLSessionDownloadTask *task = [downloader createDownloadTask:item[@"url"]
+                                                                    size:(NSUInteger)[item[@"size"] unsignedLongLongValue]
+                                                                    sha:item[@"sha"]
+                                                                altName:item[@"path"]
+                                                                 toPath:item[@"destination"]];
         if (task) {
-            [downloader.fileList addObject:relativePath];
+            [downloader.fileList addObject:item[@"path"]];
             [task resume];
         } else if (!downloader.progress.cancelled) {
             downloader.progress.completedUnitCount++;
@@ -273,9 +337,6 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
         NSString *jsonPath = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), depInfo[@"id"]];
         NSURLSessionDownloadTask *task = [downloader createDownloadTask:depInfo[@"json"] size:0 sha:nil altName:nil toPath:jsonPath];
         [task resume];
-    } else if (dependencies[@"forge"] || dependencies[@"neoforge"]) {
-        [downloader finishDownloadWithErrorString:@"This modpack requires Forge or NeoForge. The launcher can list and run their installers, but automatic Forge/NeoForge installation from .mrpack files is not yet connected."];
-        return;
     }
 
     NSString *profileName = packName;
