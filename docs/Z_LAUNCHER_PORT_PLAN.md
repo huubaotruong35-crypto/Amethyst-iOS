@@ -115,7 +115,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 ### Installation management
 - [x] Create a fresh vanilla installation with a dedicated game-data folder.
-- [x] Edit and rename profiles, choose the active installation, and duplicate an installation with player data copied into a new folder.
+- [x] Edit and rename profiles with consistent name/path-character validation, choose the active installation, and duplicate an installation with player data copied into a new folder.
 - [x] Export an installation's game-data folder through the iOS document picker.
 - [x] Remove an installation while keeping its data, or explicitly delete isolated data after canonical-path and shared-folder checks.
 - [x] Duplicate player data into a hidden staging installation in the background, reject symbolic links throughout copied trees, enforce entry/size limits, atomically move the completed folder into place, and register the new profile only after the copy is complete.
