@@ -1,5 +1,6 @@
 #import <CommonCrypto/CommonDigest.h>
 #import "LauncherContentLibraryViewController.h"
+#import "LauncherModrinthProjectViewController.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -740,25 +741,54 @@
         [self showInstalledContentActionsForEntry:self.installedEntries[indexPath.row]];
         return;
     }
+    if (indexPath.row >= self.results.count) return;
     NSMutableDictionary *item = self.results[indexPath.row];
-    if ([item[@"versionDetailsLoaded"] boolValue]) {
-        [self showVersionChoicesForProject:item];
+    if ([item[@"versionDetailsLoaded"] boolValue] && [item[@"projectDetailsLoaded"] boolValue]) {
+        [self presentProjectDetails:item];
         return;
     }
 
-    self.navigationItem.prompt = @"Loading project versions…";
+    self.navigationItem.prompt = @"Loading project details…";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        [self.modrinth loadDetailsOfMod:item];
-        NSError *requestError = self.modrinth.lastError;
+        NSDictionary *details = [self.modrinth getEndpoint:[NSString stringWithFormat:@"project/%@", item[@"id"]] params:nil];
+        NSError *detailError = self.modrinth.lastError;
+        if (![item[@"versionDetailsLoaded"] boolValue]) {
+            [self.modrinth loadDetailsOfMod:item];
+        }
+        NSError *versionError = self.modrinth.lastError;
         dispatch_async(dispatch_get_main_queue(), ^{
             self.navigationItem.prompt = nil;
-            if ([item[@"versionDetailsLoaded"] boolValue]) {
-                [self showVersionChoicesForProject:item];
+            if (self.viewIfLoaded.window == nil) return;
+            if ([details isKindOfClass:NSDictionary.class]) {
+                item[@"projectDetails"] = details;
+                item[@"projectDetailsLoaded"] = @YES;
             } else {
-                [self showError:requestError.localizedDescription ?: @"No downloadable versions were found."];
+                item[@"projectDetailsLoaded"] = @NO;
             }
+            if (![item[@"versionDetailsLoaded"] boolValue] && versionError != nil) {
+                [self showError:versionError.localizedDescription ?: detailError.localizedDescription ?: @"Project information could not be loaded."];
+                return;
+            }
+            [self presentProjectDetails:item];
         });
     });
+}
+
+- (void)presentProjectDetails:(NSMutableDictionary *)item {
+    LauncherModrinthProjectViewController *detail = [[LauncherModrinthProjectViewController alloc] initWithProject:item];
+    detail.isFavorite = [self isFavoriteProjectID:item[@"id"]];
+    __weak typeof(self) weakSelf = self;
+    detail.onFavoriteToggle = ^(NSDictionary *project) {
+        [weakSelf toggleFavoriteProject:project];
+    };
+    detail.onChooseVersions = ^(NSDictionary *project) {
+        if ([project[@"versionDetailsLoaded"] boolValue]) {
+            [weakSelf showVersionChoicesForProject:project];
+        } else {
+            [weakSelf showError:@"No downloadable versions were found for this project."];
+        }
+    };
+    [self.navigationController pushViewController:detail animated:YES];
 }
 
 - (void)showVersionChoicesForProject:(NSDictionary *)project {

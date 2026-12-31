@@ -91,6 +91,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [ ] Add archive compression/extraction, multi-select copy/move, trash/undo, text editing, and on-device tests.
 
 ### Saved projects and profile-aware content paths
+- [x] Add a dedicated Modrinth project detail screen with popularity, categories, supported versions/loaders, license, client/server support, description, favorites, and version selection.
 - [x] Add Modrinth catalog sort modes: relevance, downloads, follows, newest, and recently updated.
 - [x] Add persistent Modrinth project favorites with saved metadata and favorite/unfavorite controls in catalog results.
 - [x] Add a dedicated favorites view with local text filtering and project-version selection through the existing Modrinth detail flow.
