@@ -42,6 +42,17 @@
     [self.tableView setSeparatorStyle:UITableViewCellSeparatorStyleSingleLine];
 }
 
+- (BOOL)hasPreviouslyAuthenticatedMicrosoftAccount {
+    for (NSDictionary *account in self.accountList) {
+        NSString *profile = account[@"xuid"];
+        if ([profile isKindOfClass:NSString.class] && profile.length > 0 &&
+            [MicrosoftAuthenticator tokenDataOfProfile:profile] != nil) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
     return self.accountList.count + 1;
@@ -170,25 +181,55 @@
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
+    if (![self hasPreviouslyAuthenticatedMicrosoftAccount]) {
+        UIAlertController *required = [UIAlertController
+            alertControllerWithTitle:@"Microsoft account required"
+            message:@"To create an offline profile, first sign in with a Microsoft account that owns Minecraft: Java Edition. After it is verified, the saved profile can be used when the device is offline."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [required addAction:[UIAlertAction actionWithTitle:@"Sign in with Microsoft"
+                                                      style:UIAlertActionStyleDefault
+                                                    handler:^(UIAlertAction *action) {
+            [self actionLoginMicrosoft:(UITableViewCell *)sender];
+        }]];
+        [required addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                                      style:UIAlertActionStyleCancel
+                                                    handler:nil]];
+        [self presentViewController:required animated:YES completion:nil];
+        return;
+    }
+
     UIAlertController *controller = [UIAlertController alertControllerWithTitle:localize(@"Sign in", nil) message:localize(@"login.option.local", nil) preferredStyle:UIAlertControllerStyleAlert];
     [controller addTextFieldWithConfigurationHandler:^(UITextField *textField) {
         textField.placeholder = localize(@"login.alert.field.username", nil);
         textField.clearButtonMode = UITextFieldViewModeWhileEditing;
         textField.borderStyle = UITextBorderStyleRoundedRect;
+        textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        textField.autocorrectionType = UITextAutocorrectionTypeNo;
+        textField.spellCheckingType = UITextSpellCheckingTypeNo;
+        textField.keyboardType = UIKeyboardTypeASCIICapable;
     }];
     [controller addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSArray *textFields = controller.textFields;
         UITextField *usernameField = textFields[0];
-        if (usernameField.text.length < 3 || usernameField.text.length > 16) {
-            controller.message = localize(@"login.error.username.outOfRange", nil);
+        if (![LocalAuthenticator isValidOfflineUsername:usernameField.text]) {
+            controller.message = @"Use 3-16 characters: A-Z, a-z, 0-9, or underscore only.";
             [self presentViewController:controller animated:YES completion:nil];
-        } else {
-            id callback = ^(id status, BOOL success) {
-                self.whenItemSelected();
-                [self dismissViewControllerAnimated:YES completion:nil];
-            };
-            [[[LocalAuthenticator alloc] initWithInput:usernameField.text] loginWithCallback:callback];
+            return;
         }
+
+        id callback = ^(id status, BOOL success) {
+            if (!success) {
+                if (status != nil) {
+                    showDialog(localize(@"Error", nil), [status description]);
+                }
+                return;
+            }
+            if (self.whenItemSelected) {
+                self.whenItemSelected();
+            }
+            [self dismissViewControllerAnimated:YES completion:nil];
+        };
+        [[[LocalAuthenticator alloc] initWithInput:usernameField.text] loginWithCallback:callback];
     }]];
     [controller addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:controller animated:YES completion:nil];

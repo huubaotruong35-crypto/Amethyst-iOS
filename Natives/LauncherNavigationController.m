@@ -25,6 +25,24 @@
 
 static void *ProgressObserverContext = &ProgressObserverContext;
 
+static BOOL IsTransientOfflineNetworkError(NSError *error) {
+    if (![error.domain isEqualToString:NSURLErrorDomain]) return NO;
+
+    switch (error.code) {
+        case NSURLErrorNotConnectedToInternet:
+        case NSURLErrorTimedOut:
+        case NSURLErrorCannotFindHost:
+        case NSURLErrorCannotConnectToHost:
+        case NSURLErrorNetworkConnectionLost:
+        case NSURLErrorDNSLookupFailed:
+        case NSURLErrorDataNotAllowed:
+        case NSURLErrorInternationalRoamingOff:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
 @interface LauncherNavigationController () <UIDocumentPickerDelegate, UIPickerViewDataSource, PLPickerViewDelegate, UIPopoverPresentationControllerDelegate> {
 }
 
@@ -136,13 +154,32 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         // Perform token refreshment on startup
         [self setInteractionEnabled:NO forDownloading:NO];
         id callback = ^(id status, BOOL success) {
-            status = [status description];
-            self.progressText.text = status;
-            if (status == nil) {
-                [self setInteractionEnabled:YES forDownloading:NO];
-            } else if (!success) {
-                showDialog(localize(@"Error", nil), status);
-            }
+            NSError *networkError = [status isKindOfClass:NSError.class] ? (NSError *)status : nil;
+            BOOL canContinueOffline = !success && IsTransientOfflineNetworkError(networkError);
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (status == nil && success) {
+                    [self setInteractionEnabled:YES forDownloading:NO];
+                    return;
+                }
+
+                if (!success) {
+                    // A failed refresh must never leave the whole launcher permanently disabled.
+                    [self setInteractionEnabled:YES forDownloading:NO];
+
+                    if (canContinueOffline) {
+                        self.progressText.text = @"Offline mode - saved account";
+                        showDialog(@"Offline mode",
+                                   @"The saved account could not refresh because the network is unavailable. Z Launcher can still start already-installed game files. Online servers that require Microsoft authentication need an internet connection.");
+                    } else {
+                        self.progressText.text = @"Account needs attention";
+                        showDialog(localize(@"Error", nil), [status description] ?: @"The saved account could not be refreshed.");
+                    }
+                    return;
+                }
+
+                self.progressText.text = [status description];
+            });
         };
         [BaseAuthenticator.current refreshTokenWithCallback:callback];
     }
