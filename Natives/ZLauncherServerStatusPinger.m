@@ -286,6 +286,7 @@ static int ZLConnectWithTimeout(NSString *host, uint16_t port, NSString **failur
         shift += 7;
     }
     if (packetID != 0 || offset >= response.length) {
+        close(fd);
         if (error) *error = ZLServerError(10, @"The server sent an unsupported status response.");
         return nil;
     }
@@ -303,6 +304,7 @@ static int ZLConnectWithTimeout(NSString *host, uint16_t port, NSString **failur
         shift += 7;
     }
     if (!lengthComplete || jsonLength == 0 || jsonLength > response.length - offset) {
+        close(fd);
         if (error) *error = ZLServerError(11, @"The server status JSON was malformed.");
         return nil;
     }
@@ -311,6 +313,7 @@ static int ZLConnectWithTimeout(NSString *host, uint16_t port, NSString **failur
     NSError *jsonError = nil;
     id json = [NSJSONSerialization JSONObjectWithData:jsonData options:NSJSONReadingFragmentsAllowed error:&jsonError];
     if (![json isKindOfClass:NSDictionary.class]) {
+        close(fd);
         if (error) *error = ZLServerError(12, jsonError.localizedDescription ?: @"The server returned invalid status JSON.");
         return nil;
     }

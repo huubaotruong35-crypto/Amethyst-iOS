@@ -155,7 +155,7 @@
         UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[url] asCopy:YES];
         [self presentViewController:picker animated:YES completion:nil];
     }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Rename" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [menu addAction:[UIAlertAction actionWithTitle:@"Rename save folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [self renameWorld:world];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
@@ -168,13 +168,13 @@
 }
 
 - (void)renameWorld:(NSDictionary *)world {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Rename world" message:@"Choose a folder name without path separators." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Rename save folder" message:@"This changes the folder name only. The in-game world title remains stored in level.dat." preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.text = world[@"folder"];
         field.autocorrectionType = UITextAutocorrectionTypeNo;
     }];
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Rename" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [alert addAction:[UIAlertAction actionWithTitle:@"Rename folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSString *newName = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (![self isSafeWorldFolderName:newName]) {
             [self showMessage:@"Invalid world name" message:@"Use 1-64 characters without path separators or special path components."];
@@ -189,12 +189,6 @@
         NSError *error = nil;
         if (![NSFileManager.defaultManager moveItemAtPath:world[@"path"] toPath:target error:&error]) {
             [self showMessage:@"Rename failed" message:error.localizedDescription ?: @"Unable to rename this world."];
-            return;
-        }
-        NSError *writeError = nil;
-        if (![newName writeToFile:[target stringByAppendingPathComponent:@"levelname.txt"] atomically:YES encoding:NSUTF8StringEncoding error:&writeError]) {
-            [NSFileManager.defaultManager moveItemAtPath:target toPath:world[@"path"] error:nil];
-            [self showMessage:@"Rename failed" message:writeError.localizedDescription ?: @"Unable to update the world display name."];
             return;
         }
         [self reloadWorlds];
@@ -247,6 +241,8 @@
         error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:1 userInfo:@{NSLocalizedDescriptionKey:@"The selected item is not a folder."}];
     } else if (![NSFileManager.defaultManager fileExistsAtPath:[source.path stringByAppendingPathComponent:@"level.dat"]]) {
         error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:2 userInfo:@{NSLocalizedDescriptionKey:@"The selected folder does not contain a Minecraft world (level.dat)."}];
+    } else if ([ZLauncherNBTReader readWorldMetadataAtPath:[source.path stringByAppendingPathComponent:@"level.dat"] error:nil] == nil) {
+        error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:5 userInfo:@{NSLocalizedDescriptionKey:@"The selected level.dat file is not a supported, readable Minecraft world save."}];
     }
 
     NSString *name = source.lastPathComponent;
