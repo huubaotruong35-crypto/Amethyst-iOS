@@ -64,7 +64,7 @@ mkdir -p "$TMP/native-unpacked"
 unzip -q "$TMP/lwjgl-ios-arm64.zip" -d "$TMP/native-unpacked"
 find "$TMP/native-unpacked" -type f -name '*.dylib' -exec cp {} "$OUTPUT/Frameworks341/" \;
 
-for dylib in libSDL3.dylib liblwjgl.dylib liblwjgl_opengl.dylib liblwjgl_stb.dylib liblwjgl_tinyfd.dylib libshaderc.dylib libspirv-cross.dylib; do
+for dylib in libSDL3.dylib liblwjgl.dylib liblwjgl_opengl.dylib liblwjgl_stb.dylib liblwjgl_tinyfd.dylib; do
     test -s "$OUTPUT/Frameworks341/$dylib" || {
         echo "Required SDL/LWJGL native is missing: $dylib" >&2
         exit 1
