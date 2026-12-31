@@ -74,6 +74,16 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 
 @implementation MinecraftResourceDownloadTask
 
+- (NSString *)resolvedGameDirectory {
+    NSString *directory = self.gameDirectory;
+    if (directory.length == 0) {
+        const char *fallback = getenv("GAME_DIR");
+        directory = fallback ? [NSString stringWithUTF8String:fallback] : nil;
+    }
+    if (directory.length == 0 || ![directory isAbsolutePath]) return nil;
+    return directory.stringByStandardizingPath;
+}
+
 - (instancetype)init {
     self = [super init];
     // TODO: implement background download
@@ -269,7 +279,20 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         versionStr = getPrefObject(@"internal.latest_version.snapshot");
     }
 
-    NSString *path = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), versionStr];
+    NSString *gameDirectory = [self resolvedGameDirectory];
+    NSCharacterSet *versionIDCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+    if (gameDirectory.length == 0 || versionStr.length == 0 ||
+        [versionStr rangeOfCharacterFromSet:versionIDCharacters.invertedSet].location != NSNotFound ||
+        [versionStr isEqualToString:@"."] || [versionStr isEqualToString:@".."]) {
+        [self finishDownloadWithErrorString:@"The selected installation folder or Minecraft version ID is invalid."];
+        return;
+    }
+    NSString *versionDirectory = [[gameDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@"versions/%@", versionStr]] stringByStandardizingPath];
+    NSString *path = [[versionDirectory stringByAppendingPathComponent:[versionStr stringByAppendingString:@".json"]] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:path insideDirectory:gameDirectory]) {
+        [self finishDownloadWithErrorString:@"The selected Minecraft version path failed installation boundary validation."];
+        return;
+    }
     // Find it again to resolve latest-*
     version = (id)[MinecraftResourceUtils findVersion:versionStr inList:remoteVersionList];
 
@@ -280,7 +303,16 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
             return;
         }
         if (self.metadata[@"inheritsFrom"]) {
-            NSMutableDictionary *inheritsFromDict = parseJSONFromFile([NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), self.metadata[@"inheritsFrom"]]);
+            NSString *parentID = [self.metadata[@"inheritsFrom"] isKindOfClass:NSString.class] ? self.metadata[@"inheritsFrom"] : @"";
+            NSCharacterSet *parentIDCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+            NSString *parentPath = nil;
+            if (parentID.length > 0 &&
+                [parentID rangeOfCharacterFromSet:parentIDCharacters.invertedSet].location == NSNotFound &&
+                ![parentID isEqualToString:@"."] && ![parentID isEqualToString:@".."]) {
+                parentPath = [[gameDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@"versions/%@/%@.json", parentID, parentID]] stringByStandardizingPath];
+            }
+            NSMutableDictionary *inheritsFromDict = parentPath && [ZLauncherGameDataUtils isPath:parentPath insideDirectory:gameDirectory]
+                ? parseJSONFromFile(parentPath) : nil;
             if (inheritsFromDict) {
                 [MinecraftResourceUtils processVersion:self.metadata inheritsFrom:inheritsFromDict];
                 self.metadata = inheritsFromDict;
@@ -298,7 +330,19 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
             return;
         } else if (json[@"inheritsFrom"]) {
             version = (id)[MinecraftResourceUtils findVersion:json[@"inheritsFrom"] inList:remoteVersionList];
-            path = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), json[@"inheritsFrom"]];
+            NSString *parentID = [json[@"inheritsFrom"] isKindOfClass:NSString.class] ? json[@"inheritsFrom"] : @"";
+            NSCharacterSet *parentIDCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+            if (parentID.length == 0 ||
+                [parentID rangeOfCharacterFromSet:parentIDCharacters.invertedSet].location != NSNotFound ||
+                [parentID isEqualToString:@"."] || [parentID isEqualToString:@".."]) {
+                [self finishDownloadWithErrorString:@"The inherited Minecraft version ID is invalid."];
+                return;
+            }
+            path = [[gameDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@"versions/%@/%@.json", parentID, parentID]] stringByStandardizingPath];
+            if (![ZLauncherGameDataUtils isPath:path insideDirectory:gameDirectory]) {
+                [self finishDownloadWithErrorString:@"The inherited Minecraft version path failed installation boundary validation."];
+                return;
+            }
         } else {
             completionBlock();
             return;
@@ -323,7 +367,16 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         return;
     }
     NSString *name = [NSString stringWithFormat:@"assets/indexes/%@.json", assetIndex[@"id"]];
-    NSString *path = [@(getenv("GAME_DIR")) stringByAppendingPathComponent:name];
+    NSString *gameDirectory = [self resolvedGameDirectory];
+    if (gameDirectory.length == 0) {
+        [self finishDownloadWithErrorString:@"The installation game directory is unavailable for asset metadata."];
+        return;
+    }
+    NSString *path = [[gameDirectory stringByAppendingPathComponent:name] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:path insideDirectory:gameDirectory]) {
+        [self finishDownloadWithErrorString:@"The asset index path failed installation boundary validation."];
+        return;
+    }
     NSString *url = assetIndex[@"url"];
     NSString *sha = url.stringByDeletingLastPathComponent.lastPathComponent;
     NSUInteger size = [assetIndex[@"size"] unsignedLongLongValue];
@@ -336,8 +389,7 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 
 - (NSArray *)downloadClientLibraries {
     NSMutableArray *tasks = [NSMutableArray new];
-    const char *gameDirectoryCString = getenv("GAME_DIR");
-    NSString *gameDirectory = gameDirectoryCString ? [NSString stringWithUTF8String:gameDirectoryCString] : @"";
+    NSString *gameDirectory = [self resolvedGameDirectory];
     if (gameDirectory.length == 0) {
         [self finishDownloadWithErrorString:@"The Minecraft game directory is not available."];
         return nil;
@@ -457,8 +509,7 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         ? self.metadata[@"assetIndexObj"] : nil;
     if (!assets) return @[];
 
-    const char *gameDirectoryCString = getenv("GAME_DIR");
-    NSString *gameDirectory = gameDirectoryCString ? [NSString stringWithUTF8String:gameDirectoryCString] : @"";
+    NSString *gameDirectory = [self resolvedGameDirectory];
     if (gameDirectory.length == 0) {
         [self finishDownloadWithErrorString:@"The Minecraft game directory is not available for asset installation."];
         return nil;
@@ -555,13 +606,12 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
     if (slug.length > 48) slug = [slug substringToIndex:48];
     if (slug.length == 0) slug = @"modpack";
 
-    const char *gameDirValue = getenv("GAME_DIR");
-    if (gameDirValue == NULL || strlen(gameDirValue) == 0) {
+    NSString *gameDirectory = [self resolvedGameDirectory];
+    if (gameDirectory.length == 0) {
         [self finishDownloadWithErrorString:@"The Minecraft game directory is unavailable. The modpack was not installed."];
         return;
     }
 
-    NSString *gameDirectory = @(gameDirValue);
     NSString *installationFolder = [NSString stringWithFormat:@"%@-%@", slug, NSUUID.UUID.UUIDString.lowercaseString];
     NSString *customRoot = [gameDirectory stringByAppendingPathComponent:@"custom_gamedir"];
     NSString *installationPath = [customRoot stringByAppendingPathComponent:installationFolder];
