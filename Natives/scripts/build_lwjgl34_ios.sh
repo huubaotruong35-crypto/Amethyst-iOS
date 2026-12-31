@@ -13,12 +13,15 @@ SDL_URL="https://github.com/FlameLaunchers/FlameLauncher-SDL3/releases/download/
 SDL_SHA256="0d854eb04f3e9e027c93c7ddc4d8c3f3424c1d6408a05d4aaaf33d41f86e5a82"
 LWJGL_URL="https://github.com/FlameLaunchers/FlameLauncher-SDL3/releases/download/lwjgl-v3.4.3-1/lwjgl-ios-arm64.zip"
 LWJGL_SHA256="817f4abbcf3385720b7de07eab25377ac9af832ec8266ec02e73843359660224"
+SHADERC_TAG="v2026.4"
+SHADERC_COMMIT="b64fd42c4a2a9d501c47aca5d3571f7673a5e9cc"
+SPIRV_CROSS_COMMIT="41c2648c7d1d45b9c97922af2f6ad75e26802c29"
 MOLTENVK_VERSION="1.4.2"
 MOLTENVK_URL="https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-ios.tar"
 MOLTENVK_SHA256="b5d947b1660e6e9fed40b9cd2387e160aaab9e80b775c0cef7e14059405178c1"
 MAVEN_BASE="https://repo.maven.apache.org/maven2/org/lwjgl"
 
-for tool in curl shasum unzip lipo otool make python3 tar; do
+for tool in curl shasum unzip lipo otool make python3 tar git cmake ninja nm install_name_tool xcrun; do
     command -v "$tool" >/dev/null 2>&1 || { echo "Missing required build tool: $tool" >&2; exit 1; }
 done
 test -x "$BOOTJDK/javac" || { echo "Missing javac: $BOOTJDK/javac" >&2; exit 1; }
@@ -29,7 +32,7 @@ mkdir -p "$OUTPUT"
 TMP_ROOT="$(printenv TMPDIR || echo /tmp)"
 TMP="$(mktemp -d "$TMP_ROOT/zlauncher-lwjgl34.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$OUTPUT/Frameworks341" "$OUTPUT/libs341"
+mkdir -p "$OUTPUT/Frameworks341" "$OUTPUT/Frameworks" "$OUTPUT/libs341"
 
 download_sha256() {
     local url="$1" expected="$2" destination="$3"
@@ -51,9 +54,9 @@ test -s "$MOLTENVK_FRAMEWORK/MoltenVK" || {
     echo "MoltenVK $MOLTENVK_VERSION iOS arm64 dynamic framework is missing from the release archive." >&2
     exit 1
 }
-cp -R "$MOLTENVK_FRAMEWORK" "$OUTPUT/Frameworks341/MoltenVK.framework"
-lipo "$OUTPUT/Frameworks341/MoltenVK.framework/MoltenVK" -verify_arch arm64 >/dev/null
-otool -L "$OUTPUT/Frameworks341/MoltenVK.framework/MoltenVK" > "$TMP/moltenvk-linkage.txt"
+cp -R "$MOLTENVK_FRAMEWORK" "$OUTPUT/Frameworks/MoltenVK.framework"
+lipo "$OUTPUT/Frameworks/MoltenVK.framework/MoltenVK" -verify_arch arm64 >/dev/null
+otool -L "$OUTPUT/Frameworks/MoltenVK.framework/MoltenVK" > "$TMP/moltenvk-linkage.txt"
 
 echo "[LWJGL34] Downloading LWJGL $LWJGL_VERSION iOS arm64 natives"
 download_sha256 "$LWJGL_URL" "$LWJGL_SHA256" "$TMP/lwjgl-ios-arm64.zip"
@@ -61,7 +64,7 @@ mkdir -p "$TMP/native-unpacked"
 unzip -q "$TMP/lwjgl-ios-arm64.zip" -d "$TMP/native-unpacked"
 find "$TMP/native-unpacked" -type f -name '*.dylib' -exec cp {} "$OUTPUT/Frameworks341/" \;
 
-for dylib in libSDL3.dylib liblwjgl.dylib liblwjgl_opengl.dylib liblwjgl_stb.dylib liblwjgl_tinyfd.dylib; do
+for dylib in libSDL3.dylib liblwjgl.dylib liblwjgl_opengl.dylib liblwjgl_stb.dylib liblwjgl_tinyfd.dylib libshaderc.dylib libspirv-cross.dylib; do
     test -s "$OUTPUT/Frameworks341/$dylib" || {
         echo "Required SDL/LWJGL native is missing: $dylib" >&2
         exit 1
@@ -211,14 +214,16 @@ cat > "$OUTPUT/manifest.json" <<EOF
   "sdlVersion": "$SDL_VERSION",
   "moltenVKVersion": "$MOLTENVK_VERSION",
   "sdlLibrary": "Frameworks341/libSDL3.dylib",
-  "vulkanLibrary": "Frameworks341/MoltenVK.framework/MoltenVK",
+  "vulkanLibrary": "Frameworks/MoltenVK.framework/MoltenVK",
   "javaLibrary": "libs341/lwjgl.jar",
   "nativeLibraries": [
     "libSDL3.dylib",
     "liblwjgl.dylib",
     "liblwjgl_opengl.dylib",
     "liblwjgl_stb.dylib",
-    "liblwjgl_tinyfd.dylib"
+    "liblwjgl_tinyfd.dylib",
+    "libshaderc.dylib",
+    "libspirv-cross.dylib"
   ],
   "nativeSha256": {
     "libSDL3-ios-arm64.dylib": "$SDL_SHA256",
@@ -233,4 +238,63 @@ test -s "$OUTPUT/libs341/lwjgl.jar"
 for dylib in "$OUTPUT"/Frameworks341/*.dylib; do
     lipo "$dylib" -verify_arch arm64 >/dev/null
 done
+# Minecraft 26.3 loads Shaderc at runtime. Java bindings alone are insufficient.
+echo "[LWJGL34] Building pinned Shaderc $SHADERC_TAG (iOS arm64)"
+git clone --depth 1 --branch "$SHADERC_TAG" https://github.com/google/shaderc.git "$TMP/shaderc-src"
+test "$(git -C "$TMP/shaderc-src" rev-parse HEAD)" = "$SHADERC_COMMIT" || { echo "Shaderc tag resolved to an unexpected commit." >&2; exit 1; }
+python3 "$TMP/shaderc-src/utils/git-sync-deps"
+cmake -S "$TMP/shaderc-src" -B "$TMP/shaderc-build" -G Ninja \
+    -DCMAKE_SYSTEM_NAME=iOS \
+    -DCMAKE_OSX_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)" \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DSHADERC_SKIP_TESTS=ON \
+    -DSHADERC_SKIP_EXAMPLES=ON \
+    -DSHADERC_SKIP_COPYRIGHT_CHECK=ON \
+    -DSHADERC_ENABLE_WERROR_COMPILE=OFF \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DSPIRV_SKIP_EXECUTABLES=ON \
+    -DSPIRV_SKIP_TESTS=ON \
+    -DENABLE_GLSLANG_BINARIES=OFF
+cmake --build "$TMP/shaderc-build" --target shaderc_shared -j "$JOBS"
+SHADERC_LIBRARY="$(find "$TMP/shaderc-build" -name 'libshaderc_shared*.dylib' -print -quit)"
+test -n "$SHADERC_LIBRARY" || { echo "Shaderc iOS shared library was not produced." >&2; exit 1; }
+lipo "$SHADERC_LIBRARY" -verify_arch arm64 >/dev/null
+SHADERC_SYMBOLS="$(nm -gU "$SHADERC_LIBRARY")"
+for symbol in _shaderc_compile_options_initialize _shaderc_compile_options_set_max_id_bound _shaderc_compile_into_spv _shaderc_compiler_initialize _shaderc_result_get_bytes; do
+    case "$SHADERC_SYMBOLS" in *" T $symbol"*) ;; *) echo "Required Shaderc symbol is missing: $symbol" >&2; exit 1 ;; esac
+done
+install_name_tool -id "@rpath/libshaderc.dylib" "$SHADERC_LIBRARY"
+cp "$SHADERC_LIBRARY" "$OUTPUT/Frameworks341/libshaderc.dylib"
+
+# LWJGL SPVC loads Khronos SPIRV-Cross through the C shared library.
+echo "[LWJGL34] Building pinned SPIRV-Cross commit $SPIRV_CROSS_COMMIT (iOS arm64)"
+git init -q "$TMP/spirv-cross-src"
+git -C "$TMP/spirv-cross-src" remote add origin https://github.com/KhronosGroup/SPIRV-Cross.git
+git -C "$TMP/spirv-cross-src" fetch --depth 1 origin "$SPIRV_CROSS_COMMIT"
+git -C "$TMP/spirv-cross-src" checkout --detach FETCH_HEAD
+test "$(git -C "$TMP/spirv-cross-src" rev-parse HEAD)" = "$SPIRV_CROSS_COMMIT" || { echo "SPIRV-Cross resolved to an unexpected commit." >&2; exit 1; }
+cmake -S "$TMP/spirv-cross-src" -B "$TMP/spirv-cross-build" -G Ninja \
+    -DCMAKE_SYSTEM_NAME=iOS \
+    -DCMAKE_OSX_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)" \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DSPIRV_CROSS_SHARED=ON \
+    -DSPIRV_CROSS_STATIC=OFF \
+    -DSPIRV_CROSS_CLI=OFF \
+    -DSPIRV_CROSS_ENABLE_TESTS=OFF \
+    -DBUILD_SHARED_LIBS=OFF
+cmake --build "$TMP/spirv-cross-build" --target spirv-cross-c-shared -j "$JOBS"
+SPIRV_CROSS_LIBRARY="$(find "$TMP/spirv-cross-build" -name 'libspirv-cross-c-shared*.dylib' -print -quit)"
+test -n "$SPIRV_CROSS_LIBRARY" || { echo "SPIRV-Cross iOS C shared library was not produced." >&2; exit 1; }
+lipo "$SPIRV_CROSS_LIBRARY" -verify_arch arm64 >/dev/null
+SPIRV_SYMBOLS="$(nm -gU "$SPIRV_CROSS_LIBRARY")"
+for symbol in _spvc_context_create _spvc_context_destroy; do
+    case "$SPIRV_SYMBOLS" in *" T $symbol"*) ;; *) echo "Required SPIRV-Cross symbol is missing: $symbol" >&2; exit 1 ;; esac
+done
+install_name_tool -id "@rpath/libspirv-cross.dylib" "$SPIRV_CROSS_LIBRARY"
+cp "$SPIRV_CROSS_LIBRARY" "$OUTPUT/Frameworks341/libspirv-cross.dylib"
+
 echo "[LWJGL34] Staged SDL $SDL_VERSION + LWJGL $LWJGL_VERSION arm64 runtime."
