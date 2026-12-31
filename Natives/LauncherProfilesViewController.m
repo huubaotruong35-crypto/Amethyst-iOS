@@ -476,6 +476,80 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (BOOL)validateProfileCopyTreeAtPath:(NSString *)path error:(NSError **)error {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSArray<NSURLResourceKey> *keys = @[NSURLIsSymbolicLinkKey, NSURLIsRegularFileKey, NSURLFileSizeKey];
+    NSDictionary *rootValues = [[NSURL fileURLWithPath:path] resourceValuesForKeys:keys error:error];
+    if (!rootValues || [rootValues[NSURLIsSymbolicLinkKey] boolValue]) {
+        if (error && !*error) *error = [NSError errorWithDomain:@"ZLauncherProfiles" code:2
+            userInfo:@{NSLocalizedDescriptionKey:@"A symbolic link cannot be copied into another installation."}];
+        return NO;
+    }
+
+    BOOL isDirectory = NO;
+    if (![manager fileExistsAtPath:path isDirectory:&isDirectory]) return YES;
+    if (!isDirectory) return YES;
+
+    __block NSError *enumerationError = nil;
+    NSDirectoryEnumerator<NSURL *> *enumerator = [manager enumeratorAtURL:[NSURL fileURLWithPath:path isDirectory:YES]
+        includingPropertiesForKeys:keys
+                           options:0
+                      errorHandler:^BOOL(NSURL *url, NSError *failure) {
+        enumerationError = failure;
+        return NO;
+    }];
+    if (!enumerator) {
+        if (error) *error = enumerationError ?: [NSError errorWithDomain:@"ZLauncherProfiles" code:3
+            userInfo:@{NSLocalizedDescriptionKey:@"Unable to inspect a folder before copying it."}];
+        return NO;
+    }
+
+    const NSUInteger maximumEntries = 150000;
+    const unsigned long long maximumBytes = 20ULL * 1024ULL * 1024ULL * 1024ULL;
+    NSUInteger entryCount = 0;
+    unsigned long long totalBytes = 0;
+    NSString *rootPath = path.stringByStandardizingPath;
+    for (NSURL *itemURL in enumerator) {
+        entryCount += 1;
+        if (entryCount > maximumEntries) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherProfiles" code:4
+                userInfo:@{NSLocalizedDescriptionKey:@"This installation contains too many files to duplicate safely."}];
+            return NO;
+        }
+        if (![ZLauncherGameDataUtils isPath:itemURL.path insideDirectory:rootPath]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherProfiles" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"A file resolves outside the source installation folder."}];
+            return NO;
+        }
+        NSError *valueError = nil;
+        NSDictionary *values = [itemURL resourceValuesForKeys:keys error:&valueError];
+        if (!values) {
+            if (error) *error = valueError ?: [NSError errorWithDomain:@"ZLauncherProfiles" code:6
+                userInfo:@{NSLocalizedDescriptionKey:@"Unable to inspect a file in the source installation."}];
+            return NO;
+        }
+        if ([values[NSURLIsSymbolicLinkKey] boolValue]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherProfiles" code:7
+                userInfo:@{NSLocalizedDescriptionKey:@"This installation contains a symbolic link. Duplicate was blocked to keep data isolated."}];
+            return NO;
+        }
+        if ([values[NSURLIsRegularFileKey] boolValue]) {
+            unsigned long long size = [values[NSURLFileSizeKey] unsignedLongLongValue];
+            if (size > maximumBytes - totalBytes) {
+                if (error) *error = [NSError errorWithDomain:@"ZLauncherProfiles" code:8
+                    userInfo:@{NSLocalizedDescriptionKey:@"This installation exceeds the 20 GB safe duplication limit."}];
+                return NO;
+            }
+            totalBytes += size;
+        }
+    }
+    if (enumerationError) {
+        if (error) *error = enumerationError;
+        return NO;
+    }
+    return YES;
+}
+
 - (void)duplicateProfileNamed:(NSString *)newName fromProfile:(NSDictionary *)source {
     NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"/\\:"];
     if (newName.length == 0 || newName.length > 48 || [newName isEqualToString:@"."] || [newName isEqualToString:@".."] ||
@@ -496,37 +570,55 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
         return;
     }
 
-    NSString *relativeDirectory = [NSString stringWithFormat:@"profiles/%@", [[NSUUID UUID] UUIDString]];
+    NSString *relativeDirectory = [NSString stringWithFormat:@"profiles/%@", NSUUID.UUID.UUIDString];
     NSString *destinationDirectory = [[instancesBase stringByAppendingPathComponent:relativeDirectory] stringByStandardizingPath];
-    if (![ZLauncherGameDataUtils isPath:destinationDirectory insideDirectory:instancesBase]) {
-        [self showProfileOperationError:@"The new game-data path is invalid."];
-        return;
-    }
-    if (![NSFileManager.defaultManager createDirectoryAtPath:destinationDirectory
-                                 withIntermediateDirectories:YES
-                                                  attributes:nil
-                                                       error:&error]) {
-        [self showProfileOperationError:error.localizedDescription ?: @"Unable to create the isolated game-data folder."];
+    NSString *stagingDirectory = [instancesBase stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".zlauncher-profile-copy-%@", NSUUID.UUID.UUIDString]];
+    if (![ZLauncherGameDataUtils isPath:destinationDirectory insideDirectory:instancesBase] ||
+        ![ZLauncherGameDataUtils isPath:stagingDirectory insideDirectory:instancesBase] ||
+        [NSFileManager.defaultManager fileExistsAtPath:destinationDirectory] ||
+        [NSFileManager.defaultManager fileExistsAtPath:stagingDirectory]) {
+        [self showProfileOperationError:@"The new installation paths failed validation."];
         return;
     }
 
-    // Copy mutable player data only. Shared game libraries and assets stay in the launcher game directory.
+    if (![NSFileManager.defaultManager createDirectoryAtPath:stagingDirectory
+                                 withIntermediateDirectories:NO
+                                                  attributes:nil
+                                                       error:&error]) {
+        [self showProfileOperationError:error.localizedDescription ?: @"Unable to create a temporary installation folder."];
+        return;
+    }
+
+    // Copy mutable player data only. Version manifests, libraries, and assets remain shared.
     NSArray<NSString *> *items = @[@"saves", @"mods", @"config", @"resourcepacks", @"shaderpacks", @"screenshots",
                                    @"server-resource-packs", @"options.txt", @"servers.dat", @"servers.dat_old", @"optionsof.txt"];
     for (NSString *item in items) {
         NSString *sourcePath = [sourceDirectory stringByAppendingPathComponent:item];
-        if (![NSFileManager.defaultManager fileExistsAtPath:sourcePath]) continue;
-        NSString *targetPath = [destinationDirectory stringByAppendingPathComponent:item];
+        BOOL itemExists = [NSFileManager.defaultManager fileExistsAtPath:sourcePath];
+        if (!itemExists) continue;
         if (![ZLauncherGameDataUtils isPath:sourcePath insideDirectory:sourceDirectory] ||
-            ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:destinationDirectory]) {
-            error = [NSError errorWithDomain:@"ZLauncherProfiles" code:1 userInfo:@{NSLocalizedDescriptionKey:@"A game-data path failed validation."}];
+            ![self validateProfileCopyTreeAtPath:sourcePath error:&error]) {
+            if (!error) error = [NSError errorWithDomain:@"ZLauncherProfiles" code:9
+                userInfo:@{NSLocalizedDescriptionKey:@"A game-data item failed isolation checks."}];
             break;
         }
-        if (![NSFileManager.defaultManager copyItemAtPath:sourcePath toPath:targetPath error:&error]) break;
+        NSString *targetPath = [stagingDirectory stringByAppendingPathComponent:item];
+        if (![ZLauncherGameDataUtils isPath:targetPath insideDirectory:stagingDirectory] ||
+            ![NSFileManager.defaultManager copyItemAtPath:sourcePath toPath:targetPath error:&error]) {
+            break;
+        }
     }
 
+    if (!error && [NSFileManager.defaultManager fileExistsAtPath:destinationDirectory]) {
+        error = [NSError errorWithDomain:@"ZLauncherProfiles" code:10
+            userInfo:@{NSLocalizedDescriptionKey:@"The destination installation folder appeared during the copy. It was preserved."}];
+    }
+    if (!error && ![NSFileManager.defaultManager moveItemAtPath:stagingDirectory toPath:destinationDirectory error:&error]) {
+        // The existing installation remains untouched.
+    }
     if (error) {
-        [NSFileManager.defaultManager removeItemAtPath:destinationDirectory error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:stagingDirectory error:nil];
         [self showProfileOperationError:error.localizedDescription ?: @"Unable to copy the installation data."];
         return;
     }
