@@ -397,8 +397,14 @@
             // Remove legacy settings from the earlier iOS MobileGlues bridge.
             @"enableANGLE", @"enableExtGL43", @"angleDepthClearFixMode", @"multidrawMode"
         ];
+        NSMutableDictionary *previousConfiguration = [strongSelf.configuration mutableCopy];
         [strongSelf.configuration removeObjectsForKeys:keys];
-        if ([strongSelf saveConfiguration]) [strongSelf.tableView reloadData];
+        if ([strongSelf saveConfiguration]) {
+            [strongSelf.tableView reloadData];
+        } else {
+            strongSelf.configuration = previousConfiguration;
+            [strongSelf.tableView reloadData];
+        }
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
                                               style:UIAlertActionStyleCancel handler:nil]];
@@ -491,8 +497,13 @@
             if ([row[@"key"] isEqualToString:@"rendererOverride"]) {
                 saved = [strongSelf saveRendererOverride:optionValue];
             } else {
+                id previousValue = strongSelf.configuration[row[@"key"]];
                 strongSelf.configuration[row[@"key"]] = optionValue;
                 saved = [strongSelf saveConfiguration];
+                if (!saved) {
+                    if (previousValue) strongSelf.configuration[row[@"key"]] = previousValue;
+                    else [strongSelf.configuration removeObjectForKey:row[@"key"]];
+                }
             }
             if (saved) [strongSelf.tableView reloadRowsAtIndexPaths:@[indexPath]
                                                    withRowAnimation:UITableViewRowAnimationNone];
@@ -521,9 +532,12 @@
     NSIndexPath *indexPath = nil;
     NSDictionary *row = [self rowForTag:sender.tag indexPath:&indexPath];
     if (!row) return;
+    id previousValue = self.configuration[row[@"key"]];
     self.configuration[row[@"key"]] = @(sender.isOn);
     if (![self saveConfiguration]) {
-        sender.on = !sender.isOn;
+        if (previousValue) self.configuration[row[@"key"]] = previousValue;
+        else [self.configuration removeObjectForKey:row[@"key"]];
+        sender.on = [previousValue respondsToSelector:@selector(boolValue)] ? [previousValue boolValue] : NO;
         return;
     }
     [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
@@ -534,8 +548,14 @@
     NSDictionary *row = [self rowForTag:sender.tag indexPath:&indexPath];
     if (!row) return;
     NSInteger value = (NSInteger)lroundf(sender.value);
+    id previousValue = [self valueForRow:row];
     self.configuration[row[@"key"]] = @(value);
-    [self saveConfiguration];
+    if (![self saveConfiguration]) {
+        if (previousValue) self.configuration[row[@"key"]] = previousValue;
+        else [self.configuration removeObjectForKey:row[@"key"]];
+        sender.value = [previousValue respondsToSelector:@selector(floatValue)] ? [previousValue floatValue] : [row[@"default"] floatValue];
+        return;
+    }
     [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
 }
 
