@@ -346,9 +346,30 @@
 - (BOOL)isSupportedControlLayout:(id)object {
     if (![object isKindOfClass:NSDictionary.class]) return NO;
     NSDictionary *layout = (NSDictionary *)object;
+    NSNumber *versionValue = [layout[@"version"] isKindOfClass:NSNumber.class] ? layout[@"version"] : @0;
+    NSInteger version = versionValue.integerValue;
+    if (version < 0 || version > 8) return NO;
+
     NSArray *buttons = layout[@"mControlDataList"];
     if (![buttons isKindOfClass:NSArray.class] || buttons.count > 512) return NO;
     if (layout[@"scaledAt"] && ![layout[@"scaledAt"] isKindOfClass:NSNumber.class]) return NO;
+
+    for (NSString *key in @[@"mDrawerDataList", @"mJoystickDataList"]) {
+        id entries = layout[key];
+        if (entries && ![entries isKindOfClass:NSArray.class]) return NO;
+        if ([entries isKindOfClass:NSArray.class] && [entries count] > 256) return NO;
+        for (id entry in entries) {
+            if (![entry isKindOfClass:NSDictionary.class]) return NO;
+            if ([key isEqualToString:@"mDrawerDataList"]) {
+                id subButtons = entry[@"buttonProperties"];
+                if (subButtons && ![subButtons isKindOfClass:NSArray.class]) return NO;
+                if ([subButtons isKindOfClass:NSArray.class] && [subButtons count] > 256) return NO;
+                for (id subButton in subButtons) {
+                    if (![subButton isKindOfClass:NSDictionary.class]) return NO;
+                }
+            }
+        }
+    }
     for (id button in buttons) {
         if (![button isKindOfClass:NSDictionary.class]) return NO;
     }
@@ -401,7 +422,9 @@
         showDialog(@"Cannot export controls", error.localizedDescription);
         return;
     }
-    NSString *baseName = self.currentFileName.length ? self.currentFileName : @"Z Launcher Controls";
+    NSString *rawName = self.currentFileName.length ? self.currentFileName : @"Z Launcher Controls";
+    NSURL *nameURL = [NSURL fileURLWithPath:[rawName stringByAppendingPathExtension:@"json"]];
+    NSString *baseName = [self safeImportedLayoutNameFromURL:nameURL];
     NSString *filePath = [directory stringByAppendingPathComponent:[baseName stringByAppendingPathExtension:@"json"]];
     if (![jsonData writeToFile:filePath options:NSDataWritingAtomic error:&error]) {
         [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
@@ -425,6 +448,10 @@
     }
     NSURL *sourceURL = urls.firstObject;
     if (!sourceURL) return;
+    if (![[sourceURL.pathExtension lowercaseString] isEqualToString:@"json"]) {
+        showDialog(@"Unsupported control layout", @"Choose a .json control layout file.");
+        return;
+    }
 
     BOOL accessed = [sourceURL startAccessingSecurityScopedResource];
     NSError *error = nil;
