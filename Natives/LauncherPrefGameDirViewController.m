@@ -3,6 +3,7 @@
 #import "LauncherPrefGameDirViewController.h"
 #import "NSFileManager+NRFileManager.h"
 #import "PLProfiles.h"
+#import "ZLauncherGameDataUtils.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
@@ -11,6 +12,50 @@
 @end
 
 @implementation LauncherPrefGameDirViewController
+
+- (NSString *)instancesRootDirectory {
+    const char *home = getenv("AME_HOME");
+    if (home == NULL || strlen(home) == 0) return nil;
+    return [[NSString stringWithFormat:@"%s/instances", home] stringByStandardizingPath];
+}
+
+- (BOOL)isValidInstanceDirectoryName:(NSString *)name {
+    if (![name isKindOfClass:NSString.class] || name.length == 0 || name.length > 64 ||
+        [name isEqualToString:@"."] || [name isEqualToString:@".."]) return NO;
+    NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"/\\\\:"];
+    if ([name rangeOfCharacterFromSet:invalid].location != NSNotFound ||
+        [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return NO;
+    return YES;
+}
+
+- (NSString *)validatedInstancePathForName:(NSString *)name requireDirectory:(BOOL)requireDirectory error:(NSError **)error {
+    NSString *root = [self instancesRootDirectory];
+    if (root.length == 0 || ![self isValidInstanceDirectoryName:name]) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherInstances" code:1
+            userInfo:@{NSLocalizedDescriptionKey:@"The game-data folder name is invalid."}];
+        return nil;
+    }
+    NSString *target = [[root stringByAppendingPathComponent:name] stringByStandardizingPath];
+    if ([target isEqualToString:root] || ![ZLauncherGameDataUtils isPath:target insideDirectory:root]) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherInstances" code:2
+            userInfo:@{NSLocalizedDescriptionKey:@"The game-data folder must remain inside the launcher instances directory."}];
+        return nil;
+    }
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:target error:nil];
+    if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherInstances" code:3
+            userInfo:@{NSLocalizedDescriptionKey:@"Symbolic-link game-data folders cannot be selected or modified here."}];
+        return nil;
+    }
+    BOOL isDirectory = NO;
+    BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:target isDirectory:&isDirectory];
+    if (requireDirectory && (!exists || !isDirectory)) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherInstances" code:4
+            userInfo:@{NSLocalizedDescriptionKey:@"The selected game-data folder does not exist or is not a directory."}];
+        return nil;
+    }
+    return target;
+}
 
 - (void)viewDidLoad
 {
@@ -24,28 +69,50 @@
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     self.tableView.sectionFooterHeight = 50;
 
-    NSString *path = [NSString stringWithFormat:@"%s/instances", getenv("AME_HOME")];
-
+    NSString *path = [self instancesRootDirectory];
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSArray *files = [fm contentsOfDirectoryAtPath:path error:nil];
-    BOOL isDir;
+    NSArray *files = path.length > 0 ? [fm contentsOfDirectoryAtPath:path error:nil] : @[];
     for (NSString *file in files) {
-        [fm fileExistsAtPath:path isDirectory:(&isDir)];
-        if (isDir && ![file isEqualToString:@"default"]) {
-            [self.array addObject:file];
-        }
+        if ([file isEqualToString:@"default"] || ![self isValidInstanceDirectoryName:file]) continue;
+        NSError *pathError = nil;
+        NSString *instancePath = [self validatedInstancePathForName:file requireDirectory:YES error:&pathError];
+        if (instancePath.length > 0) [self.array addObject:file];
     }
 }
 
 - (void)changeSelectionTo:(NSString *)name {
     if (getenv("DEMO_LOCK")) return;
 
+    NSError *pathError = nil;
+    NSString *multidirPath = [self validatedInstancePathForName:name requireDirectory:YES error:&pathError];
+    if (multidirPath.length == 0) {
+        showDialog(localize(@"Error", nil), pathError.localizedDescription ?: @"The selected game-data folder is invalid.");
+        return;
+    }
+
+    const char *gameDirValue = getenv("GAME_DIR");
+    if (gameDirValue == NULL || strlen(gameDirValue) == 0) {
+        showDialog(localize(@"Error", nil), @"The launcher game-data link is unavailable.");
+        return;
+    }
+    NSString *lasmPath = [NSString stringWithUTF8String:gameDirValue];
+    NSError *linkError = nil;
+    [NSFileManager.defaultManager removeItemAtPath:lasmPath error:&linkError];
+    if (linkError && [NSFileManager.defaultManager fileExistsAtPath:lasmPath]) {
+        showDialog(localize(@"Error", nil), linkError.localizedDescription);
+        return;
+    }
+    linkError = nil;
+    if (![NSFileManager.defaultManager createSymbolicLinkAtPath:lasmPath withDestinationPath:multidirPath error:&linkError]) {
+        showDialog(localize(@"Error", nil), linkError.localizedDescription ?: @"Could not switch the game-data folder.");
+        return;
+    }
+    if (![NSFileManager.defaultManager changeCurrentDirectoryPath:lasmPath]) {
+        showDialog(localize(@"Error", nil), @"Could not open the selected game-data folder.");
+        return;
+    }
+
     setPrefObject(@"general.game_directory", name);
-    NSString *multidirPath = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), name];
-    NSString *lasmPath = @(getenv("GAME_DIR"));
-    [NSFileManager.defaultManager removeItemAtPath:lasmPath error:nil];
-    [NSFileManager.defaultManager createSymbolicLinkAtPath:lasmPath withDestinationPath:multidirPath error:nil];
-    [NSFileManager.defaultManager changeCurrentDirectoryPath:lasmPath];
     toggleIsolatedPref(NO);
     [self.navigationController performSelector:@selector(reloadProfileList)];
 }
@@ -221,8 +288,13 @@ viewForFooterInSection:(NSInteger)section
     confirmAlert.popoverPresentationController.sourceView = view;
     confirmAlert.popoverPresentationController.sourceRect = view.bounds;
     UIAlertAction *ok = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
-        NSString *directory = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), self.array[indexPath.row]];
-        NSError *error;
+        NSString *directoryName = self.array[indexPath.row];
+        NSError *error = nil;
+        NSString *directory = [self validatedInstancePathForName:directoryName requireDirectory:YES error:&error];
+        if (directory.length == 0) {
+            showDialog(localize(@"Error", nil), error.localizedDescription ?: @"The selected folder is invalid.");
+            return;
+        }
         if([NSFileManager.defaultManager removeItemAtPath:directory error:&error]) {
             if ([getPrefObject(@"general.game_directory") isEqualToString:self.array[indexPath.row]]) {
                 [self changeSelectionTo:self.array[0]];
@@ -256,14 +328,32 @@ viewForFooterInSection:(NSInteger)section
         return;
     }
 
-    NSError *error;
+    NSError *error = nil;
+    if (![self isValidInstanceDirectoryName:sender.text] ||
+        [self.array containsObject:sender.text] && (isFooterView || ![sender.text isEqualToString:sender.placeholder])) {
+        if (!isFooterView) sender.text = sender.placeholder;
+        showDialog(localize(@"Error", nil), @"Folder names must be unique, contain 1-64 characters, and cannot include path separators or control characters.");
+        return;
+    }
 
-    NSString *dest = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), sender.text];
+    NSString *dest = [[self.instancesRootDirectory stringByAppendingPathComponent:sender.text] stringByStandardizingPath];
+    NSString *root = self.instancesRootDirectory;
+    if (root.length == 0 || [dest isEqualToString:root] || ![ZLauncherGameDataUtils isPath:dest insideDirectory:root]) {
+        if (!isFooterView) sender.text = sender.placeholder;
+        showDialog(localize(@"Error", nil), @"The folder must remain inside the launcher instances directory.");
+        return;
+    }
     if (isFooterView) {
         [NSFileManager.defaultManager createDirectoryAtPath:dest withIntermediateDirectories:NO attributes:nil error:&error];
     } else {
-        NSString *source = [NSString stringWithFormat:@"%s/instances/%@", getenv("AME_HOME"), sender.placeholder];
-        [NSFileManager.defaultManager moveItemAtPath:source toPath:dest error:&error];
+        NSString *source = [self validatedInstancePathForName:sender.placeholder requireDirectory:YES error:&error];
+        if (source.length > 0 && [NSFileManager.defaultManager fileExistsAtPath:dest]) {
+            error = [NSError errorWithDomain:@"ZLauncherInstances" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"A folder with that name already exists."}];
+        }
+        if (source.length > 0 && error == nil) {
+            [NSFileManager.defaultManager moveItemAtPath:source toPath:dest error:&error];
+        }
     }
 
     if (error == nil) {
