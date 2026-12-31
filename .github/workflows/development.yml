@@ -76,6 +76,11 @@ jobs:
           test "$(uname -s)" = "Darwin"
           test "$(uname -m)" = "x86_64"
 
+      - name: Validate platform build scripts
+        run: |
+          set -euo pipefail
+          bash -n Natives/scripts/build_lwjgl34_ios.sh
+
       - name: Build iOS arm64 IPA, slimmed IPA and TrollStore variants
         run: |
           set -euo pipefail
