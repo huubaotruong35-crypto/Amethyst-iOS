@@ -2,6 +2,7 @@
 from pathlib import Path
 
 source = Path("Natives/egl_bridge.m").read_text(encoding="utf-8")
+gl_bridge = Path("Natives/ctxbridges/gl_bridge.m").read_text(encoding="utf-8")
 build = Path("Natives/scripts/build_gl4es_ios.sh").read_text(encoding="utf-8")
 
 def function_body(signature: str) -> str:
@@ -31,8 +32,20 @@ assert "return 1;" in init_open_body
 assert "return JNI_FALSE;" not in init_open_body
 
 create_body = function_body("void* pojavCreateContext(basic_render_window_t* contextSrc)")
-assert create_body.index("pojavInitOpenGL() != 0") < create_body.index("inited = YES")
+assert create_body.index("pojavInitOpenGL() != 0") < create_body.index("g_openGLInitialized = YES")
+assert "pthread_mutex_lock(&g_openGLInitMutex)" in create_body
 assert "return NULL" in create_body
+
+terminate_body = function_body("void pojavTerminate()")
+assert "g_openGLInitialized = NO;" in terminate_body
+assert "g_gl4esInitialized = false;" in terminate_body
+
+gl_terminate_start = gl_bridge.index("void gl_terminate()")
+gl_terminate_open = gl_bridge.index("{", gl_terminate_start)
+gl_terminate_end = gl_bridge.index("\n}", gl_terminate_open)
+gl_terminate_body = gl_bridge[gl_terminate_open + 1:gl_terminate_end]
+assert gl_terminate_body.index("if (currentBundle)") < gl_terminate_body.index("currentBundle->gl.surface")
+assert "currentBundle = NULL;" in gl_terminate_body
 
 assert "-DNO_INIT_CONSTRUCTOR" in build
 assert 'grep -Eq " _initialize_gl4es$"' in build

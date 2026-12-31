@@ -27,12 +27,12 @@ static ZLInitializeGL4ESFunction g_gl4esInitialize = NULL;
 static bool g_isGL4ESRenderer = false;
 static bool g_gl4esInitialized = false;
 static pthread_mutex_t g_gl4esInitMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_openGLInitMutex = PTHREAD_MUTEX_INITIALIZER;
+static BOOL g_openGLInitialized = NO;
 
 static void ZLInitializeGL4ESIfNeeded(void) {
-    if (!g_isGL4ESRenderer || !g_gl4esInitialize || g_gl4esInitialized) return;
-
     pthread_mutex_lock(&g_gl4esInitMutex);
-    if (!g_gl4esInitialized && br_get_current()) {
+    if (g_isGL4ESRenderer && g_gl4esInitialize && !g_gl4esInitialized && br_get_current()) {
         g_gl4esInitialize();
         g_gl4esInitialized = true;
         NSDebugLog(@"EGLBridge: GL4ES initialized after the EGL context became current");
@@ -52,8 +52,17 @@ void JNI_LWJGL_changeRenderer(const char* value_c) {
 
 void pojavTerminate() {
     CallbackBridge_nativeSetInputReady(NO);
-    if (!br_terminate) return;
-    br_terminate();
+
+    pthread_mutex_lock(&g_openGLInitMutex);
+    if (g_openGLInitialized && br_terminate) {
+        br_terminate();
+    }
+    g_openGLInitialized = NO;
+    pthread_mutex_unlock(&g_openGLInitMutex);
+
+    pthread_mutex_lock(&g_gl4esInitMutex);
+    g_gl4esInitialized = false;
+    pthread_mutex_unlock(&g_gl4esInitMutex);
 }
 
 void* pojavGetCurrentContext() {
@@ -87,9 +96,16 @@ int pojavInitOpenGL() {
     }
     JNI_LWJGL_changeRenderer(renderer.UTF8String);
     // Preload the selected renderer and fail early if its embedded dylib cannot load.
+    pthread_mutex_lock(&g_gl4esInitMutex);
     g_isGL4ESRenderer = [renderer isEqualToString:@ RENDERER_NAME_GL4ES];
     g_gl4esInitialized = false;
     g_gl4esInitialize = NULL;
+    pthread_mutex_unlock(&g_gl4esInitMutex);
+
+    if (g_rendererLibraryHandle) {
+        dlclose(g_rendererLibraryHandle);
+        g_rendererLibraryHandle = NULL;
+    }
 
     NSString *rendererPath = [NSString stringWithFormat:@"@rpath/%@", renderer];
     dlerror();
@@ -103,13 +119,19 @@ int pojavInitOpenGL() {
 
     if (g_isGL4ESRenderer) {
         dlerror();
-        g_gl4esInitialize = (ZLInitializeGL4ESFunction)dlsym(g_rendererLibraryHandle, "initialize_gl4es");
+        ZLInitializeGL4ESFunction initializeFunction =
+            (ZLInitializeGL4ESFunction)dlsym(g_rendererLibraryHandle, "initialize_gl4es");
         const char *symbolError = dlerror();
-        if (symbolError || !g_gl4esInitialize) {
+        if (symbolError || !initializeFunction) {
             NSDebugLog(@"EGLBridge: GL4ES initialize_gl4es symbol is unavailable: %s",
                        symbolError ? symbolError : "unknown symbol error");
+            dlclose(g_rendererLibraryHandle);
+            g_rendererLibraryHandle = NULL;
             return 1;
         }
+        pthread_mutex_lock(&g_gl4esInitMutex);
+        g_gl4esInitialize = initializeFunction;
+        pthread_mutex_unlock(&g_gl4esInitMutex);
     }
 
     return !br_init();
@@ -140,8 +162,12 @@ void pojavSwapBuffers() {
 }
 
 void pojavMakeCurrent(basic_render_window_t* window) {
-    br_make_current(window);
-    ZLInitializeGL4ESIfNeeded();
+    pthread_mutex_lock(&g_openGLInitMutex);
+    if (g_openGLInitialized && br_make_current) {
+        br_make_current(window);
+        ZLInitializeGL4ESIfNeeded();
+    }
+    pthread_mutex_unlock(&g_openGLInitMutex);
 }
 
 void* pojavCreateContext(basic_render_window_t* contextSrc) {
@@ -150,16 +176,19 @@ void* pojavCreateContext(basic_render_window_t* contextSrc) {
         return (__bridge void *)SurfaceViewController.surface.layer;
     }
 
-    static BOOL inited = NO;
-    if (!inited) {
+    pthread_mutex_lock(&g_openGLInitMutex);
+    if (!g_openGLInitialized) {
         if (pojavInitOpenGL() != 0) {
+            pthread_mutex_unlock(&g_openGLInitMutex);
             NSDebugLog(@"EGLBridge: renderer initialization failed; refusing to create a GL context");
             return NULL;
         }
-        inited = YES;
+        g_openGLInitialized = YES;
     }
 
-    return br_init_context(contextSrc);
+    basic_render_window_t *context = br_init_context(contextSrc);
+    pthread_mutex_unlock(&g_openGLInitMutex);
+    return context;
 }
 
 void pojavSwapInterval(int interval) {
