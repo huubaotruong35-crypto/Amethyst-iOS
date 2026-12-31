@@ -12,7 +12,13 @@ TARGETS := $(TARGETS:$(SOURCEDIR)/%=$(OUTPUTDIR)/%.jar)
 JCFLAGS := -cp "$(subst $() $(),:,$(wildcard $(SOURCEDIR)/*/):$(wildcard libs/*/*.jar))" -XDignore.symbol.file
 
 all: $(TARGETS)
-	
+
+# javac may implicitly compile neighbouring sources while compiling one file.
+# Per-source recipes share build/classes, so running them concurrently can race
+# while writing the same dependency class (for example Narrator.class).
+# Keep this small Java packaging sub-build serial; native CMake remains parallel.
+.NOTPARALLEL:
+
 # Sometimes the CI produces empty class file resulting in broken jar, so we check and abort here
 # Run only after every per-source javac recipe has finished. Otherwise a
 # parallel build can observe a class file while javac is still writing it.
