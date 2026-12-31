@@ -1,5 +1,7 @@
 #import <QuickLook/QuickLook.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "UnzipKit.h"
+#include <sys/stat.h>
 #import "LauncherFileManagerViewController.h"
 #import "ZLauncherGameDataUtils.h"
 #import "utils.h"
@@ -10,6 +12,9 @@
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *entries;
 @property(nonatomic) BOOL showHiddenFiles;
 @property(nonatomic, strong) NSURL *previewURL;
+- (void)extractZipEntry:(NSDictionary *)entry;
+- (void)compressEntry:(NSDictionary *)entry;
+- (BOOL)isSafeArchiveEntryPath:(NSString *)path;
 @end
 
 @implementation LauncherFileManagerViewController
@@ -316,6 +321,20 @@
             }]];
         }
         if (!symlink) {
+            if (!directory && [[entry[@"name"] pathExtension].lowercaseString isEqualToString:@"zip"]) {
+                [actions addObject:[UIAction actionWithTitle:@"Extract here"
+                                                       image:[UIImage systemImageNamed:@"archivebox"]
+                                                  identifier:nil
+                                                     handler:^(UIAction *action) {
+                    [self extractZipEntry:entry];
+                }]];
+            }
+            [actions addObject:[UIAction actionWithTitle:@"Compress to ZIP"
+                                                   image:[UIImage systemImageNamed:@"doc.zipper"]
+                                              identifier:nil
+                                                 handler:^(UIAction *action) {
+                [self compressEntry:entry];
+            }]];
             [actions addObject:[UIAction actionWithTitle:@"Export" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *action) {
                 UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[[NSURL fileURLWithPath:entry[@"path"] isDirectory:directory]] asCopy:YES];
                 [self presentViewController:picker animated:YES completion:nil];
@@ -338,6 +357,278 @@
         }]];
         return [UIMenu menuWithTitle:entry[@"name"] children:actions];
     }];
+}
+
+- (BOOL)isSafeArchiveEntryPath:(NSString *)path {
+    if (![path isKindOfClass:NSString.class] || path.length == 0 || path.length > 1024) return NO;
+    if ([path hasPrefix:@"/"] || [path containsString:@"\\"] || [path containsString:@":"] ||
+        [path rangeOfString:@"\0"].location != NSNotFound) return NO;
+
+    NSString *trimmed = path;
+    while ([trimmed hasSuffix:@"/"]) trimmed = [trimmed substringToIndex:trimmed.length - 1];
+    if (trimmed.length == 0) return NO;
+
+    for (NSString *component in [trimmed componentsSeparatedByString:@"/"]) {
+        if (component.length == 0 || [component isEqualToString:@"."] || [component isEqualToString:@".."]) return NO;
+    }
+    return YES;
+}
+
+- (void)extractZipEntry:(NSDictionary *)entry {
+    NSString *archivePath = entry[@"path"];
+    if (![self isSafeManagedPath:archivePath] || ![NSFileManager.defaultManager fileExistsAtPath:archivePath]) {
+        [self showMessage:@"Archive unavailable" message:@"The selected ZIP file is no longer available inside this installation."];
+        return;
+    }
+
+    NSString *archiveName = archivePath.lastPathComponent.stringByDeletingPathExtension;
+    if (archiveName.length == 0) archiveName = @"Extracted";
+    NSString *finalName = [self availableDestinationForName:archiveName];
+    if (finalName.length == 0) {
+        [self showMessage:@"Cannot extract" message:@"No free destination folder name is available."];
+        return;
+    }
+
+    NSString *stagingName = [NSString stringWithFormat:@".zlauncher-extract-%@", NSUUID.UUID.UUIDString];
+    NSString *stagingPath = [self.currentDirectory stringByAppendingPathComponent:stagingName];
+    NSString *finalPath = [self.currentDirectory stringByAppendingPathComponent:finalName];
+    if (![self isSafeManagedPath:stagingPath] || ![self isSafeManagedPath:finalPath]) {
+        [self showMessage:@"Cannot extract" message:@"The destination failed path validation."];
+        return;
+    }
+
+    UIAlertController *working = [UIAlertController alertControllerWithTitle:@"Extracting ZIP"
+                                                                      message:@"Checking archive entries and writing to a temporary folder…"
+                                                               preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:working animated:YES completion:nil];
+    __weak typeof(self) weakSelf = self;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *operationError = nil;
+        NSFileManager *manager = NSFileManager.defaultManager;
+        UZKArchive *archive = [[UZKArchive alloc] initWithPath:archivePath error:&operationError];
+        BOOL success = archive != nil;
+
+        NSArray<UZKFileInfo *> *fileInfo = success ? [archive listFileInfo:&operationError] : nil;
+        if (success && (![fileInfo isKindOfClass:NSArray.class] || fileInfo.count == 0)) {
+            operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:1 userInfo:@{NSLocalizedDescriptionKey:@"The ZIP archive is empty or could not be read."}];
+            success = NO;
+        }
+        if (success && fileInfo.count > 10000) {
+            operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:2 userInfo:@{NSLocalizedDescriptionKey:@"This archive contains too many entries (limit: 10,000)."}];
+            success = NO;
+        }
+
+        unsigned long long totalBytes = 0;
+        NSMutableSet<NSString *> *seenPaths = [NSMutableSet set];
+        for (UZKFileInfo *info in fileInfo) {
+            if (!success) break;
+            NSString *relative = info.filename;
+            if (![weakSelf isSafeArchiveEntryPath:relative]) {
+                operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:3 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"Unsafe path in ZIP archive: %@", relative ?: @"(empty)"]}];
+                success = NO;
+                break;
+            }
+            NSString *normalized = relative;
+            while ([normalized hasSuffix:@"/"]) normalized = [normalized substringToIndex:normalized.length - 1];
+            if ([seenPaths containsObject:normalized]) {
+                operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:4 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"Duplicate path in ZIP archive: %@", normalized]}];
+                success = NO;
+                break;
+            }
+            [seenPaths addObject:normalized];
+
+            if ((info.posixPermissions & S_IFMT) == S_IFLNK) {
+                operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:5 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"Symbolic links are not allowed in ZIP archives: %@", relative]}];
+                success = NO;
+                break;
+            }
+            if (info.uncompressedSize > (256ULL * 1024ULL * 1024ULL) ||
+                totalBytes > (1024ULL * 1024ULL * 1024ULL) - info.uncompressedSize) {
+                operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:6 userInfo:@{NSLocalizedDescriptionKey:@"This archive exceeds the safe extraction limits (256 MB per file, 1 GB total)."}];
+                success = NO;
+                break;
+            }
+            totalBytes += info.uncompressedSize;
+        }
+
+        if (success && ![manager createDirectoryAtPath:stagingPath withIntermediateDirectories:NO attributes:nil error:&operationError]) {
+            success = NO;
+        }
+
+        for (UZKFileInfo *info in fileInfo) {
+            if (!success) break;
+            NSString *relative = info.filename;
+            NSString *trimmed = relative;
+            while ([trimmed hasSuffix:@"/"]) trimmed = [trimmed substringToIndex:trimmed.length - 1];
+            NSString *target = [stagingPath stringByAppendingPathComponent:trimmed];
+            if (![ZLauncherGameDataUtils isPath:target insideDirectory:stagingPath]) {
+                operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:7 userInfo:@{NSLocalizedDescriptionKey:@"An archive entry escaped the staging folder."}];
+                success = NO;
+                break;
+            }
+
+            if (info.isDirectory || [relative hasSuffix:@"/"]) {
+                if (![manager createDirectoryAtPath:target withIntermediateDirectories:YES attributes:nil error:&operationError]) success = NO;
+                continue;
+            }
+
+            NSString *parent = target.stringByDeletingLastPathComponent;
+            if (![manager createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:&operationError]) {
+                success = NO;
+                break;
+            }
+            NSData *data = [archive extractData:info error:&operationError];
+            if (data == nil || data.length != info.uncompressedSize) {
+                if (operationError == nil) {
+                    operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:8 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"The extracted data size did not match the archive metadata: %@", relative]}];
+                }
+                success = NO;
+                break;
+            }
+            if (![data writeToFile:target options:NSDataWritingAtomic error:&operationError]) {
+                success = NO;
+                break;
+            }
+        }
+
+        if (success && ![manager moveItemAtPath:stagingPath toPath:finalPath error:&operationError]) success = NO;
+        if (!success) [manager removeItemAtPath:stagingPath error:nil];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherFileManagerViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [working dismissViewControllerAnimated:YES completion:^{
+                if (success) {
+                    [strongSelf reloadDirectory];
+                    [strongSelf showMessage:@"Extraction complete" message:[NSString stringWithFormat:@"Files were extracted into %@.", finalName]];
+                } else {
+                    [strongSelf showMessage:@"Extraction failed" message:operationError.localizedDescription ?: @"The archive could not be extracted."];
+                }
+            }];
+        });
+    });
+}
+
+- (void)compressEntry:(NSDictionary *)entry {
+    NSString *sourcePath = entry[@"path"];
+    if ([entry[@"symlink"] boolValue] || ![self isSafeManagedPath:sourcePath]) {
+        [self showMessage:@"Cannot compress" message:@"Symbolic links and paths outside the selected installation are not supported."];
+        return;
+    }
+
+    NSString *zipName = [NSString stringWithFormat:@"%@.zip", entry[@"name"]];
+    NSString *destinationName = [self availableDestinationForName:zipName];
+    if (destinationName.length == 0) {
+        [self showMessage:@"Cannot compress" message:@"No free ZIP filename is available."];
+        return;
+    }
+    NSString *temporaryPath = [self.currentDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@".zlauncher-archive-%@.zip", NSUUID.UUID.UUIDString]];
+    NSString *destinationPath = [self.currentDirectory stringByAppendingPathComponent:destinationName];
+    if (![self isSafeManagedPath:temporaryPath] || ![self isSafeManagedPath:destinationPath]) {
+        [self showMessage:@"Cannot compress" message:@"The output path failed validation."];
+        return;
+    }
+
+    UIAlertController *working = [UIAlertController alertControllerWithTitle:@"Creating ZIP"
+                                                                      message:@"Reading files and compressing into a temporary archive…"
+                                                               preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:working animated:YES completion:nil];
+    __weak typeof(self) weakSelf = self;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *operationError = nil;
+        NSFileManager *manager = NSFileManager.defaultManager;
+        UZKArchive *archive = [[UZKArchive alloc] initWithPath:temporaryPath error:&operationError];
+        BOOL success = archive != nil;
+
+        BOOL sourceIsDirectory = [entry[@"directory"] boolValue];
+        NSString *archiveRoot = sourceIsDirectory ? [entry[@"name"] stringByAppendingString:@"/"] : entry[@"name"];
+        NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
+
+        if (success && sourceIsDirectory) {
+            NSDirectoryEnumerator *enumerator = [manager enumeratorAtPath:sourcePath];
+            for (NSString *relative in enumerator) {
+                NSString *fullPath = [sourcePath stringByAppendingPathComponent:relative];
+                NSDictionary *attributes = [manager attributesOfItemAtPath:fullPath error:nil] ?: @{};
+                if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+                    [enumerator skipDescendants];
+                    continue;
+                }
+                NSString *entryPath = [archiveRoot stringByAppendingString:relative];
+                if ([attributes[NSFileType] isEqualToString:NSFileTypeDirectory]) {
+                    [items addObject:@{@"path": [entryPath stringByAppendingString:@"/"], @"directory": @YES, @"source": fullPath, @"attributes": attributes}];
+                } else if ([attributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
+                    [items addObject:@{@"path":entryPath, @"directory":@NO, @"source":fullPath, @"attributes":attributes}];
+                }
+                if (items.count > 10000) {
+                    operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:9 userInfo:@{NSLocalizedDescriptionKey:@"This folder contains too many items to archive (limit: 10,000)."}];
+                    success = NO;
+                    break;
+                }
+            }
+        } else if (success) {
+            NSDictionary *attributes = [manager attributesOfItemAtPath:sourcePath error:&operationError] ?: @{};
+            [items addObject:@{@"path":archiveRoot, @"directory":@NO, @"source":sourcePath, @"attributes":attributes}];
+        }
+
+        for (NSDictionary *item in items) {
+            if (!success) break;
+            NSString *archiveEntryPath = item[@"path"];
+            if (![weakSelf isSafeArchiveEntryPath:archiveEntryPath]) {
+                operationError = [NSError errorWithDomain:@"ZLauncherArchive" code:10 userInfo:@{NSLocalizedDescriptionKey:@"The source entry has an invalid relative path."}];
+                success = NO;
+                break;
+            }
+
+            if ([item[@"directory"] boolValue]) {
+                if (![archive writeData:[NSData data] filePath:archiveEntryPath error:&operationError]) success = NO;
+                continue;
+            }
+
+            NSString *source = item[@"source"];
+            NSInputStream *stream = [NSInputStream inputStreamWithFileAtPath:source];
+            [stream open];
+            NSDate *fileDate = item[@"attributes"][NSFileModificationDate];
+            BOOL written = [archive writeIntoBuffer:archiveEntryPath
+                                            fileDate:fileDate
+                                   compressionMethod:UZKCompressionMethodDefault
+                                               error:&operationError
+                                               block:^BOOL(BOOL (^writeData)(const void *bytes, unsigned int length), NSError **actionError) {
+                uint8_t buffer[64 * 1024];
+                while (YES) {
+                    NSInteger count = [stream read:buffer maxLength:sizeof(buffer)];
+                    if (count < 0) {
+                        if (actionError) *actionError = stream.streamError ?: [NSError errorWithDomain:@"ZLauncherArchive" code:11 userInfo:@{NSLocalizedDescriptionKey:@"Unable to read a source file while compressing."}];
+                        return NO;
+                    }
+                    if (count == 0) return YES;
+                    if (!writeData(buffer, (unsigned int)count)) {
+                        if (actionError && *actionError == nil) *actionError = [NSError errorWithDomain:@"ZLauncherArchive" code:12 userInfo:@{NSLocalizedDescriptionKey:@"The ZIP archive could not accept file data."}];
+                        return NO;
+                    }
+                }
+            }];
+            [stream close];
+            if (!written) success = NO;
+        }
+
+        if (success && ![manager moveItemAtPath:temporaryPath toPath:destinationPath error:&operationError]) success = NO;
+        if (!success) [manager removeItemAtPath:temporaryPath error:nil];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherFileManagerViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [working dismissViewControllerAnimated:YES completion:^{
+                if (success) {
+                    [strongSelf reloadDirectory];
+                    [strongSelf showMessage:@"Archive created" message:[NSString stringWithFormat:@"Saved %@", destinationName]];
+                } else {
+                    [strongSelf showMessage:@"Compression failed" message:operationError.localizedDescription ?: @"The archive could not be created."];
+                }
+            }];
+        });
+    });
 }
 
 - (void)renameEntry:(NSDictionary *)entry {
