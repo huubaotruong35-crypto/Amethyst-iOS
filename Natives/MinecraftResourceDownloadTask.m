@@ -6,6 +6,7 @@
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
 #import "MinecraftResourceDownloadTask.h"
+#import "ZLauncherGameDataUtils.h"
 #import "MinecraftResourceUtils.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
@@ -535,16 +536,47 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion {
     [self prepareForDownload];
 
-    NSString *url = modDetail[@"versionUrls"][selectedVersion];
+    NSString *url = [modDetail[@"versionUrls"] isKindOfClass:NSArray.class] && selectedVersion < [modDetail[@"versionUrls"] count]
+        ? modDetail[@"versionUrls"][selectedVersion] : nil;
+    if (![url isKindOfClass:NSString.class] || url.length == 0 ||
+        ![modDetail[@"versionSizes"] isKindOfClass:NSArray.class] || selectedVersion >= [modDetail[@"versionSizes"] count] ||
+        ![modDetail[@"versionHashes"] isKindOfClass:NSArray.class] || selectedVersion >= [modDetail[@"versionHashes"] count]) {
+        [self finishDownloadWithErrorString:@"The selected modpack version is missing its download metadata."];
+        return;
+    }
+
+    NSString *title = [modDetail[@"title"] isKindOfClass:NSString.class] ? modDetail[@"title"] : @"Modpack";
+    NSString *slug = [title.lowercaseString stringByReplacingOccurrencesOfString:@"[^a-z0-9]+" withString:@"-" options:NSRegularExpressionSearch range:NSMakeRange(0, title.length)];
+    slug = [slug stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"-"]];
+    if (slug.length > 48) slug = [slug substringToIndex:48];
+    if (slug.length == 0) slug = @"modpack";
+
+    const char *gameDirValue = getenv("GAME_DIR");
+    if (gameDirValue == NULL || strlen(gameDirValue) == 0) {
+        [self finishDownloadWithErrorString:@"The Minecraft game directory is unavailable. The modpack was not installed."];
+        return;
+    }
+
+    NSString *gameDirectory = @(gameDirValue);
+    NSString *installationFolder = [NSString stringWithFormat:@"%@-%@", slug, NSUUID.UUID.UUIDString.lowercaseString];
+    NSString *customRoot = [gameDirectory stringByAppendingPathComponent:@"custom_gamedir"];
+    NSString *installationPath = [customRoot stringByAppendingPathComponent:installationFolder];
+    NSString *packagePath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"zlauncher-modpack-%@.mrpack", NSUUID.UUID.UUIDString]];
+
+    if (![installationPath isAbsolutePath] ||
+        [installationPath isEqualToString:customRoot] ||
+        ![ZLauncherGameDataUtils isPath:installationPath insideDirectory:customRoot]) {
+        [self finishDownloadWithErrorString:@"The modpack installation path failed validation."];
+        return;
+    }
+
     NSUInteger size = [modDetail[@"versionSizes"][selectedVersion] unsignedLongLongValue];
-    NSString *sha = modDetail[@"versionHashes"][selectedVersion];
-    NSString *name = [[modDetail[@"title"] lowercaseString] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    name = [name stringByReplacingOccurrencesOfString:@" " withString:@"_"];
-    NSString *packagePath = [NSTemporaryDirectory() stringByAppendingFormat:@"/%@.zip", name];
+    NSString *sha = [modDetail[@"versionHashes"][selectedVersion] isKindOfClass:NSString.class]
+        ? modDetail[@"versionHashes"][selectedVersion] : @"";
 
     NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:nil toPath:packagePath success:^{
-        NSString *path = [NSString stringWithFormat:@"%s/custom_gamedir/%@", getenv("GAME_DIR"), name];
-        [api downloader:self submitDownloadTasksFromPackage:packagePath toPath:path];
+        [api downloader:self submitDownloadTasksFromPackage:packagePath toPath:installationPath];
     }];
     [task resume];
 }
