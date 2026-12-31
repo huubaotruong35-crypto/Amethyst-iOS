@@ -7,6 +7,7 @@
 #import "LauncherProfilesViewController.h"
 //#import "NSFileManager+NRFileManager.h"
 #import "PLProfiles.h"
+#import "ZLauncherGameDataUtils.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
 #import "UIKit+AFNetworking.h"
@@ -176,10 +177,17 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 }
 
 - (void)setupProfileCell:(UITableViewCell *) cell atRow:(NSInteger)row {
-    NSMutableDictionary *profile = PLProfiles.current.profiles.allValues[row];
+    NSArray<NSString *> *names = [[PLProfiles.current.profiles allKeys] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    NSString *profileName = names[row];
+    NSMutableDictionary *profile = PLProfiles.current.profiles[profileName];
 
-    cell.textLabel.text = profile[@"name"];
-    cell.detailTextLabel.text = profile[@"lastVersionId"];
+    cell.textLabel.text = profile[@"name"] ?: profileName;
+    BOOL isActive = [PLProfiles.current.selectedProfileName isEqualToString:profileName];
+    NSString *version = profile[@"lastVersionId"] ?: @"Unknown version";
+    NSString *gameDir = profile[@"gameDir"] ?: @".";
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@  •  %@",
+        version, [gameDir isEqualToString:@"."] ? @"Shared game data" : @"Isolated game data"];
+    cell.accessoryType = isActive ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
     cell.imageView.layer.magnificationFilter = kCAFilterNearest;
 
     UIImage *fallbackImage = [[UIImage imageNamed:@"DefaultProfile"] _imageWithSize:CGSizeMake(40, 40)];
@@ -225,7 +233,135 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
         return;
     }
 
-    [self actionEditProfile:PLProfiles.current.profiles.allValues[indexPath.row]];
+    NSArray<NSString *> *names = [[PLProfiles.current.profiles allKeys] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    NSString *profileName = names[indexPath.row];
+    [self actionEditProfile:PLProfiles.current.profiles[profileName]];
+}
+
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
+contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
+                                    point:(CGPoint)point API_AVAILABLE(ios(13.0)) {
+    if (indexPath.section != kProfiles) return nil;
+    NSArray<NSString *> *names = [[PLProfiles.current.profiles allKeys] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    if (indexPath.row >= names.count) return nil;
+    NSString *profileName = names[indexPath.row];
+
+    return [UIContextMenuConfiguration configurationWithIdentifier:profileName
+        previewProvider:nil
+        actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggestedActions) {
+            UIAction *selectAction = [UIAction actionWithTitle:@"Set as active installation"
+                                                          image:[UIImage systemImageNamed:@"checkmark.circle"]
+                                                     identifier:nil
+                                                        handler:^(UIAction *action) {
+                PLProfiles.current.selectedProfileName = profileName;
+                [self.tableView reloadData];
+                [(LauncherNavigationController *)self.navigationController performSelector:@selector(reloadProfileList)];
+            }];
+            UIAction *duplicateAction = [UIAction actionWithTitle:@"Duplicate with isolated data"
+                                                            image:[UIImage systemImageNamed:@"plus.square.on.square"]
+                                                       identifier:nil
+                                                          handler:^(UIAction *action) {
+                [self promptToDuplicateProfile:profileName];
+            }];
+            UIAction *editAction = [UIAction actionWithTitle:@"Edit installation"
+                                                        image:[UIImage systemImageNamed:@"slider.horizontal.3"]
+                                                   identifier:nil
+                                                      handler:^(UIAction *action) {
+                [self actionEditProfile:PLProfiles.current.profiles[profileName]];
+            }];
+            return [UIMenu menuWithTitle:profileName children:@[selectAction, duplicateAction, editAction]];
+        }];
+}
+
+- (void)promptToDuplicateProfile:(NSString *)sourceName {
+    NSDictionary *source = PLProfiles.current.profiles[sourceName];
+    if (![source isKindOfClass:NSDictionary.class]) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Duplicate installation"
+                                                                   message:@"Create a separate game-data folder for saves, mods, configs and resource packs."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = [NSString stringWithFormat:@"%@ Copy", sourceName];
+        field.autocapitalizationType = UITextAutocapitalizationTypeWords;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Duplicate" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *newName = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        [self duplicateProfileNamed:newName fromProfile:source];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)duplicateProfileNamed:(NSString *)newName fromProfile:(NSDictionary *)source {
+    NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"/\\:"];
+    if (newName.length == 0 || newName.length > 48 || [newName isEqualToString:@"."] || [newName isEqualToString:@".."] ||
+        [newName rangeOfCharacterFromSet:invalid].location != NSNotFound) {
+        [self showProfileOperationError:@"Choose a name of 1-48 characters without path separators."];
+        return;
+    }
+    if (PLProfiles.current.profiles[newName] != nil) {
+        [self showProfileOperationError:@"An installation with that name already exists."];
+        return;
+    }
+
+    NSError *error = nil;
+    NSString *sourceDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:source error:&error];
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    if (sourceDirectory.length == 0 || instancesBase.length == 0) {
+        [self showProfileOperationError:error.localizedDescription ?: @"The installation game-data directory is unavailable."];
+        return;
+    }
+
+    NSString *relativeDirectory = [NSString stringWithFormat:@"profiles/%@", [[NSUUID UUID] UUIDString]];
+    NSString *destinationDirectory = [[instancesBase stringByAppendingPathComponent:relativeDirectory] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:destinationDirectory insideDirectory:instancesBase]) {
+        [self showProfileOperationError:@"The new game-data path is invalid."];
+        return;
+    }
+    if (![NSFileManager.defaultManager createDirectoryAtPath:destinationDirectory
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:&error]) {
+        [self showProfileOperationError:error.localizedDescription ?: @"Unable to create the isolated game-data folder."];
+        return;
+    }
+
+    // Copy mutable player data only. Shared game libraries and assets stay in the launcher game directory.
+    NSArray<NSString *> *items = @[@"saves", @"mods", @"config", @"resourcepacks", @"shaderpacks", @"screenshots",
+                                   @"server-resource-packs", @"options.txt", @"servers.dat", @"servers.dat_old", @"optionsof.txt"];
+    for (NSString *item in items) {
+        NSString *sourcePath = [sourceDirectory stringByAppendingPathComponent:item];
+        if (![NSFileManager.defaultManager fileExistsAtPath:sourcePath]) continue;
+        NSString *targetPath = [destinationDirectory stringByAppendingPathComponent:item];
+        if (![ZLauncherGameDataUtils isPath:sourcePath insideDirectory:sourceDirectory] ||
+            ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:destinationDirectory]) {
+            error = [NSError errorWithDomain:@"ZLauncherProfiles" code:1 userInfo:@{NSLocalizedDescriptionKey:@"A game-data path failed validation."}];
+            break;
+        }
+        if (![NSFileManager.defaultManager copyItemAtPath:sourcePath toPath:targetPath error:&error]) break;
+    }
+
+    if (error) {
+        [NSFileManager.defaultManager removeItemAtPath:destinationDirectory error:nil];
+        [self showProfileOperationError:error.localizedDescription ?: @"Unable to copy the installation data."];
+        return;
+    }
+
+    NSMutableDictionary *copy = [source mutableCopy];
+    copy[@"name"] = newName;
+    copy[@"gameDir"] = relativeDirectory;
+    PLProfiles.current.profiles[newName] = copy;
+    PLProfiles.current.selectedProfileName = newName;
+    [PLProfiles.current save];
+    [self.tableView reloadData];
+    [(LauncherNavigationController *)self.navigationController performSelector:@selector(reloadProfileList)];
+}
+
+- (void)showProfileOperationError:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Installation operation failed"
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark Context Menu configuration
