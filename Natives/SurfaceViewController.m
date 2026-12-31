@@ -203,7 +203,7 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
 
     NSDictionary *manifest = @{
         @"formatVersion": @1,
-        @"createdAt": [NSISO8601DateFormatter new].stringFromDate(NSDate.date),
+        @"createdAt": [[NSISO8601DateFormatter new] stringFromDate:[NSDate date]],
         @"profile": rawProfileName,
         @"minecraftVersion": versionIdentifier ?: @"unknown",
         @"worldBytes": @(worldBytes),
@@ -229,7 +229,7 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
         if (![entry hasPrefix:@"snapshot-"]) continue;
         NSString *entryPath = [profileBackupRoot stringByAppendingPathComponent:entry];
         NSDictionary *attributes = [fileManager attributesOfItemAtPath:entryPath error:nil];
-        if (attributes[NSFileType] == NSFileTypeDirectory) {
+        if ([attributes[NSFileType] isEqualToString:NSFileTypeDirectory]) {
             [snapshots addObject:@{@"path":entryPath,
                                    @"date":attributes[NSFileCreationDate] ?: NSDate.distantPast}];
         }
