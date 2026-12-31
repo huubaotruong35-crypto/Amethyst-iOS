@@ -9,8 +9,8 @@ on:
 
 concurrency:
   group: z-launcher-ios-development-${{ github.event.pull_request.head.ref || github.ref_name }}
-  # Do not kill a valid arm64 build just because the PR receives another commit.
-  cancel-in-progress: false
+  # Only the newest source revision matters; cancel stale builds so queued commits do not wait behind old submodule checkouts.
+  cancel-in-progress: true
 
 permissions:
   contents: read

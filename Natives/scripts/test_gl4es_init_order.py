@@ -39,6 +39,10 @@ assert "return NULL" in create_body
 terminate_body = function_body("void pojavTerminate()")
 assert "g_openGLInitialized = NO;" in terminate_body
 assert "g_gl4esInitialized = false;" in terminate_body
+assert "g_gl4esClose()" in terminate_body
+assert terminate_body.index("g_gl4esClose()") < terminate_body.index("br_terminate()")
+assert "close_gl4es" in init_open_body
+assert 'dlsym(g_rendererLibraryHandle, "close_gl4es")' in init_open_body
 
 gl_terminate_start = gl_bridge.index("void gl_terminate()")
 gl_terminate_open = gl_bridge.index("{", gl_terminate_start)
@@ -48,5 +52,7 @@ assert gl_terminate_body.index("if (currentBundle)") < gl_terminate_body.index("
 assert "currentBundle = NULL;" in gl_terminate_body
 
 assert "-DNO_INIT_CONSTRUCTOR" in build
+assert "-DGL4ES_COMPILE_FOR_USE_IN_SHARED_LIB" in build
 assert 'grep -Eq " _initialize_gl4es$"' in build
+assert 'grep -Eq " _close_gl4es$"' in build
 print("GL4ES context initialization order checks passed")
