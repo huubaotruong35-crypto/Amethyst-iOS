@@ -117,6 +117,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Export an installation's game-data folder through the iOS document picker.
 - [x] Remove an installation while keeping its data, or explicitly delete isolated data after canonical-path and shared-folder checks.
 - [x] Show the selected Minecraft version, game-data isolation state, Java selection, and renderer in the installation list.
+- [x] Validate the selected profile's canonical game-data path again at the Java launch boundary; reject malformed or escaping profile paths before starting the JVM.
 - [ ] Complete version and loader installation per profile, with separate version metadata and libraries where practical. Current profiles still share the launcher-wide version/library/asset store.
 - [ ] Add installation backup/restore and device-tested migration of older profile folders.
 
@@ -124,8 +125,8 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Read compressed Minecraft `level.dat` NBT with bounded gzip decompression to display the stored world name and last-played time.
 - [x] Sort world saves by last played while falling back to the folder modification time for unsupported legacy metadata.
 - [x] Validate imported world folders before copying, reject symbolic links and path escapes, enforce file-count/size bounds, and recheck copied world metadata.
-- [x] Duplicate worlds into a new save folder after validating the source and verify copied metadata before reporting success.
-- [ ] Add backup/restore and progress/cancel controls for very large world copies.
+- [x] Import and duplicate saves through hidden staging folders, verify copied metadata, then move into place without overwriting a destination that appeared during the copy.
+- [ ] Add backup/restore and byte-level progress/cancel controls for very large world copies.
 
 ## Remaining parity work
 
