@@ -1,13 +1,9 @@
+#include <string.h>
+
 #import "MinecraftResourceDownloadTask.h"
 #import "ModrinthAPI.h"
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
-
-static NSError *ZLauncherModrinthPackError(NSInteger code, NSString *message) {
-    return [NSError errorWithDomain:@"ZLauncherModrinthPack"
-                               code:code
-                           userInfo:@{NSLocalizedDescriptionKey: message ?: @"The Modrinth pack manifest is invalid."}];
-}
 
 static BOOL ZLauncherIsSafeVersionComponent(NSString *value) {
     if (![value isKindOfClass:NSString.class] || value.length == 0 || value.length > 96 ||
@@ -164,7 +160,8 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
     NSDictionary *dependencies = [indexDict[@"dependencies"] isKindOfClass:NSDictionary.class] ? indexDict[@"dependencies"] : nil;
     NSString *packName = [indexDict[@"name"] isKindOfClass:NSString.class] ? [indexDict[@"name"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
     NSString *minecraftVersion = [dependencies[@"minecraft"] isKindOfClass:NSString.class] ? dependencies[@"minecraft"] : nil;
-    if ([indexDict[@"formatVersion"] integerValue] != 1 ||
+    NSNumber *formatVersion = [indexDict[@"formatVersion"] isKindOfClass:NSNumber.class] ? indexDict[@"formatVersion"] : nil;
+    if (formatVersion.integerValue != 1 ||
         ![indexDict[@"game"] isKindOfClass:NSString.class] ||
         ![indexDict[@"game"] isEqualToString:@"minecraft"] ||
         indexFiles == nil || dependencies == nil || packName.length == 0 ||
@@ -229,7 +226,8 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
         }
         NSDictionary *indexFile = candidate;
         NSDictionary *environment = [indexFile[@"env"] isKindOfClass:NSDictionary.class] ? indexFile[@"env"] : @{};
-        if ([environment[@"client"] isEqualToString:@"unsupported"]) continue;
+        NSString *clientEnvironment = [environment[@"client"] isKindOfClass:NSString.class] ? environment[@"client"] : @"required";
+        if ([clientEnvironment isEqualToString:@"unsupported"]) continue;
 
         NSString *relativePath = [indexFile[@"path"] isKindOfClass:NSString.class] ? indexFile[@"path"] : nil;
         if (![ModpackUtils isSafeRelativePath:relativePath]) {
@@ -320,7 +318,8 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
     for (id candidate in indexFiles) {
         if ([candidate isKindOfClass:NSDictionary.class]) {
             NSDictionary *environment = [candidate[@"env"] isKindOfClass:NSDictionary.class] ? candidate[@"env"] : @{};
-            if ([environment[@"client"] isEqualToString:@"unsupported"]) {
+            NSString *clientEnvironment = [environment[@"client"] isKindOfClass:NSString.class] ? environment[@"client"] : @"required";
+            if ([clientEnvironment isEqualToString:@"unsupported"]) {
                 downloader.progress.completedUnitCount += 1;
             }
         }
