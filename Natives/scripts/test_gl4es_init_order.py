@@ -35,10 +35,14 @@ create_body = function_body("void* pojavCreateContext(basic_render_window_t* con
 assert create_body.index("pojavInitOpenGL() != 0") < create_body.index("g_openGLInitialized = YES")
 assert "pthread_mutex_lock(&g_openGLInitMutex)" in create_body
 assert "return NULL" in create_body
+assert "g_lastGLContext = context;" in create_body
 
 terminate_body = function_body("void pojavTerminate()")
 assert "g_openGLInitialized = NO;" in terminate_body
 assert "g_gl4esInitialized = false;" in terminate_body
+assert "br_make_current(g_lastGLContext)" in terminate_body
+assert terminate_body.index("br_make_current(g_lastGLContext)") < terminate_body.index("g_gl4esClose()")
+assert terminate_body.index("br_terminate()") < terminate_body.index("g_lastGLContext = NULL;")
 assert "g_gl4esClose()" in terminate_body
 assert terminate_body.index("g_gl4esClose()") < terminate_body.index("br_terminate()")
 assert "close_gl4es" in init_open_body
