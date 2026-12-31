@@ -77,6 +77,10 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (BOOL)persistPendingInstallPlan;
 - (void)clearPendingInstallPlan;
 - (void)restorePendingInstallPlanIfNeeded;
+- (BOOL)persistPendingSingleDownloadState:(NSDictionary *)state;
+- (void)clearPendingSingleDownloadState;
+- (void)restorePendingSingleDownloadIfNeeded;
+- (void)startSingleContentDownload:(NSDictionary *)file project:(NSDictionary *)project targetPath:(NSString *)targetPath gameDirectory:(NSString *)gameDirectory identifier:(NSString *)identifier resuming:(BOOL)resuming;
 @end
 
 @implementation LauncherContentLibraryViewController
