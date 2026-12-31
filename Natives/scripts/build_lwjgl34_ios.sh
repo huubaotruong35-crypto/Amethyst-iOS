@@ -13,9 +13,12 @@ SDL_URL="https://github.com/FlameLaunchers/FlameLauncher-SDL3/releases/download/
 SDL_SHA256="0d854eb04f3e9e027c93c7ddc4d8c3f3424c1d6408a05d4aaaf33d41f86e5a82"
 LWJGL_URL="https://github.com/FlameLaunchers/FlameLauncher-SDL3/releases/download/lwjgl-v3.4.3-1/lwjgl-ios-arm64.zip"
 LWJGL_SHA256="817f4abbcf3385720b7de07eab25377ac9af832ec8266ec02e73843359660224"
+MOLTENVK_VERSION="1.4.2"
+MOLTENVK_URL="https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-ios.tar"
+MOLTENVK_SHA256="b5d947b1660e6e9fed40b9cd2387e160aaab9e80b775c0cef7e14059405178c1"
 MAVEN_BASE="https://repo.maven.apache.org/maven2/org/lwjgl"
 
-for tool in curl shasum unzip lipo otool make python3; do
+for tool in curl shasum unzip lipo otool make python3 tar; do
     command -v "$tool" >/dev/null 2>&1 || { echo "Missing required build tool: $tool" >&2; exit 1; }
 done
 test -x "$BOOTJDK/javac" || { echo "Missing javac: $BOOTJDK/javac" >&2; exit 1; }
@@ -37,6 +40,20 @@ download_sha256() {
 echo "[LWJGL34] Downloading SDL $SDL_VERSION iOS arm64"
 download_sha256 "$SDL_URL" "$SDL_SHA256" "$TMP/libSDL3.dylib"
 cp "$TMP/libSDL3.dylib" "$OUTPUT/Frameworks341/libSDL3.dylib"
+
+# Minecraft 26.3+ uses Vulkan through SDL3. Bundle the official dynamic iOS
+# MoltenVK framework (not the macOS build and not an Android Vulkan driver).
+echo "[LWJGL34] Downloading MoltenVK $MOLTENVK_VERSION iOS framework"
+download_sha256 "$MOLTENVK_URL" "$MOLTENVK_SHA256" "$TMP/MoltenVK-ios.tar"
+tar -xf "$TMP/MoltenVK-ios.tar" -C "$TMP"
+MOLTENVK_FRAMEWORK="$TMP/MoltenVK/MoltenVK/dynamic/MoltenVK.xcframework/ios-arm64/MoltenVK.framework"
+test -s "$MOLTENVK_FRAMEWORK/MoltenVK" || {
+    echo "MoltenVK $MOLTENVK_VERSION iOS arm64 dynamic framework is missing from the release archive." >&2
+    exit 1
+}
+cp -R "$MOLTENVK_FRAMEWORK" "$OUTPUT/Frameworks341/MoltenVK.framework"
+lipo "$OUTPUT/Frameworks341/MoltenVK.framework/MoltenVK" -verify_arch arm64 >/dev/null
+otool -L "$OUTPUT/Frameworks341/MoltenVK.framework/MoltenVK" > "$TMP/moltenvk-linkage.txt"
 
 echo "[LWJGL34] Downloading LWJGL $LWJGL_VERSION iOS arm64 natives"
 download_sha256 "$LWJGL_URL" "$LWJGL_SHA256" "$TMP/lwjgl-ios-arm64.zip"
@@ -192,7 +209,9 @@ cat > "$OUTPUT/manifest.json" <<EOF
   "formatVersion": 1,
   "lwjglVersion": "$LWJGL_VERSION",
   "sdlVersion": "$SDL_VERSION",
+  "moltenVKVersion": "$MOLTENVK_VERSION",
   "sdlLibrary": "Frameworks341/libSDL3.dylib",
+  "vulkanLibrary": "Frameworks341/MoltenVK.framework/MoltenVK",
   "javaLibrary": "libs341/lwjgl.jar",
   "nativeLibraries": [
     "libSDL3.dylib",
@@ -203,7 +222,8 @@ cat > "$OUTPUT/manifest.json" <<EOF
   ],
   "nativeSha256": {
     "libSDL3-ios-arm64.dylib": "$SDL_SHA256",
-    "lwjgl-ios-arm64.zip": "$LWJGL_SHA256"
+    "lwjgl-ios-arm64.zip": "$LWJGL_SHA256",
+    "MoltenVK-ios.tar": "$MOLTENVK_SHA256"
   }
 }
 EOF
