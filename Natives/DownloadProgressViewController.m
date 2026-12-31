@@ -8,6 +8,7 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 
 @interface DownloadProgressViewController ()
 @property NSInteger fileListCount;
+@property(nonatomic, assign) BOOL observingTotalProgress;
 @end
 
 @implementation DownloadProgressViewController
@@ -32,17 +33,25 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    
-[self.task.textProgress addObserver:self
-        forKeyPath:@"fractionCompleted"
-        options:NSKeyValueObservingOptionInitial
-        context:TotalProgressObserverContext];
+    if (!self.observingTotalProgress && self.task.textProgress != nil) {
+        [self.task.textProgress addObserver:self
+                                 forKeyPath:@"fractionCompleted"
+                                    options:NSKeyValueObservingOptionInitial
+                                    context:TotalProgressObserverContext];
+        self.observingTotalProgress = YES;
+    }
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
-    
-[self.task.textProgress removeObserver:self forKeyPath:@"fractionCompleted"];
+    if (self.observingTotalProgress && self.task.textProgress != nil) {
+        @try {
+            [self.task.textProgress removeObserver:self forKeyPath:@"fractionCompleted" context:TotalProgressObserverContext];
+        } @catch (NSException *exception) {
+            NSLog(@"[ZLauncher] Download progress observer cleanup: %@", exception.reason);
+        }
+        self.observingTotalProgress = NO;
+    }
 }
 
 - (void)actionCancel {
