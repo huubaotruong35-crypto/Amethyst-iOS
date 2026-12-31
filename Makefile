@@ -308,7 +308,7 @@ jre: native
 dep_mg:
 	echo '[Amethyst v$(VERSION)] dep_mg - start'
 	mkdir -p $(WORKINGDIR)/mobileglues
-	python3 "$(SOURCEDIR)/Natives/scripts/patch_mobileglues_ios_config.py" "$(SOURCEDIR)/Natives/external/MobileGlues/src/main/cpp/config/settings.cpp"
+	python3 "$(SOURCEDIR)/Natives/scripts/patch_mobileglues_ios_config.py" "$(SOURCEDIR)/Natives/external/MobileGlues/MobileGlues-cpp/config/settings.cpp"
 	cd $(WORKINGDIR)/mobileglues && cmake \
 		-DMACOS="1" \
 		-DCMAKE_CROSSCOMPILING=true \
@@ -318,7 +318,7 @@ dep_mg:
 		-DCMAKE_OSX_ARCHITECTURES=arm64 \
 		-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
 		-DCMAKE_C_FLAGS="-arch arm64" \
-		$(SOURCEDIR)/Natives/external/MobileGlues/src/main/cpp/
+		$(SOURCEDIR)/Natives/external/MobileGlues/MobileGlues-cpp/
 
 	cmake --build $(WORKINGDIR)/mobileglues --config RelWithDebInfo -j$(JOBS) --target mobileglues
 	cp $(WORKINGDIR)/mobileglues/libmobileglues.dylib $(WORKINGDIR)/libmobileglues.dylib
