@@ -52,6 +52,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 @property(nonatomic) BOOL showingInstalledContent;
 @property(nonatomic) NSUInteger searchGeneration;
 @property(nonatomic) BOOL isLoading;
+@property(nonatomic) BOOL isQuickPreparing;
 @property(nonatomic) BOOL cancelledByUser;
 @property(nonatomic, copy) NSString *projectType;
 @property(nonatomic, copy) NSArray<NSDictionary *> *pendingInstallPlan;
@@ -64,6 +65,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (void)reloadFavoriteProjects;
 - (void)refreshFavoriteProjectMetadataIfNeeded;
 - (void)toggleFavoriteFromCell:(UIButton *)sender;
+- (void)quickDownloadFromCell:(UIButton *)sender;
 - (void)openSortOptions:(id)sender;
 - (BOOL)isModrinthVersion:(NSDictionary *)candidate compatibleWithGameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders;
 - (NSDictionary *)primaryFileForModrinthVersion:(NSDictionary *)version;
@@ -810,15 +812,34 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [cell.imageView setImageWithURL:[NSURL URLWithString:item[@"imageUrl"] ?: @""]
                    placeholderImage:placeholder];
 
-    UIButton *favoriteButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    favoriteButton.frame = CGRectMake(0, 0, 38, 38);
-    favoriteButton.tag = indexPath.row;
     BOOL favorited = [self isFavoriteProjectID:item[@"id"]];
+    UIButton *favoriteButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    favoriteButton.frame = CGRectMake(0, 0, 36, 38);
+    favoriteButton.tag = indexPath.row;
     [favoriteButton setImage:[UIImage systemImageNamed:favorited ? @"star.fill" : @"star"] forState:UIControlStateNormal];
     favoriteButton.tintColor = favorited ? UIColor.systemYellowColor : UIColor.secondaryLabelColor;
     favoriteButton.accessibilityLabel = favorited ? @"Remove from favorites" : @"Add to favorites";
     [favoriteButton addTarget:self action:@selector(toggleFavoriteFromCell:) forControlEvents:UIControlEventTouchUpInside];
-    cell.accessoryView = favoriteButton;
+
+    BOOL canQuickDownload = !self.showingFavorites &&
+        ![self.projectType isEqualToString:@"modpack"] &&
+        ![item[@"isUnavailable"] boolValue];
+    if (canQuickDownload) {
+        UIView *actions = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 78, 38)];
+        UIButton *quickButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        quickButton.frame = CGRectMake(40, 0, 36, 38);
+        quickButton.tag = indexPath.row;
+        [quickButton setImage:[UIImage systemImageNamed:@"bolt.down"] forState:UIControlStateNormal];
+        quickButton.tintColor = self.isQuickPreparing ? UIColor.tertiaryLabelColor : self.view.tintColor;
+        quickButton.enabled = !self.isQuickPreparing && !self.installingDependencyPlan && self.activeDownloadTask == nil;
+        quickButton.accessibilityLabel = @"Quick download newest compatible version";
+        [quickButton addTarget:self action:@selector(quickDownloadFromCell:) forControlEvents:UIControlEventTouchUpInside];
+        [actions addSubview:favoriteButton];
+        [actions addSubview:quickButton];
+        cell.accessoryView = actions;
+    } else {
+        cell.accessoryView = favoriteButton;
+    }
 
     if (!self.showingFavorites && self.results.count >= 3 && indexPath.row >= self.results.count - 3 &&
         !self.modrinth.reachedLastPage && !self.isLoading) {
@@ -831,6 +852,109 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     if (sender.tag < 0 || sender.tag >= self.results.count) return;
     NSDictionary *item = self.results[sender.tag];
     [self toggleFavoriteProject:item];
+}
+
+- (void)quickDownloadFromCell:(UIButton *)sender {
+    if (sender.tag < 0 || sender.tag >= self.results.count) return;
+    if (self.isQuickPreparing || self.isLoading || self.installingDependencyPlan ||
+        self.activeDownloadTask != nil || self.downloadAlert != nil) {
+        [self showError:@"Finish the current search or download before starting another quick install."];
+        return;
+    }
+
+    NSString *gameVersion = self.gameVersionFilter;
+    NSString *loader = self.loaderFilter;
+    NSString *projectType = self.projectType ?: @"mod";
+    if (gameVersion.length == 0) {
+        [self showError:@"Choose a Minecraft version filter first. Quick Download only installs a version explicitly compatible with that game version."];
+        return;
+    }
+    if ([projectType isEqualToString:@"mod"] && loader.length == 0) {
+        [self showError:@"Choose a mod loader filter first so Quick Download cannot pick a mod for the wrong loader."];
+        return;
+    }
+
+    NSMutableDictionary *sourceProject = [self.results[sender.tag] mutableCopy];
+    if ([sourceProject[@"isUnavailable"] boolValue]) return;
+    NSString *projectID = [sourceProject[@"id"] isKindOfClass:NSString.class] ? sourceProject[@"id"] : @"";
+    if (projectID.length == 0) {
+        [self showError:@"This Modrinth result has no valid project ID."];
+        return;
+    }
+
+    self.isQuickPreparing = YES;
+    self.navigationItem.prompt = @"Finding the newest compatible version…";
+    [self.tableView reloadData];
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        LauncherContentLibraryViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        ModrinthAPI *api = [ModrinthAPI new];
+        NSMutableDictionary *project = [sourceProject mutableCopy];
+        NSDictionary *remoteDetails = [api getEndpoint:[NSString stringWithFormat:@"project/%@", projectID] params:nil];
+        NSError *detailsError = api.lastError;
+        [api loadDetailsOfMod:project];
+        NSError *versionsError = api.lastError;
+        NSArray<NSDictionary *> *versions = [project[@"versionDetails"] isKindOfClass:NSArray.class]
+            ? project[@"versionDetails"] : @[];
+
+        NSDictionary *selectedVersion = nil;
+        NSDictionary *selectedFile = nil;
+        NSString *requiredExtension = [projectType isEqualToString:@"mod"] ? @"jar" : @"zip";
+        NSArray<NSString *> *requiredLoaders = loader.length > 0 ? @[loader] : @[];
+        for (NSDictionary *candidate in versions) {
+            if (![strongSelf isModrinthVersion:candidate
+                     compatibleWithGameVersions:@[gameVersion]
+                                         loaders:requiredLoaders]) {
+                continue;
+            }
+            NSDictionary *file = [strongSelf primaryFileForModrinthVersion:candidate];
+            NSString *filename = [file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"";
+            if (![file isKindOfClass:NSDictionary.class] ||
+                ![filename.pathExtension.lowercaseString isEqualToString:requiredExtension]) {
+                continue;
+            }
+
+            if (!selectedVersion) {
+                selectedVersion = candidate;
+                selectedFile = file;
+                continue;
+            }
+            NSString *candidateDate = [candidate[@"date_published"] isKindOfClass:NSString.class] ? candidate[@"date_published"] : @"";
+            NSString *selectedDate = [selectedVersion[@"date_published"] isKindOfClass:NSString.class] ? selectedVersion[@"date_published"] : @"";
+            if ([candidateDate compare:selectedDate options:NSLiteralSearch] == NSOrderedDescending) {
+                selectedVersion = candidate;
+                selectedFile = file;
+            }
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherContentLibraryViewController *owner = weakSelf;
+            if (!owner) return;
+            owner.isQuickPreparing = NO;
+            owner.navigationItem.prompt = nil;
+            [owner.tableView reloadData];
+            if (owner.viewIfLoaded.window == nil) return;
+
+            if (!selectedVersion || !selectedFile) {
+                NSString *message = versionsError.localizedDescription ?: detailsError.localizedDescription;
+                [owner showError:message.length > 0 ? message :
+                    [NSString stringWithFormat:@"No %@ version matched Minecraft %@%@. Change the version or loader filter and try again.",
+                        requiredExtension.uppercaseString, gameVersion,
+                        loader.length > 0 ? [@" / " stringByAppendingString:loader] : @""]];
+                return;
+            }
+
+            if ([remoteDetails isKindOfClass:NSDictionary.class]) {
+                project[@"projectDetails"] = remoteDetails;
+                project[@"projectDetailsLoaded"] = @YES;
+            }
+            project[@"versionDetailsLoaded"] = @YES;
+            [owner confirmInstallFile:selectedFile project:project version:selectedVersion];
+        });
+    });
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
