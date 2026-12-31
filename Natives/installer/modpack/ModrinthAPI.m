@@ -333,7 +333,7 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
                                                                 altName:item[@"path"]
                                                                  toPath:item[@"destination"]];
         if (task) {
-            [downloader.fileList addObject:item[@"path"]];
+            // createDownloadTask registers both the NSProgress child and its display row.
             [task resume];
         } else if (!downloader.progress.cancelled) {
             downloader.progress.completedUnitCount++;
