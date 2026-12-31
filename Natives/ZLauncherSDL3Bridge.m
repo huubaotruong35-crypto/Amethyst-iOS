@@ -9,6 +9,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <string.h>
 
 typedef struct {
@@ -71,6 +72,16 @@ _Static_assert(sizeof(ZLSDLMouseMotionEvent) == 48, "SDL3 mouse-motion ABI misma
 _Static_assert(sizeof(ZLSDLMouseButtonEvent) == 40, "SDL3 mouse-button ABI mismatch");
 _Static_assert(sizeof(ZLSDLMouseWheelEvent) == 56, "SDL3 mouse-wheel ABI mismatch");
 _Static_assert(sizeof(ZLSDLEvent) == 128, "SDL3 event union ABI mismatch");
+_Static_assert(offsetof(ZLSDLKeyboardEvent, scancode) == 24, "SDL3 keyboard scancode offset mismatch");
+_Static_assert(offsetof(ZLSDLKeyboardEvent, down) == 36, "SDL3 keyboard down offset mismatch");
+_Static_assert(offsetof(ZLSDLTextInputEvent, text) == 24, "SDL3 text pointer offset mismatch");
+_Static_assert(offsetof(ZLSDLMouseMotionEvent, state) == 24, "SDL3 motion state offset mismatch");
+_Static_assert(offsetof(ZLSDLMouseMotionEvent, x) == 28, "SDL3 motion x offset mismatch");
+_Static_assert(offsetof(ZLSDLMouseButtonEvent, button) == 24, "SDL3 button offset mismatch");
+_Static_assert(offsetof(ZLSDLMouseButtonEvent, down) == 25, "SDL3 button-down offset mismatch");
+_Static_assert(offsetof(ZLSDLMouseButtonEvent, x) == 28, "SDL3 button x offset mismatch");
+_Static_assert(offsetof(ZLSDLMouseWheelEvent, x) == 24, "SDL3 wheel x offset mismatch");
+_Static_assert(offsetof(ZLSDLMouseWheelEvent, integer_x) == 44, "SDL3 wheel integer offset mismatch");
 
 enum {
     ZLSDL_EVENT_KEY_DOWN = 0x300,
