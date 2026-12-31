@@ -105,18 +105,29 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Refresh saved Modrinth project metadata from the API and mark projects returning HTTP 404 as unavailable without deleting the user's favorite.
 - [ ] Add multi-platform favorites and on-device regression tests.
 
+### Installation management
+- [x] Create a fresh vanilla installation with a dedicated game-data folder.
+- [x] Edit and rename profiles, choose the active installation, and duplicate an installation with player data copied into a new folder.
+- [x] Export an installation's game-data folder through the iOS document picker.
+- [x] Remove an installation while keeping its data, or explicitly delete isolated data after canonical-path and shared-folder checks.
+- [x] Show the selected Minecraft version, game-data isolation state, Java selection, and renderer in the installation list.
+- [ ] Complete version and loader installation per profile, with separate version metadata and libraries where practical. Current profiles still share the launcher-wide version/library/asset store.
+- [ ] Add installation backup/restore and device-tested migration of older profile folders.
+
 ### World manager metadata
 - [x] Read compressed Minecraft `level.dat` NBT with bounded gzip decompression to display the stored world name and last-played time.
 - [x] Sort world saves by last played while falling back to the folder modification time for unsupported legacy metadata.
+- [x] Validate imported world folders before copying, reject symbolic links and path escapes, enforce file-count/size bounds, and recheck copied world metadata.
 
 ## Remaining parity work
 
-1. **Installation manager:** create, rename, duplicate, select, and remove isolated instances; select game version and loader; isolate mods, configs, saves, resource packs, and shader packs per instance.
-2. **Installed content manager:** inspect installed files, toggle mods/packs safely, delete with confirmation, and detect duplicate/conflicting filenames.
-3. **File manager:** browse the selected game directory and import/export through iOS document picker.
-4. **Mod loaders:** validate and improve Forge, Fabric, Quilt, NeoForge, and OptiFine installation paths across historical and current Minecraft versions.
-5. **Logs and recovery:** log viewer, clearer download errors, retry/resume where supported, and recovery from interrupted installation.
-6. **Visual parity:** continue porting Zalith's user-facing flows into UIKit while keeping iOS conventions and accessibility.
+1. **Installation depth:** per-profile version metadata and loader installation, backup/restore, migration, and tests proving that saves/mods/configs/resource packs remain isolated. The launcher-wide Minecraft versions, libraries, and assets are still shared.
+2. **Modpack installer:** stronger loader dependency automation (especially Forge/NeoForge), mirror fallback for Modrinth files, richer install summaries, conflict handling, and transactional rollback if a pack fails halfway through.
+3. **Download queue:** a persistent queue spanning versions, runtimes and modpacks, with per-item pause/cancel/retry, clear error detail, and safe recovery after app termination. The existing progress controller is not yet a full queue.
+4. **File and world tools:** multi-select copy/move, trash/undo, robust backup/restore, and regression tests for large archives and save folders.
+5. **Diagnostics:** searchable game/launcher logs, crash report summaries, environment diagnostics, and actionable compatibility checks before launch.
+6. **Platform and UI polish:** original Z Launcher icon/launch branding, responsive iPhone/iPad screens, accessibility/localization, and renderer compatibility guidance.
+7. **Validation:** real iPhone tests for Microsoft sign-in/refresh/offline use, Java 8/17/21/25, renderers, vanilla and snapshot versions, loader combinations, modpacks, worlds, servers, and controls.
 
 ## Build and validation requirements
 
