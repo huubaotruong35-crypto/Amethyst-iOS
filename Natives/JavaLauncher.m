@@ -17,6 +17,7 @@
 #import "MinecraftOptionUtils.h"
 #import "PLLogOutputView.h"
 #import "PLProfiles.h"
+#import "ZLauncherGameDataUtils.h"
 
 #define fm NSFileManager.defaultManager
 
@@ -173,11 +174,20 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         NSString *renderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
         NSLog(@"[JavaLauncher] RENDERER is set to %@\n", renderer);
         setenv("RENDERER", renderer.UTF8String, 1);
-        // Setup gameDir
-        gameDir = [NSString stringWithFormat:@"%s/instances/%@/%@",
-            getenv("AME_HOME"), getPrefObject(@"general.game_directory"),
-            [PLProfiles resolveKeyForCurrentProfile:@"gameDir"]]
-            .stringByStandardizingPath;
+        // Resolve and validate the profile's game-data path using the same
+        // canonical containment checks as the file, world, and server managers.
+        NSError *gameDirectoryError = nil;
+        NSDictionary *selectedProfile = PLProfiles.current.selectedProfile;
+        gameDir = [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile
+                                                                 error:&gameDirectoryError];
+        if (gameDir.length == 0) {
+            NSLog(@"[JavaLauncher] Refusing to launch with an invalid installation path: %@",
+                  gameDirectoryError.localizedDescription ?: @"missing selected profile");
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Error", nil),
+                       gameDirectoryError.localizedDescription ?: @"The selected installation folder is invalid.");
+            return 1;
+        }
     } else {
         defaultJRETag = @"execute_jar";
         gameDir = @(getenv("GAME_DIR"));
