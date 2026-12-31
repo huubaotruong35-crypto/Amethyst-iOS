@@ -562,11 +562,11 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
         return;
     }
 
-    NSError *error = nil;
-    NSString *sourceDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:source error:&error];
+    NSError *pathError = nil;
+    NSString *sourceDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:source error:&pathError];
     NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
     if (sourceDirectory.length == 0 || instancesBase.length == 0) {
-        [self showProfileOperationError:error.localizedDescription ?: @"The installation game-data directory is unavailable."];
+        [self showProfileOperationError:pathError.localizedDescription ?: @"The installation game-data directory is unavailable."];
         return;
     }
 
@@ -582,55 +582,69 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
         return;
     }
 
-    if (![NSFileManager.defaultManager createDirectoryAtPath:stagingDirectory
-                                 withIntermediateDirectories:NO
-                                                  attributes:nil
-                                                       error:&error]) {
-        [self showProfileOperationError:error.localizedDescription ?: @"Unable to create a temporary installation folder."];
-        return;
-    }
-
-    // Copy mutable player data only. Version manifests, libraries, and assets remain shared.
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Duplicating installation"
+                                                                       message:@"Checking saves, mods, configs and other player data, then copying them into a new isolated folder…"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:progress animated:YES completion:nil];
     NSArray<NSString *> *items = @[@"saves", @"mods", @"config", @"resourcepacks", @"shaderpacks", @"screenshots",
                                    @"server-resource-packs", @"options.txt", @"servers.dat", @"servers.dat_old", @"optionsof.txt"];
-    for (NSString *item in items) {
-        NSString *sourcePath = [sourceDirectory stringByAppendingPathComponent:item];
-        BOOL itemExists = [NSFileManager.defaultManager fileExistsAtPath:sourcePath];
-        if (!itemExists) continue;
-        if (![ZLauncherGameDataUtils isPath:sourcePath insideDirectory:sourceDirectory] ||
-            ![self validateProfileCopyTreeAtPath:sourcePath error:&error]) {
-            if (!error) error = [NSError errorWithDomain:@"ZLauncherProfiles" code:9
-                userInfo:@{NSLocalizedDescriptionKey:@"A game-data item failed isolation checks."}];
-            break;
-        }
-        NSString *targetPath = [stagingDirectory stringByAppendingPathComponent:item];
-        if (![ZLauncherGameDataUtils isPath:targetPath insideDirectory:stagingDirectory] ||
-            ![NSFileManager.defaultManager copyItemAtPath:sourcePath toPath:targetPath error:&error]) {
-            break;
-        }
-    }
 
-    if (!error && [NSFileManager.defaultManager fileExistsAtPath:destinationDirectory]) {
-        error = [NSError errorWithDomain:@"ZLauncherProfiles" code:10
-            userInfo:@{NSLocalizedDescriptionKey:@"The destination installation folder appeared during the copy. It was preserved."}];
-    }
-    if (!error && ![NSFileManager.defaultManager moveItemAtPath:stagingDirectory toPath:destinationDirectory error:&error]) {
-        // The existing installation remains untouched.
-    }
-    if (error) {
-        [NSFileManager.defaultManager removeItemAtPath:stagingDirectory error:nil];
-        [self showProfileOperationError:error.localizedDescription ?: @"Unable to copy the installation data."];
-        return;
-    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSError *error = nil;
+        BOOL success = [manager createDirectoryAtPath:stagingDirectory
+                          withIntermediateDirectories:NO
+                                           attributes:nil
+                                                error:&error];
 
-    NSMutableDictionary *copy = [source mutableCopy];
-    copy[@"name"] = newName;
-    copy[@"gameDir"] = relativeDirectory;
-    PLProfiles.current.profiles[newName] = copy;
-    PLProfiles.current.selectedProfileName = newName;
-    [PLProfiles.current save];
-    [self.tableView reloadData];
-    [(LauncherNavigationController *)self.navigationController performSelector:@selector(reloadProfileList)];
+        // Copy mutable player data only. Version manifests, libraries, and assets stay shared.
+        for (NSString *item in items) {
+            if (!success || error) break;
+            NSString *sourcePath = [sourceDirectory stringByAppendingPathComponent:item];
+            if (![manager fileExistsAtPath:sourcePath]) continue;
+            if (![ZLauncherGameDataUtils isPath:sourcePath insideDirectory:sourceDirectory] ||
+                ![self validateProfileCopyTreeAtPath:sourcePath error:&error]) {
+                if (!error) error = [NSError errorWithDomain:@"ZLauncherProfiles" code:9
+                    userInfo:@{NSLocalizedDescriptionKey:@"A game-data item failed isolation checks."}];
+                success = NO;
+                break;
+            }
+
+            NSString *targetPath = [stagingDirectory stringByAppendingPathComponent:item];
+            if (![ZLauncherGameDataUtils isPath:targetPath insideDirectory:stagingDirectory] ||
+                ![manager copyItemAtPath:sourcePath toPath:targetPath error:&error]) {
+                success = NO;
+                break;
+            }
+        }
+
+        if (success && [manager fileExistsAtPath:destinationDirectory]) {
+            error = [NSError errorWithDomain:@"ZLauncherProfiles" code:10
+                userInfo:@{NSLocalizedDescriptionKey:@"The destination installation folder appeared during the copy. It was preserved."}];
+            success = NO;
+        }
+        if (success && ![manager moveItemAtPath:stagingDirectory toPath:destinationDirectory error:&error]) {
+            success = NO;
+        }
+        if (!success) [manager removeItemAtPath:stagingDirectory error:nil];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [progress dismissViewControllerAnimated:YES completion:^{
+                if (!success || error) {
+                    [self showProfileOperationError:error.localizedDescription ?: @"Unable to copy the installation data."];
+                    return;
+                }
+                NSMutableDictionary *copy = [source mutableCopy];
+                copy[@"name"] = newName;
+                copy[@"gameDir"] = relativeDirectory;
+                PLProfiles.current.profiles[newName] = copy;
+                PLProfiles.current.selectedProfileName = newName;
+                [PLProfiles.current save];
+                [self.tableView reloadData];
+                [(LauncherNavigationController *)self.navigationController performSelector:@selector(reloadProfileList)];
+            }];
+        });
+    });
 }
 
 - (void)showProfileOperationError:(NSString *)message {
