@@ -295,61 +295,70 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                     @"default": @30, @"min": @0, @"max": @256
                 },
                 @{
-                    @"key": @"multidrawOrder", @"title": @"Global MultiDraw order", @"type": @"choice",
-                    @"default": @"",
+                    @"key": @"multidrawOrder", @"title": @"Global MultiDraw priority", @"type": @"orderedChoice",
+                    @"defaultOrder": @[@"native", @"multiindirect", @"multibasevertex", @"multiarrays", @"indirect", @"basevertex", @"unroll", @"compute"],
                     @"choices": @[
-                        @{@"title": @"Automatic (upstream default)", @"value": @""},
-                        @{@"title": @"Prefer native and batched paths", @"value": @"native,multiindirect,multibasevertex,multiarrays,indirect,basevertex,unroll,compute"},
-                        @{@"title": @"Prefer indirect paths", @"value": @"multiindirect,indirect,native,multibasevertex,multiarrays,basevertex,unroll,compute"},
-                        @{@"title": @"Prefer compatibility loops", @"value": @"unroll,indirect,basevertex,native,multiarrays,multiindirect,multibasevertex,compute"}
+                        @{@ "title": @"Native / upstream automatic", @"value": @"native", @"detail": @"Use MobileGlues' native strategy for each GL entry point."},
+                        @{@ "title": @"MultiDrawIndirect", @"value": @"multiindirect"},
+                        @{@ "title": @"MultiBaseVertex", @"value": @"multibasevertex"},
+                        @{@ "title": @"MultiDrawArrays", @"value": @"multiarrays"},
+                        @{@ "title": @"Indirect", @"value": @"indirect"},
+                        @{@ "title": @"BaseVertex", @"value": @"basevertex"},
+                        @{@ "title": @"Unrolled compatibility draws", @"value": @"unroll"},
+                        @{@ "title": @"Compute-shader fusion", @"value": @"compute"}
                     ]
                 },
                 @{
-                    @"key": @"multidrawOrderArrays", @"title": @"glMultiDrawArrays order", @"type": @"choice",
-                    @"default": @"",
+                    @"key": @"multidrawOrderArrays", @"title": @"glMultiDrawArrays priority", @"type": @"orderedChoice",
+                    @"defaultOrder": @[@"multiarrays", @"multiindirect", @"unroll"],
+                    @"inheritFrom": @"multidrawOrder", @"nativeValue": @"multiarrays",
                     @"choices": @[
-                        @{@"title": @"Inherit global order", @"value": @""},
-                        @{@"title": @"Prefer native MultiDrawArrays", @"value": @"multiarrays,multiindirect,unroll"},
-                        @{@"title": @"Prefer MultiDrawIndirect", @"value": @"multiindirect,multiarrays,unroll"},
-                        @{@"title": @"Prefer unrolled draws", @"value": @"unroll,multiindirect,multiarrays"}
+                        @{@ "title": @"MultiDrawArrays", @"value": @"multiarrays"},
+                        @{@ "title": @"MultiDrawIndirect", @"value": @"multiindirect"},
+                        @{@ "title": @"Unrolled compatibility draws", @"value": @"unroll"}
                     ]
                 },
                 @{
-                    @"key": @"multidrawOrderElements", @"title": @"glMultiDrawElements order", @"type": @"choice",
-                    @"default": @"",
+                    @"key": @"multidrawOrderElements", @"title": @"glMultiDrawElements priority", @"type": @"orderedChoice",
+                    @"defaultOrder": @[@"multiarrays", @"multiindirect", @"multibasevertex", @"indirect", @"unroll"],
+                    @"inheritFrom": @"multidrawOrder", @"nativeValue": @"multiarrays",
                     @"choices": @[
-                        @{@"title": @"Inherit global order", @"value": @""},
-                        @{@"title": @"Prefer native MultiDrawElements", @"value": @"multiarrays,multiindirect,multibasevertex,indirect,unroll"},
-                        @{@"title": @"Prefer indirect paths", @"value": @"indirect,multiindirect,multiarrays,multibasevertex,unroll"},
-                        @{@"title": @"Prefer unrolled draws", @"value": @"unroll,indirect,multiarrays,multiindirect,multibasevertex"}
+                        @{@ "title": @"MultiDrawElements", @"value": @"multiarrays"},
+                        @{@ "title": @"MultiDrawIndirect", @"value": @"multiindirect"},
+                        @{@ "title": @"MultiBaseVertex", @"value": @"multibasevertex"},
+                        @{@ "title": @"Indirect", @"value": @"indirect"},
+                        @{@ "title": @"Unrolled compatibility draws", @"value": @"unroll"}
                     ]
                 },
                 @{
-                    @"key": @"multidrawOrderElementsBaseVertex", @"title": @"glMultiDrawElementsBaseVertex order", @"type": @"choice",
-                    @"default": @"",
+                    @"key": @"multidrawOrderElementsBaseVertex", @"title": @"glMultiDrawElementsBaseVertex priority", @"type": @"orderedChoice",
+                    @"defaultOrder": @[@"multibasevertex", @"multiindirect", @"indirect", @"basevertex", @"unroll", @"compute"],
+                    @"inheritFrom": @"multidrawOrder", @"nativeValue": @"multibasevertex",
                     @"choices": @[
-                        @{@"title": @"Inherit global order", @"value": @""},
-                        @{@"title": @"Prefer native base-vertex batching", @"value": @"multibasevertex,multiindirect,indirect,basevertex,unroll,compute"},
-                        @{@"title": @"Prefer single base-vertex draws", @"value": @"basevertex,multibasevertex,indirect,multiindirect,unroll,compute"},
-                        @{@"title": @"Prefer compatibility loops", @"value": @"unroll,indirect,basevertex,multiindirect,multibasevertex,compute"}
+                        @{@ "title": @"MultiBaseVertex", @"value": @"multibasevertex"},
+                        @{@ "title": @"MultiDrawIndirect", @"value": @"multiindirect"},
+                        @{@ "title": @"Indirect", @"value": @"indirect"},
+                        @{@ "title": @"BaseVertex", @"value": @"basevertex"},
+                        @{@ "title": @"Unrolled compatibility draws", @"value": @"unroll"},
+                        @{@ "title": @"Compute-shader fusion", @"value": @"compute"}
                     ]
                 },
                 @{
-                    @"key": @"multidrawOrderArraysIndirect", @"title": @"glMultiDrawArraysIndirect order", @"type": @"choice",
-                    @"default": @"",
+                    @"key": @"multidrawOrderArraysIndirect", @"title": @"glMultiDrawArraysIndirect priority", @"type": @"orderedChoice",
+                    @"defaultOrder": @[@"multiindirect", @"indirect"],
+                    @"inheritFrom": @"multidrawOrder", @"nativeValue": @"multiindirect",
                     @"choices": @[
-                        @{@"title": @"Inherit global order", @"value": @""},
-                        @{@"title": @"Prefer MultiDrawIndirect", @"value": @"multiindirect,indirect"},
-                        @{@"title": @"Prefer indirect fallback", @"value": @"indirect,multiindirect"}
+                        @{@ "title": @"MultiDrawIndirect", @"value": @"multiindirect"},
+                        @{@ "title": @"Indirect", @"value": @"indirect"}
                     ]
                 },
                 @{
-                    @"key": @"multidrawOrderElementsIndirect", @"title": @"glMultiDrawElementsIndirect order", @"type": @"choice",
-                    @"default": @"",
+                    @"key": @"multidrawOrderElementsIndirect", @"title": @"glMultiDrawElementsIndirect priority", @"type": @"orderedChoice",
+                    @"defaultOrder": @[@"multiindirect", @"indirect"],
+                    @"inheritFrom": @"multidrawOrder", @"nativeValue": @"multiindirect",
                     @"choices": @[
-                        @{@"title": @"Inherit global order", @"value": @""},
-                        @{@"title": @"Prefer MultiDrawIndirect", @"value": @"multiindirect,indirect"},
-                        @{@"title": @"Prefer indirect fallback", @"value": @"indirect,multiindirect"}
+                        @{@ "title": @"MultiDrawIndirect", @"value": @"multiindirect"},
+                        @{@ "title": @"Indirect", @"value": @"indirect"}
                     ]
                 },
                 @{
