@@ -45,7 +45,7 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
     @synchronized (self) {
         if (_session == nil) {
             NSURLSessionConfiguration *configuration =
-                [NSURLSessionConfiguration backgroundSessionConfigurationWithIdentifier:self.class.sessionIdentifier];
+                [NSURLSessionConfiguration backgroundSessionConfigurationWithIdentifier:[[self class] sessionIdentifier]];
             configuration.sessionSendsLaunchEvents = YES;
             configuration.discretionary = NO;
             configuration.waitsForConnectivity = YES;
@@ -330,9 +330,11 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
 
     NSDictionary *record = [self downloadRecordForIdentifier:identifier];
     if (error != nil) {
+        NSHTTPURLResponse *httpResponse = [task.response isKindOfClass:NSHTTPURLResponse.class]
+            ? (NSHTTPURLResponse *)task.response : nil;
         [self saveRecord:@{@"status":@"failed",
                            @"error":error.localizedDescription ?: @"The background transfer failed.",
-                           @"statusCode":@(task.response ? ((NSHTTPURLResponse *)task.response).statusCode : 0),
+                           @"statusCode":@(httpResponse.statusCode),
                            @"metadata":description[@"metadata"] ?: @{}} forIdentifier:identifier];
         record = [self downloadRecordForIdentifier:identifier];
     } else if (![record[@"status"] isEqualToString:@"completed"]) {
