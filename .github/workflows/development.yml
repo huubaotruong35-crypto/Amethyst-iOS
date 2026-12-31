@@ -46,8 +46,6 @@ jobs:
           command -v ldid
 
       - name: Verify Apple and Java toolchains
-        env:
-          SDKPATH: ${{ '' }}
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -62,18 +60,13 @@ jobs:
           test "$(uname -s)" = "Darwin"
           test "$(uname -m)" = "x86_64"
 
-      - name: Build iOS arm64 app and runtimes
-        env:
-          SDKPATH: ${{ '' }}
+      - name: Build iOS arm64 IPA, slimmed IPA and TrollStore variants
         run: |
           set -euo pipefail
+          export SLIMMED=1
           IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
           JOBS="$(sysctl -n hw.ncpu)"
-          gmake -j"$JOBS" payload PLATFORM=2 SDKPATH="$IOS_SDK" BOOTJDK="$JAVA_HOME/bin"
-          gmake dsym PLATFORM=2 SDKPATH="$IOS_SDK" BOOTJDK="$JAVA_HOME/bin"
-          gmake package PLATFORM=2 SDKPATH="$IOS_SDK" BOOTJDK="$JAVA_HOME/bin"
-          gmake dsym PLATFORM=2 SDKPATH="$IOS_SDK" BOOTJDK="$JAVA_HOME/bin" TROLLSTORE_JIT_ENT=1
-          gmake package PLATFORM=2 SDKPATH="$IOS_SDK" BOOTJDK="$JAVA_HOME/bin" TROLLSTORE_JIT_ENT=1
+          gmake -j"$JOBS" dsym package package-trollstore PLATFORM=2 SDKPATH="$IOS_SDK" BOOTJDK="$JAVA_HOME/bin" SLIMMED=1
 
       - name: Verify build outputs
         run: |
@@ -81,7 +74,10 @@ jobs:
           find artifacts -maxdepth 2 -type f -print
           test -n "$(find artifacts -maxdepth 1 -name '*.ipa' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name '*trollstore.tipa' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'org.angelauramc.amethyst.slimmed-*-ios.ipa' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'org.angelauramc.amethyst.slimmed-*-ios-trollstore.tipa' -print -quit)"
           test -d artifacts/AngelAuraAmethyst.dSYM
+          for archive in artifacts/*.ipa artifacts/*.tipa; do unzip -t "$archive"; done
 
       - name: Upload iOS build artifacts
         uses: actions/upload-artifact@v4
