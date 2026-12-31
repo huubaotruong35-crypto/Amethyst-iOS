@@ -323,7 +323,9 @@
     __weak LauncherRendererSettingsViewController *weakSelf = self;
     for (NSDictionary *choice in row[@"choices"]) {
         id optionValue = choice[@"value"];
-        UIAlertAction *action = [UIAlertAction actionWithTitle:choice[@"title"]
+        BOOL isSelected = [[self valueForRow:row] isEqual:optionValue];
+        NSString *choiceTitle = isSelected ? [@"✓ " stringByAppendingString:choice[@"title"]] : choice[@"title"];
+        UIAlertAction *action = [UIAlertAction actionWithTitle:choiceTitle
                                                          style:UIAlertActionStyleDefault
                                                        handler:^(UIAlertAction *selectedAction) {
             LauncherRendererSettingsViewController *strongSelf = weakSelf;
@@ -332,7 +334,6 @@
             if ([strongSelf saveConfiguration]) [strongSelf.tableView reloadRowsAtIndexPaths:@[indexPath]
                                                                               withRowAnimation:UITableViewRowAnimationNone];
         }];
-        if ([[self valueForRow:row] isEqual:optionValue]) action.checked = YES;
         [alert addAction:action];
     }
     [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
