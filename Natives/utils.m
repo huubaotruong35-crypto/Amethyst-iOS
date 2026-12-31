@@ -18,7 +18,7 @@ BOOL getEntitlementValue(NSString *key) {
     void *secTask = SecTaskCreateFromSelf(NULL);
     if (secTask == NULL) return NO;
 
-    CFTypeRef value = SecTaskCopyValueForEntitlement(secTask, (__bridge CFStringRef)key, NULL);
+    CFTypeRef value = SecTaskCopyValueForEntitlement(secTask, key, NULL);
     CFRelease(secTask);
     if (value == NULL) return NO;
 
@@ -248,7 +248,7 @@ BOOL DeviceHasTXMReal(void) {
         }
     }
     closedir(d);
-    if (txmPath[0] == '\\0') return NO;
+    if (txmPath[0] == 0) return NO;
     return access(txmPath, F_OK) == 0;
 }
 // Thin wrapper of DeviceHasJITFlags to respect overriden flag
