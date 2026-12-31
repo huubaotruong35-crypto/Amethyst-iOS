@@ -12,6 +12,7 @@
 @property(nonatomic) NSString *configurationDirectory;
 @property(nonatomic) NSString *configurationPath;
 @property(nonatomic) NSArray<NSDictionary *> *settingGroups;
+@property(nonatomic, copy) NSString *activeVersionID;
 @end
 
 @implementation LauncherRendererSettingsViewController
@@ -27,6 +28,45 @@
                                                        target:self
                                                        action:@selector(resetRendererSettings)];
 
+    NSDictionary *selectedProfile = PLProfiles.current.selectedProfile ?: @{};
+    NSString *profileVersion = [selectedProfile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? selectedProfile[@"lastVersionId"] : nil;
+    if ([profileVersion isEqualToString:@"latest-release"]) {
+        NSString *resolved = getPrefObject(@"internal.latest_version.release");
+        if (resolved.length > 0) profileVersion = resolved;
+    } else if ([profileVersion isEqualToString:@"latest-snapshot"]) {
+        NSString *resolved = getPrefObject(@"internal.latest_version.snapshot");
+        if (resolved.length > 0) profileVersion = resolved;
+    }
+    self.activeVersionID = profileVersion ?: @"";
+
+    NSArray<NSString *> *rendererKeys = getRendererKeys(NO);
+    NSArray<NSString *> *rendererNames = getRendererNames(NO);
+    NSMutableArray<NSDictionary *> *overrideChoices = [NSMutableArray arrayWithObject:@{
+        @"title": @"Follow profile renderer",
+        @"value": @""
+    }];
+    for (NSUInteger index = 0; index < rendererKeys.count && index < rendererNames.count; index++) {
+        NSString *key = rendererKeys[index];
+        NSString *title = rendererNames[index];
+        if ([key isEqualToString:@"auto"]) title = @"Automatic (recommended)";
+        [overrideChoices addObject:@{@"title": title, @"value": key}];
+    }
+
+    NSString *windowBackendDetail = @"Select a Minecraft version in Profile settings to see its detected window backend.";
+    if (self.activeVersionID.length > 0) {
+        NSArray<NSString *> *versionParts = [self.activeVersionID componentsSeparatedByString:@"."];
+        NSInteger major = versionParts.count > 0 ? [versionParts[0] integerValue] : 0;
+        NSInteger minor = versionParts.count > 1 ? [versionParts[1] integerValue] : 0;
+        if (major > 26 || (major == 26 && minor >= 3)) {
+            windowBackendDetail = [NSString stringWithFormat:@"%@ uses SDL3 with LWJGL 3.4.3 and the bundled MoltenVK 1.4.2 runtime. Auto detects this from the version metadata; do not force the legacy GLFW path.", self.activeVersionID];
+        } else if (major == 26 && minor == 2) {
+            windowBackendDetail = [NSString stringWithFormat:@"%@ declares the transitional LWJGL 3.4.1 requirement. This exact iOS native bundle is not installed yet, so launch preflight blocks it rather than mixing versions.", self.activeVersionID];
+        } else {
+            windowBackendDetail = [NSString stringWithFormat:@"%@ uses the legacy GLFW/LWJGL 3.3.3 bundle. Auto reads the version JSON and checks the exact LWJGL coordinates before launch.", self.activeVersionID];
+        }
+    }
+
     NSError *pathError = nil;
     self.configurationDirectory =
         [ZLauncherGameDataUtils mobileGluesConfigurationDirectoryForProfile:PLProfiles.current.selectedProfile
@@ -41,6 +81,35 @@
     }
 
     self.settingGroups = @[
+        @{
+            @"title": @"Version-specific renderer",
+            @"footer": self.activeVersionID.length > 0
+                ? [NSString stringWithFormat:@"This override applies only to %@ in the selected profile. Follow profile renderer inherits the profile-level choice; Automatic runs the compatibility policy using version and mod metadata.", self.activeVersionID]
+                : @"Select a Minecraft version in Profile settings before creating a per-version renderer override.",
+            @"rows": @[
+                @{
+                    @"key": @"rendererOverride",
+                    @"title": self.activeVersionID.length > 0
+                        ? [NSString stringWithFormat:@"Renderer for %@", self.activeVersionID]
+                        : @"Renderer override",
+                    @"type": self.activeVersionID.length > 0 ? @"choice" : @"info",
+                    @"default": @"",
+                    @"choices": overrideChoices,
+                    @"detail": @"No Minecraft version is selected."
+                }
+            ]
+        },
+        @{
+            @"title": @"Selection policy",
+            @"footer": @"Auto is the recommended setting. It reads installed mod metadata and the Minecraft version, then chooses only a renderer whose native library is bundled in this iOS app.",
+            @"rows": @[
+                @{
+                    @"title": @"Automatic renderer policy",
+                    @"type": @"info",
+                    @"detail": @"Renderer-heavy mod families supported by MobileGlues (Sodium, Embeddium, Iris, OptiFine, Indium, Distant Horizons, Xaero maps, Create, TaCZ and Physics Mod) prefer MobileGlues. Very old Minecraft versions use GL4ES; modern vanilla versions use ANGLE when available, with a bundled-renderer fallback."
+                }
+            ]
+        },
         @{
             @"title": @"Compatibility",
             @"footer": @"These settings are applied by MobileGlues on the next launch. Automatic error handling is the safe default; suppressing GL errors should be used only to diagnose a specific incompatible mod.",
@@ -187,7 +256,7 @@
                 @{
                     @"title": @"Window backend",
                     @"type": @"info",
-                    @"detail": @"Auto reads each installation version JSON and detects GLFW versus SDL3 plus its exact LWJGL version. This build ships LWJGL 3.3.3 with GLFW. Minecraft 26.2 requires 3.4.1 and Minecraft 26.3+ requires SDL3/LWJGL 3.4.3, so unsupported combinations are blocked before launch until their matching iOS runtime is bundled."
+                    @"detail": windowBackendDetail
                 },
                 @{
                     @"title": @"SFPEW compatibility layer",
@@ -195,9 +264,14 @@
                     @"detail": @"SFPEW is not bundled in this iOS target. It cannot be enabled by writing a setting to config.json."
                 },
                 @{
-                    @"title": @"Turnip / Vulkan driver",
+                    @"title": @"Vulkan / MoltenVK",
                     @"type": @"info",
-                    @"detail": @"Turnip packages built for Android are ELF/Bionic driver modules, not iOS Mach-O frameworks. This iOS build does not bundle an installable Turnip driver."
+                    @"detail": @"The SDL3 runtime bundles MoltenVK 1.4.2 for Vulkan-on-Metal. This is the iOS Vulkan implementation, not a selectable driver plug-in. Android Turnip and Adreno/Mali driver modules cannot be loaded by this iOS app."
+                },
+                @{
+                    @"title": @"Zink renderer",
+                    @"type": @"info",
+                    @"detail": @"The legacy OSMesa/Zink entry is hidden from the renderer picker until its iOS Vulkan path is verified on device. Use MobileGlues or ANGLE for a supported OpenGL renderer."
                 }
             ]
         }
@@ -231,8 +305,44 @@
 }
 
 - (id)valueForRow:(NSDictionary *)row {
+    if ([row[@"key"] isEqualToString:@"rendererOverride"]) {
+        NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
+        NSDictionary *overrides = [profile[@"rendererOverrides"] isKindOfClass:NSDictionary.class]
+            ? profile[@"rendererOverrides"] : nil;
+        NSString *value = [overrides[self.activeVersionID] isKindOfClass:NSString.class]
+            ? overrides[self.activeVersionID] : nil;
+        return value ?: @"";
+    }
     id value = self.configuration[row[@"key"]];
     return value ?: row[@"default"];
+}
+
+- (BOOL)saveRendererOverride:(NSString *)rendererKey {
+    if (self.activeVersionID.length == 0) {
+        showDialog(@"Renderer override", @"Select a Minecraft version in Profile settings first.");
+        return NO;
+    }
+
+    NSMutableDictionary *profile = PLProfiles.current.selectedProfile;
+    if (![profile isKindOfClass:NSMutableDictionary.class]) return NO;
+    id existing = profile[@"rendererOverrides"];
+    NSMutableDictionary *overrides = [existing isKindOfClass:NSDictionary.class]
+        ? [existing mutableCopy] : [NSMutableDictionary dictionary];
+
+    if (rendererKey.length == 0) {
+        [overrides removeObjectForKey:self.activeVersionID];
+    } else {
+        if (![getRendererKeys(NO) containsObject:rendererKey]) {
+            showDialog(@"Renderer override", @"That renderer is not bundled or is not validated for iOS.");
+            return NO;
+        }
+        overrides[self.activeVersionID] = rendererKey;
+    }
+
+    if (overrides.count > 0) profile[@"rendererOverrides"] = overrides;
+    else [profile removeObjectForKey:@"rendererOverrides"];
+    [PLProfiles.current save];
+    return YES;
 }
 
 - (NSString *)displayValueForRow:(NSDictionary *)row {
@@ -377,9 +487,15 @@
                                                        handler:^(UIAlertAction *selectedAction) {
             LauncherRendererSettingsViewController *strongSelf = weakSelf;
             if (!strongSelf) return;
-            strongSelf.configuration[row[@"key"]] = optionValue;
-            if ([strongSelf saveConfiguration]) [strongSelf.tableView reloadRowsAtIndexPaths:@[indexPath]
-                                                                              withRowAnimation:UITableViewRowAnimationNone];
+            BOOL saved = NO;
+            if ([row[@"key"] isEqualToString:@"rendererOverride"]) {
+                saved = [strongSelf saveRendererOverride:optionValue];
+            } else {
+                strongSelf.configuration[row[@"key"]] = optionValue;
+                saved = [strongSelf saveConfiguration];
+            }
+            if (saved) [strongSelf.tableView reloadRowsAtIndexPaths:@[indexPath]
+                                                   withRowAnimation:UITableViewRowAnimationNone];
         }];
         [alert addAction:action];
     }
