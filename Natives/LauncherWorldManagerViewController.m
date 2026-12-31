@@ -155,6 +155,9 @@
         UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[url] asCopy:YES];
         [self presentViewController:picker animated:YES completion:nil];
     }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Duplicate world" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self duplicateWorld:world];
+    }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Rename save folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [self renameWorld:world];
     }]];
@@ -165,6 +168,75 @@
     menu.popoverPresentationController.sourceView = sourceView;
     menu.popoverPresentationController.sourceRect = sourceView.bounds;
     [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)duplicateWorld:(NSDictionary *)world {
+    NSString *sourcePath = [world[@"path"] isKindOfClass:NSString.class] ? world[@"path"] : nil;
+    NSString *savesDirectory = [self.savesDirectory copy];
+    if (sourcePath.length == 0 || savesDirectory.length == 0 ||
+        ![ZLauncherGameDataUtils isPath:sourcePath insideDirectory:savesDirectory]) {
+        [self showMessage:@"Cannot duplicate world" message:@"The selected world is no longer inside the active installation's saves folder."];
+        return;
+    }
+
+    NSString *baseName = [NSString stringWithFormat:@"%@ Copy", world[@"folder"] ?: @"World"];
+    NSString *folderName = baseName;
+    NSUInteger suffix = 2;
+    NSString *destination = [savesDirectory stringByAppendingPathComponent:folderName];
+    while ([NSFileManager.defaultManager fileExistsAtPath:destination] && suffix < 1000) {
+        folderName = [NSString stringWithFormat:@"%@ (%lu)", baseName, (unsigned long)suffix++];
+        destination = [savesDirectory stringByAppendingPathComponent:folderName];
+    }
+    if (suffix >= 1000 || ![self isSafeWorldFolderName:folderName] ||
+        ![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory]) {
+        [self showMessage:@"Cannot duplicate world" message:@"A safe destination folder could not be created."];
+        return;
+    }
+
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Duplicating world"
+                                                                       message:@"Checking the save folder and copying it into this installation…"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:progress animated:YES completion:nil];
+    NSURL *sourceURL = [NSURL fileURLWithPath:sourcePath isDirectory:YES];
+    NSURL *destinationURL = [NSURL fileURLWithPath:destination isDirectory:YES];
+    __weak typeof(self) weakSelf = self;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *operationError = nil;
+        BOOL success = [weakSelf validateImportedWorldAtURL:sourceURL error:&operationError];
+        if (success && [NSFileManager.defaultManager fileExistsAtPath:destination]) {
+            operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:1
+                userInfo:@{NSLocalizedDescriptionKey:@"A world folder with that name already exists."}];
+            success = NO;
+        }
+        if (success && ![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory]) {
+            operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:2
+                userInfo:@{NSLocalizedDescriptionKey:@"The destination folder failed path validation."}];
+            success = NO;
+        }
+        if (success && ![NSFileManager.defaultManager copyItemAtURL:sourceURL toURL:destinationURL error:&operationError]) {
+            success = NO;
+        }
+        if (success && [ZLauncherNBTReader readWorldMetadataAtPath:[destination stringByAppendingPathComponent:@"level.dat"] error:&operationError] == nil) {
+            success = NO;
+            if (!operationError) operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:3
+                userInfo:@{NSLocalizedDescriptionKey:@"The copied world failed its metadata check."}];
+        }
+        if (!success) [NSFileManager.defaultManager removeItemAtPath:destination error:nil];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherWorldManagerViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [progress dismissViewControllerAnimated:YES completion:^{
+                if (success) {
+                    [strongSelf showMessage:@"World duplicated" message:[NSString stringWithFormat:@"Created %@ in the selected installation.", folderName]];
+                } else {
+                    [strongSelf showMessage:@"Duplicate failed" message:operationError.localizedDescription ?: @"Unable to duplicate this world."];
+                }
+                [strongSelf reloadWorlds];
+            }];
+        });
+    });
 }
 
 - (void)renameWorld:(NSDictionary *)world {
