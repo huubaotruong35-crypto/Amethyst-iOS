@@ -9,6 +9,11 @@ extern dispatch_group_t fatalExitGroup;
 
 @implementation AppDelegate
 
+- (UIInterfaceOrientationMask)application:(UIApplication *)application
+ supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    return UIInterfaceOrientationMaskLandscape;
+}
+
 #pragma mark - UISceneSession lifecycle
 
 
