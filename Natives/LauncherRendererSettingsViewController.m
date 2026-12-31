@@ -42,7 +42,7 @@
     self.settingGroups = @[
         @{
             @"title": @"Compatibility",
-            @"footer": @"These options are read by the MobileGlues build bundled with this iOS launcher. ANGLE inside MobileGlues is separate from the ANGLE renderer in the renderer picker.",
+            @"footer": @"These options apply when the selected renderer is MobileGlues. Settings are scoped to the selected installation and Minecraft version. ANGLE inside MobileGlues is separate from the ANGLE renderer in the renderer picker.",
             @"rows": @[
                 @{
                     @"key": @"enableANGLE", @"title": @"MobileGlues ANGLE mode", @"type": @"choice",
@@ -104,7 +104,7 @@
         },
         @{
             @"title": @"Performance",
-            @"footer": @"Changes are saved per installation and applied the next time Minecraft starts. Large shader caches use more memory.",
+            @"footer": @"Changes are saved per installation and Minecraft version, then applied on the next launch. This pinned iOS MobileGlues source exposes one legacy MultiDraw strategy; newer per-entry-point MultiDraw ordering has not been ported here. Large shader caches use more memory.",
             @"rows": @[
                 @{
                     @"key": @"maxGlslCacheSize", @"title": @"Shader cache limit", @"type": @"slider",
@@ -156,6 +156,11 @@
                     @"title": @"SFPEW compatibility layer",
                     @"type": @"info",
                     @"detail": @"Not bundled in the current iOS target. MobileGlues settings here do not pretend to enable SFPEW."
+                },
+                @{
+                    @"title": @"Per-entry-point MultiDraw order",
+                    @"type": @"info",
+                    @"detail": @"Available in newer upstream MobileGlues source, but absent from the pinned iOS submodule revision. This screen exposes only the older global MultiDraw strategy."
                 }
             ]
         }
