@@ -106,6 +106,11 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Refresh saved Modrinth project metadata from the API and mark projects returning HTTP 404 as unavailable without deleting the user's favorite.
 - [ ] Add multi-platform favorites and on-device regression tests.
 
+### Downloads
+- [x] Show a per-file progress list for active download batches.
+- [x] Allow the user to cancel the active batch with confirmation; canceling clears the active task/session while leaving already-installed files intact.
+- [ ] Add persistent queued jobs, per-file retry/pause/resume, and recovery after app termination.
+
 ### Installation management
 - [x] Create a fresh vanilla installation with a dedicated game-data folder.
 - [x] Edit and rename profiles, choose the active installation, and duplicate an installation with player data copied into a new folder.
@@ -126,7 +131,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 1. **Installation depth:** per-profile version metadata and loader installation, backup/restore, migration, and tests proving that saves/mods/configs/resource packs remain isolated. The launcher-wide Minecraft versions, libraries, and assets are still shared.
 2. **Modpack installer:** automatic Forge/NeoForge setup, mirror fallback for Modrinth files, optional-file selection, richer install summaries, and full transactional rollback if a pack fails halfway through. The current importer preflights manifest paths, client environment, published checksums/sizes, and archive overrides, but it deliberately refuses Forge/NeoForge packs rather than creating a broken profile.
-3. **Download queue:** a persistent queue spanning versions, runtimes and modpacks, with per-item pause/cancel/retry, clear error detail, and safe recovery after app termination. The existing progress controller is not yet a full queue.
+3. **Download queue:** a persistent queue spanning versions, runtimes and modpacks, with per-item pause/resume/retry and recovery after app termination. The current progress controller can cancel the active download batch, but it is not yet a persistent cross-subsystem queue.
 4. **File and world tools:** multi-select copy/move, trash/undo, robust backup/restore, and regression tests for large archives and save folders.
 5. **Diagnostics:** searchable game/launcher logs, crash report summaries, environment diagnostics, and actionable compatibility checks before launch.
 6. **Platform and UI polish:** original Z Launcher icon/launch branding, responsive iPhone/iPad screens, accessibility/localization, and renderer compatibility guidance.
