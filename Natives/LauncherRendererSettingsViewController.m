@@ -2,6 +2,7 @@
 #import <math.h>
 
 #import "LauncherPreferences.h"
+#import "ios_uikit_bridge.h"
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
 #import "utils.h"
