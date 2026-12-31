@@ -9,9 +9,16 @@ typedef enum {
     ZLRendererAutoMobileGlues = 2
 } ZLRendererAutoChoice;
 
+typedef enum {
+    ZLRendererKindOther = 0,
+    ZLRendererKindGL4ES = 1,
+    ZLRendererKindANGLE = 2,
+    ZLRendererKindMobileGlues = 3
+} ZLRendererKind;
+
 ZLRendererAutoChoice ZLChooseAutoRenderer(int major, int minor, int patch,
                                           bool knownVersion, bool hasRendererMod);
-bool ZLRendererSupportsMinecraftVersion(bool isMobileGlues, int major, int minor,
+bool ZLRendererSupportsMinecraftVersion(ZLRendererKind renderer, int major, int minor,
                                         int patch, bool knownVersion);
 
 #endif

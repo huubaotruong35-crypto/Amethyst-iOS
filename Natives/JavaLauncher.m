@@ -113,6 +113,13 @@ static NSString *ZLRendererName(const char *name) {
     return name ? [NSString stringWithUTF8String:name] : nil;
 }
 
+static ZLRendererKind ZLRendererKindForName(NSString *renderer) {
+    if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_GL4ES)]) return ZLRendererKindGL4ES;
+    if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_MTL_ANGLE)]) return ZLRendererKindANGLE;
+    if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_MOBILEGLUES)]) return ZLRendererKindMobileGlues;
+    return ZLRendererKindOther;
+}
+
 static BOOL ZLParseMinecraftVersion(NSString *version, NSInteger *majorOut, NSInteger *minorOut, NSInteger *patchOut) {
     if (![version isKindOfClass:NSString.class]) return NO;
     NSArray<NSString *> *parts = [version componentsSeparatedByString:@"."];
@@ -527,13 +534,13 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
         }
     }
 
-    BOOL candidateIsMobileGlues =
-        [candidate isEqualToString:ZLRendererName(RENDERER_NAME_MOBILEGLUES)];
-    if (!ZLRendererSupportsMinecraftVersion(candidateIsMobileGlues,
+    ZLRendererKind candidateKind = ZLRendererKindForName(candidate);
+    if (!ZLRendererSupportsMinecraftVersion(candidateKind,
                                             (int)major, (int)minor, (int)patch, knownVersion)) {
-        if (selectionReason) {
-            *selectionReason = @"MobileGlues requires Minecraft 1.17 or newer on iOS because SFPEW is not bundled.";
-        }
+        NSString *compatibilityError = candidateKind == ZLRendererKindANGLE
+            ? @"The iOS ANGLE renderer requires Minecraft 1.17 or newer."
+            : @"MobileGlues requires Minecraft 1.17 or newer on iOS because SFPEW is not bundled.";
+        if (selectionReason) *selectionReason = compatibilityError;
         return nil;
     }
 
@@ -555,9 +562,8 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
             ZLRendererName(RENDERER_NAME_GL4ES)
         ];
     for (NSString *fallback in fallbacks) {
-        BOOL fallbackIsMobileGlues =
-            [fallback isEqualToString:ZLRendererName(RENDERER_NAME_MOBILEGLUES)];
-        if (!ZLRendererSupportsMinecraftVersion(fallbackIsMobileGlues,
+        ZLRendererKind fallbackKind = ZLRendererKindForName(fallback);
+        if (!ZLRendererSupportsMinecraftVersion(fallbackKind,
                                                 (int)major, (int)minor, (int)patch, knownVersion)) {
             continue;
         }

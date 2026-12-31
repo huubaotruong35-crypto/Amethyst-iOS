@@ -2,8 +2,7 @@
 
 ZLRendererAutoChoice ZLChooseAutoRenderer(int major, int minor, int patch,
                                           bool knownVersion, bool hasRendererMod) {
-    // This iOS build does not include the SFPEW compatibility layer. MobileGlues
-    // therefore cannot be selected for known Minecraft versions older than 1.17.
+    // This iOS build has neither SFPEW nor an ANGLE path for pre-1.17 games.
     if (knownVersion && major == 1 && minor < 17) {
         return ZLRendererAutoGL4ES;
     }
@@ -20,9 +19,13 @@ ZLRendererAutoChoice ZLChooseAutoRenderer(int major, int minor, int patch,
     return ZLRendererAutoMobileGlues;
 }
 
-bool ZLRendererSupportsMinecraftVersion(bool isMobileGlues, int major, int minor,
+bool ZLRendererSupportsMinecraftVersion(ZLRendererKind renderer, int major, int minor,
                                         int patch, bool knownVersion) {
     (void)patch;
-    if (!isMobileGlues || !knownVersion) return true;
+    if (!knownVersion || renderer == ZLRendererKindOther || renderer == ZLRendererKindGL4ES) {
+        return true;
+    }
+
+    // Both the bundled iOS ANGLE path and MobileGlues without SFPEW need 1.17+.
     return !(major == 1 && minor < 17);
 }

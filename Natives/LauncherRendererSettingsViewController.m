@@ -216,8 +216,8 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         @{
             @"title": @"Minecraft Graphics API",
             @"footer": supportsGraphicsAPI
-                ? @"Saved in this profile's options.txt, so it applies to versions sharing this game directory. Default leaves Minecraft's own fallback policy in control. Prefer Vulkan uses MoltenVK on iOS and remains experimental; Minecraft can fall back to OpenGL if Vulkan cannot initialize."
-                : @"Minecraft exposes this option from version 26.2 onward. Select a supported version in Profile settings to configure it.",
+                ? @"Saved in this profile's options.txt, so it applies to versions sharing this game directory; older versions may rewrite options.txt. Default leaves Minecraft's own fallback policy in control. Prefer Vulkan uses MoltenVK on iOS and remains experimental; Minecraft can fall back to OpenGL if Vulkan cannot initialize."
+                : @"Minecraft added this option in 26.2, but this iOS build can configure it only for 26.3+ because the separate 26.2 LWJGL 3.4.1 GLFW runtime is not bundled yet.",
             @"rows": @[
                 @{
                     @"key": @"graphicsAPI",
@@ -279,7 +279,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 @{
                     @"title": @"MobileGlues ANGLE backend",
                     @"type": @"info",
-                    @"detail": @"The internal ANGLE loader is excluded from this iOS MobileGlues build. Use the separate ANGLE renderer in the renderer picker instead."
+                    @"detail": @"The internal ANGLE loader is excluded from this iOS MobileGlues build. Use the separate ANGLE renderer in the picker; the iOS ANGLE path requires Minecraft 1.17 or newer."
                 },
                 @{
                     @"title": @"ANGLE depth-clear workaround",
@@ -620,7 +620,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     if (parts.count < 2) return NO;
     NSInteger major = [parts[0] integerValue];
     NSInteger minor = [parts[1] integerValue];
-    return major > 26 || (major == 26 && minor >= 2);
+    return major > 26 || (major == 26 && minor >= 3);
 }
 
 - (NSString *)graphicsAPIOptionsPath {
