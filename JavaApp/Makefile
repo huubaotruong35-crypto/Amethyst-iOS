@@ -14,7 +14,9 @@ JCFLAGS := -cp "$(subst $() $(),:,$(wildcard $(SOURCEDIR)/*/):$(wildcard libs/*/
 all: $(TARGETS)
 	
 # Sometimes the CI produces empty class file resulting in broken jar, so we check and abort here
-check_empty_classes:
+# Run only after every per-source javac recipe has finished. Otherwise a
+# parallel build can observe a class file while javac is still writing it.
+check_empty_classes: $(CLASSES)
 	@set -e
 	@echo "Checking for empty class files"
 	$(eval EMPTY_CLASSES := $(shell find $(OUTPUTDIR) -name '*.class' -size 0))
@@ -56,4 +58,4 @@ clean:
 	rm -rf $(OUTPUTDIR)
 
 .SUFFIXES: .java
-.PHONY: all clean
+.PHONY: all clean check_empty_classes
