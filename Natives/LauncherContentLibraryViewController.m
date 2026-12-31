@@ -191,6 +191,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self restorePendingInstallPlanIfNeeded];
+    if (!self.installingDependencyPlan) [self restorePendingSingleDownloadIfNeeded];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -1819,73 +1820,129 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     }
 }
 
-- (void)beginDownloadFile:(NSDictionary *)file
-                   toPath:(NSString *)targetPath
-                  project:(NSDictionary *)project
-            gameDirectory:(NSString *)gameDirectory {
-    NSURL *downloadURL = [NSURL URLWithString:file[@"url"] ?: @""];
-    if (downloadURL == nil || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
-        [self showError:@"The provider returned an invalid download URL."];
+- (BOOL)persistPendingSingleDownloadState:(NSDictionary *)state {
+    if (![state isKindOfClass:NSDictionary.class] ||
+        ![NSJSONSerialization isValidJSONObject:state]) return NO;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
+    if (!data) return NO;
+    [[NSUserDefaults standardUserDefaults] setObject:data forKey:@"zlauncher.pending-content-download"];
+    return YES;
+}
+
+- (void)clearPendingSingleDownloadState {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-content-download"];
+    self.activeDownloadIdentifier = nil;
+}
+
+- (void)restorePendingSingleDownloadIfNeeded {
+    if (self.installingDependencyPlan || self.activeDownloadIdentifier.length > 0 ||
+        self.viewIfLoaded.window == nil) return;
+
+    NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"zlauncher.pending-content-download"];
+    if (data.length == 0) return;
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![object isKindOfClass:NSDictionary.class]) {
+        [self clearPendingSingleDownloadState];
         return;
     }
 
-    NSError *directoryError = nil;
-    NSString *directory = targetPath.stringByDeletingLastPathComponent;
-    if (![NSFileManager.defaultManager createDirectoryAtPath:directory
-                                 withIntermediateDirectories:YES
-                                                  attributes:nil
-                                                       error:&directoryError]) {
-        [self showError:directoryError.localizedDescription ?: @"Could not create the game content folder."];
+    NSDictionary *state = object;
+    NSDictionary *file = [state[@"file"] isKindOfClass:NSDictionary.class] ? state[@"file"] : nil;
+    NSDictionary *project = [state[@"project"] isKindOfClass:NSDictionary.class] ? state[@"project"] : @{};
+    NSString *identifier = [state[@"identifier"] isKindOfClass:NSString.class] ? state[@"identifier"] : nil;
+    NSString *targetPath = [state[@"targetPath"] isKindOfClass:NSString.class] ? state[@"targetPath"] : nil;
+    NSString *gameDirectory = [state[@"gameDirectory"] isKindOfClass:NSString.class] ? state[@"gameDirectory"] : nil;
+    NSURL *url = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+
+    if (!file || identifier.length == 0 || targetPath.length == 0 ||
+        gameDirectory.length == 0 || ![url.scheme.lowercaseString isEqualToString:@"https"] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory)) {
+        if (identifier.length > 0) {
+            [[ZLauncherBackgroundDownloadManager sharedManager] cancelDownloadWithIdentifier:identifier];
+            [[ZLauncherBackgroundDownloadManager sharedManager] removeDownloadRecordForIdentifier:identifier];
+        }
+        [self clearPendingSingleDownloadState];
+        return;
+    }
+
+    [self startSingleContentDownload:file
+                            project:project
+                          targetPath:targetPath
+                       gameDirectory:gameDirectory
+                          identifier:identifier
+                            resuming:YES];
+}
+
+- (void)startSingleContentDownload:(NSDictionary *)file
+                           project:(NSDictionary *)project
+                         targetPath:(NSString *)targetPath
+                      gameDirectory:(NSString *)gameDirectory
+                         identifier:(NSString *)identifier
+                           resuming:(BOOL)resuming {
+    NSURL *downloadURL = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+    if (!downloadURL || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
+        [[ZLauncherBackgroundDownloadManager sharedManager] removeDownloadRecordForIdentifier:identifier];
+        [self clearPendingSingleDownloadState];
+        [self showError:@"The provider returned an invalid HTTPS download URL."];
         return;
     }
 
     self.cancelledByUser = NO;
+    self.activeDownloadIdentifier = identifier;
     self.downloadAlert = [UIAlertController
-        alertControllerWithTitle:@"Downloading"
+        alertControllerWithTitle:(resuming ? @"Resuming download" : @"Downloading")
         message:file[@"filename"] ?: @"Content file"
         preferredStyle:UIAlertControllerStyleAlert];
 
     __weak typeof(self) weakSelf = self;
     [self.downloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         weakSelf.cancelledByUser = YES;
-        [weakSelf.activeDownloadTask cancel];
+        [[ZLauncherBackgroundDownloadManager sharedManager] cancelDownloadWithIdentifier:identifier];
     }]];
     [self presentViewController:self.downloadAlert animated:YES completion:nil];
 
-    self.activeDownloadTask = [[NSURLSession sharedSession] downloadTaskWithURL:downloadURL
-        completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
+    [[ZLauncherBackgroundDownloadManager sharedManager]
+        downloadURL:downloadURL
+        identifier:identifier
+        metadata:@{@"kind":@"content-library-file",
+                   @"targetPath":targetPath,
+                   @"gameDirectory":gameDirectory,
+                   @"filename":file[@"filename"] ?: targetPath.lastPathComponent}
+        completion:^(NSURL *location, NSHTTPURLResponse *response, NSError *error) {
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
+        ZLauncherBackgroundDownloadManager *downloadManager = [ZLauncherBackgroundDownloadManager sharedManager];
 
-        if (error != nil) {
+        if (strongSelf.cancelledByUser || error.code == NSURLErrorCancelled) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                BOOL wasCancelled = strongSelf.cancelledByUser || error.code == NSURLErrorCancelled;
-                [strongSelf finishDownloadWithTitle:wasCancelled ? nil : @"Download failed"
-                                             message:wasCancelled ? nil : (error.localizedDescription ?: @"The download failed.")];
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
+                [strongSelf finishDownloadWithTitle:nil message:nil];
             });
             return;
         }
 
-        if (![response isKindOfClass:NSHTTPURLResponse.class] ||
+        if (error || !location || !response ||
             ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
-            ((NSHTTPURLResponse *)response).statusCode < 200 ||
-            ((NSHTTPURLResponse *)response).statusCode >= 300 ||
-            location == nil) {
-            NSInteger statusCode = [response isKindOfClass:NSHTTPURLResponse.class]
-                ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            response.statusCode < 200 || response.statusCode >= 300) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
                 [strongSelf finishDownloadWithTitle:@"Download failed"
-                                             message:[NSString stringWithFormat:@"The file server returned HTTP %ld.", (long)statusCode]];
+                                             message:error.localizedDescription ?: @"The provider returned an invalid HTTPS response."];
             });
             return;
         }
 
         NSNumber *expectedSize = file[@"size"];
         NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:location.path error:nil];
-        NSNumber *actualSize = attributes[NSFileSize];
+        unsigned long long actualSize = [attributes[NSFileSize] unsignedLongLongValue];
         if (expectedSize.unsignedLongLongValue > 0 &&
-            actualSize.unsignedLongLongValue != expectedSize.unsignedLongLongValue) {
+            actualSize != expectedSize.unsignedLongLongValue) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
                 [strongSelf finishDownloadWithTitle:@"Verification failed"
                                              message:@"The downloaded file size did not match the provider metadata."];
             });
@@ -1896,6 +1953,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         NSString *verificationError = nil;
         if (![strongSelf verifyDownloadedFileAtPath:location.path hashes:hashes error:&verificationError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
                 [strongSelf finishDownloadWithTitle:@"Verification failed"
                                              message:verificationError ?: @"The downloaded file could not be verified. It was not installed."];
             });
@@ -1903,8 +1962,13 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         }
 
         NSError *moveError = nil;
-        if (![strongSelf installDownloadedFileAtURL:location toPath:targetPath withinGameDirectory:gameDirectory error:&moveError]) {
+        if (![strongSelf installDownloadedFileAtURL:location
+                                             toPath:targetPath
+                              withinGameDirectory:gameDirectory
+                                             error:&moveError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
                 [strongSelf finishDownloadWithTitle:@"Install failed"
                                              message:moveError.localizedDescription ?: @"Could not move the downloaded file into the game folder."];
             });
@@ -1913,12 +1977,57 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
         dispatch_async(dispatch_get_main_queue(), ^{
             NSString *projectName = project[@"title"] ?: @"Content";
+            [downloadManager removeDownloadRecordForIdentifier:identifier];
+            [strongSelf clearPendingSingleDownloadState];
             [strongSelf finishDownloadWithTitle:@"Installed"
                                          message:[NSString stringWithFormat:@"%@ was installed into %@.",
                                                   projectName, targetPath.stringByDeletingLastPathComponent]];
         });
     }];
-    [self.activeDownloadTask resume];
+}
+
+- (void)beginDownloadFile:(NSDictionary *)file
+                   toPath:(NSString *)targetPath
+                  project:(NSDictionary *)project
+            gameDirectory:(NSString *)gameDirectory {
+    NSURL *downloadURL = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+    if (downloadURL == nil || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
+        [self showError:@"The provider returned an invalid download URL."];
+        return;
+    }
+
+    NSError *directoryError = nil;
+    NSString *directory = targetPath.stringByDeletingLastPathComponent;
+    if (![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory) ||
+        ![NSFileManager.defaultManager createDirectoryAtPath:directory
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:&directoryError]) {
+        [self showError:directoryError.localizedDescription ?: @"The content destination is invalid or could not be created."];
+        return;
+    }
+
+    NSString *identifier = NSUUID.UUID.UUIDString;
+    NSDictionary *state = @{
+        @"formatVersion":@1,
+        @"identifier":identifier,
+        @"file":file,
+        @"project":project ?: @{},
+        @"targetPath":targetPath,
+        @"gameDirectory":gameDirectory
+    };
+    if (![self persistPendingSingleDownloadState:state]) {
+        [self showError:@"Could not save the download task. No file was installed."];
+        return;
+    }
+
+    [self startSingleContentDownload:file
+                            project:project ?: @{}
+                          targetPath:targetPath
+                       gameDirectory:gameDirectory
+                          identifier:identifier
+                            resuming:NO];
 }
 
 - (void)showError:(NSString *)message {
