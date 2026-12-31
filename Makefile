@@ -398,7 +398,7 @@ deploy:
 	fi
 	echo '[Amethyst v$(VERSION)] deploy - end'
 
-package: payload
+package: dsym
 	echo '[Amethyst v$(VERSION)] package - start'
 	if [ '$(TEAMID)' != '-1' ] && [ '$(SIGNING_TEAMID)' != '-1' ] && [ -f '$(PROVISIONING)' ] && [ '$(DETECTPLAT)' = 'Darwin' ]; then \
 		printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n	<key>application-identifier</key>\n	<string>$(TEAMID).org.angelauramc.amethyst</string>\n	<key>com.apple.developer.team-identifier</key>\n	<string>$(TEAMID)</string>\n	<key>get-task-allow</key>\n	<true/>\n	<key>keychain-access-groups</key>\n	<array>\n	<string>$(TEAMID).*</string>\n	<string>com.apple.token</string>\n	</array>\n</dict>\n</plist>' > entitlements.codesign.xml; \
@@ -411,6 +411,18 @@ package: payload
 	$(call METHOD_PACKAGE); \
 	zip --symlinks -r $(OUTPUTDIR)/java_runtimes.zip java_runtimes; \
 	echo '[Amethyst v$(VERSION)] package - end'
+
+# Create the TrollStore variant from the already-built payload. Keeping this
+# dependent on package prevents parallel signing from racing the regular IPA.
+package-trollstore: package
+	echo '[Amethyst v$(VERSION)] package-trollstore - start'
+	ldid -S$(SOURCEDIR)/entitlements.trollstore.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst
+	cd $(OUTPUTDIR); \
+	zip --symlinks -r org.angelauramc.amethyst-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa Payload; \
+	if [ '$(SLIMMED)' = '1' ] || [ '$(SLIMMED_ONLY)' = '1' ]; then \
+		zip --symlinks -r org.angelauramc.amethyst.slimmed-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa Payload --exclude='Payload/AngelAuraAmethyst.app/java_runtimes/*'; \
+	fi
+	echo '[Amethyst v$(VERSION)] package-trollstore - end'
 	
 dsym: payload
 	echo '[Amethyst v$(VERSION)] dsym - start'
@@ -435,4 +447,4 @@ clean:
 
 		
 
-.PHONY: all clean check native java jre package dsym deploy help
+.PHONY: all clean check native java jre package package-trollstore dsym deploy help
