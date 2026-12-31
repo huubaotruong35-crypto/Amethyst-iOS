@@ -408,6 +408,8 @@ static NSString *ZLValidateBundledSDL343Runtime(void) {
         @"Frameworks341/liblwjgl_opengl.dylib",
         @"Frameworks341/liblwjgl_stb.dylib",
         @"Frameworks341/liblwjgl_tinyfd.dylib",
+        @"Frameworks341/libshaderc.dylib",
+        @"Frameworks341/libspirv-cross.dylib",
         @"Frameworks/MoltenVK.framework/MoltenVK"
     ];
     NSFileManager *fileManager = NSFileManager.defaultManager;
