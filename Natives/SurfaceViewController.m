@@ -279,6 +279,14 @@ static GameSurfaceView* pojavWindow;
 
 @implementation SurfaceViewController
 
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskLandscape;
+}
+
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
 - (instancetype)initWithMetadata:(NSDictionary *)metadata {
     self = [super init];
     self.metadata = metadata;
