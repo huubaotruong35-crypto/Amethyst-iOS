@@ -83,10 +83,11 @@
     id status = self.statuses[serverID];
     if ([status isKindOfClass:NSDictionary.class]) {
         NSDictionary *result = status;
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@  •  %@/%@ players  •  %@ ms",
+        NSString *latencySource = [result[@"latencyMethod"] isEqualToString:@"ping-pong"] ? @"ping" : @"status";
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@  •  %@/%@ players  •  %@ ms (%@)",
             result[@"description"] ?: @"Online",
             result[@"version"] ?: @"Unknown version",
-            result[@"online"] ?: @0, result[@"max"] ?: @0, result[@"latency"] ?: @0];
+            result[@"online"] ?: @0, result[@"max"] ?: @0, result[@"latency"] ?: @0, latencySource];
         cell.imageView.image = [UIImage systemImageNamed:@"network"];
         cell.imageView.tintColor = UIColor.systemGreenColor;
     } else if ([status isKindOfClass:NSString.class]) {

@@ -90,7 +90,8 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Add an installation-scoped file browser with folder navigation, hidden-file toggle, file sizes, and modification dates.
 - [x] Add folder creation, multi-item import through Files, export/share, Quick Look preview, rename, and confirmed deletion.
 - [x] Keep navigation and mutations inside the selected installation's data root; symbolic links are not followed.
-- [ ] Add archive compression/extraction, multi-select copy/move, trash/undo, text editing, and on-device tests.
+- [x] Add ZIP compression for files/folders and guarded extraction into a staged destination with path traversal, duplicate-path, symbolic-link and size checks.
+- [ ] Add multi-select copy/move, trash/undo, text editing, and on-device archive tests.
 
 ### Saved projects and profile-aware content paths
 - [x] Add a dedicated Modrinth project detail screen with popularity, categories, supported versions/loaders, license, client/server support, description, favorites, and version selection.
