@@ -293,6 +293,10 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         NSString *versionIdentifier = [launchTarget isKindOfClass:NSDictionary.class]
             ? (launchTarget[@"id"] ?: selectedProfile[@"lastVersionId"]) : selectedProfile[@"lastVersionId"];
         NSString *requestedRenderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
+        if (![requestedRenderer isKindOfClass:NSString.class] ||
+            requestedRenderer.length == 0 || [requestedRenderer isEqualToString:@"(default)"]) {
+            requestedRenderer = getPrefObject(@"video.renderer");
+        }
         NSString *rendererReason = nil;
         NSString *renderer = ZLResolveRenderer(requestedRenderer, versionIdentifier, gameDir, &rendererReason);
         if (renderer.length == 0) {
