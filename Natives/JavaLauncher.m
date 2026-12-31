@@ -313,7 +313,8 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             NSError *mobileGluesPathError = nil;
             NSString *mobileGluesDirectory =
                 [ZLauncherGameDataUtils mobileGluesConfigurationDirectoryForProfile:selectedProfile
-                                                                               error:&mobileGluesPathError];
+                                                                    versionIdentifier:versionIdentifier
+                                                                                error:&mobileGluesPathError];
             if (mobileGluesDirectory.length == 0 ||
                 ![fm createDirectoryAtPath:mobileGluesDirectory
                withIntermediateDirectories:YES
