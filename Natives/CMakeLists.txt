@@ -186,6 +186,7 @@ add_executable(AngelAuraAmethyst
   egl_bridge.m
   input_bridge_v3.m
   ZLauncherSDL3Bridge.m
+  ZLauncherBackgroundDownloadManager.m
   ios_uikit_bridge.m
   utils.m
 )
