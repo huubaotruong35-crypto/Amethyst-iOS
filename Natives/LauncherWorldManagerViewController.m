@@ -437,7 +437,7 @@
         NSString *candidate = nil;
         do {
             candidate = [NSString stringWithFormat:@"%@ (%lu)", name, (unsigned long)suffix++];
-            destination = [self.savesDirectory stringByAppendingPathComponent:candidate];
+            destination = [savesDirectory stringByAppendingPathComponent:candidate];
         } while ([NSFileManager.defaultManager fileExistsAtPath:destination] && suffix < 1000);
         if (suffix >= 1000) {
             if (accessed) [source stopAccessingSecurityScopedResource];
@@ -445,7 +445,10 @@
             return;
         }
     }
-    if (![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory]) {
+    NSString *stagingPath = [savesDirectory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".zlauncher-world-import-%@", NSUUID.UUID.UUIDString]];
+    if (![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory] ||
+        ![ZLauncherGameDataUtils isPath:stagingPath insideDirectory:savesDirectory]) {
         if (accessed) [source stopAccessingSecurityScopedResource];
         [self showMessage:@"Import failed" message:@"The destination path failed validation."];
         return;
@@ -457,33 +460,42 @@
     [self presentViewController:progress animated:YES completion:nil];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *workError = nil;
+        NSFileManager *manager = NSFileManager.defaultManager;
         if (![self validateImportedWorldAtURL:source error:&workError]) {
             // Validation failed. No files have been copied.
+        } else if (![manager createDirectoryAtPath:savesDirectory
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:&workError]) {
+            // Preserve the directory creation error.
+        } else if ([manager fileExistsAtPath:destination] || [manager fileExistsAtPath:stagingPath]) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:20
+                userInfo:@{NSLocalizedDescriptionKey:@"The destination already exists. No existing world was replaced."}];
         } else {
-            if (![NSFileManager.defaultManager createDirectoryAtPath:savesDirectory
-                                         withIntermediateDirectories:YES
-                                                          attributes:nil
-                                                               error:&workError]) {
-                // Preserve the directory creation error.
-            } else {
-                NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
-                __block NSError *copyError = nil;
-                NSError *coordinationError = nil;
-                [coordinator coordinateReadingItemAtURL:source
-                                                   options:NSFileCoordinatorReadingWithoutChanges
-                                                     error:&coordinationError
-                                                byAccessor:^(NSURL *coordinatedURL) {
-                    [NSFileManager.defaultManager copyItemAtURL:coordinatedURL
-                                                          toURL:[NSURL fileURLWithPath:destination isDirectory:YES]
-                                                          error:&copyError];
-                }];
-                workError = copyError ?: coordinationError;
-                if (!workError && [ZLauncherNBTReader readWorldMetadataAtPath:[destination stringByAppendingPathComponent:@"level.dat"] error:&workError] == nil && !workError) {
-                    workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:19
-                        userInfo:@{NSLocalizedDescriptionKey:@"The copied world failed its final metadata check."}];
-                }
-                if (workError) [NSFileManager.defaultManager removeItemAtPath:destination error:nil];
+            NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+            __block NSError *copyError = nil;
+            NSError *coordinationError = nil;
+            NSURL *stagingURL = [NSURL fileURLWithPath:stagingPath isDirectory:YES];
+            [coordinator coordinateReadingItemAtURL:source
+                                               options:NSFileCoordinatorReadingWithoutChanges
+                                                 error:&coordinationError
+                                            byAccessor:^(NSURL *coordinatedURL) {
+                [manager copyItemAtURL:coordinatedURL toURL:stagingURL error:&copyError];
+            }];
+            workError = copyError ?: coordinationError;
+
+            if (!workError && [ZLauncherNBTReader readWorldMetadataAtPath:[stagingPath stringByAppendingPathComponent:@"level.dat"] error:&workError] == nil && !workError) {
+                workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:19
+                    userInfo:@{NSLocalizedDescriptionKey:@"The copied world failed its final metadata check."}];
             }
+            if (!workError && [manager fileExistsAtPath:destination]) {
+                workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:21
+                    userInfo:@{NSLocalizedDescriptionKey:@"A world folder with that name appeared during import. The existing folder was preserved."}];
+            }
+            if (!workError && ![manager moveItemAtPath:stagingPath toPath:destination error:&workError]) {
+                // Leave the existing destination untouched.
+            }
+            if (workError) [manager removeItemAtPath:stagingPath error:nil];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (accessed) [source stopAccessingSecurityScopedResource];
