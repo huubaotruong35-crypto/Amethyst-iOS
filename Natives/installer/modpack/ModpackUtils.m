@@ -39,6 +39,10 @@ static BOOL ZLauncherHasSymlinkInPath(NSString *path, NSString *root) {
 
 @implementation ModpackUtils
 
++ (BOOL)isSafeRelativePath:(NSString *)path {
+    return ZLauncherIsSafeModpackRelativePath(path);
+}
+
 + (void)archive:(UZKArchive *)archive extractDirectory:(NSString *)dir toPath:(NSString *)path error:(NSError *__autoreleasing*)error {
     if (error) *error = nil;
     if (![archive isKindOfClass:UZKArchive.class] ||
