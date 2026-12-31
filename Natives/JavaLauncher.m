@@ -178,7 +178,7 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
             candidate = ZLRendererName(RENDERER_NAME_MTL_ANGLE);
             reason = @"Minecraft 1.20.2 or newer";
         } else {
-            candidate = @(RENDERER_NAME_MOBILEGLUES);
+            candidate = ZLRendererName(RENDERER_NAME_MOBILEGLUES);
             reason = knownVersion ? @"modern Minecraft version" : @"unknown version; MobileGlues fallback";
         }
     }
