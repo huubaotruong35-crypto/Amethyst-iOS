@@ -2,6 +2,7 @@
 #import "LauncherWorldManagerViewController.h"
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
+#import "ZLauncherNBTReader.h"
 #import "utils.h"
 
 @interface LauncherWorldManagerViewController ()
@@ -10,6 +11,7 @@
 
 - (BOOL)isSafeWorldFolderName:(NSString *)name;
 - (BOOL)validateImportedWorldAtURL:(NSURL *)source error:(NSError **)error;
+- (NSString *)backupRootForWorld:(NSDictionary *)world;
 - (void)createBackupForWorld:(NSDictionary *)world;
 - (void)showBackupsForWorld:(NSDictionary *)world sourceView:(UIView *)sourceView;
 - (void)confirmRestoreBackup:(NSDictionary *)backup forWorld:(NSDictionary *)world backupRoot:(NSString *)backupRoot;
@@ -161,6 +163,12 @@
         NSURL *url = [NSURL fileURLWithPath:world[@"path"] isDirectory:YES];
         UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[url] asCopy:YES];
         [self presentViewController:picker animated:YES completion:nil];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Back up now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self createBackupForWorld:world];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"View backups" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self showBackupsForWorld:world sourceView:sourceView];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Duplicate world" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [self duplicateWorld:world];
@@ -510,6 +518,336 @@
                 if (workError) [self showMessage:@"Import failed" message:workError.localizedDescription ?: @"Unable to import this world."];
                 else [self showMessage:@"World imported" message:@"The world was copied into the selected installation's saves folder."];
                 [self reloadWorlds];
+            }];
+        });
+    });
+}
+
+
+- (NSString *)backupRootForWorld:(NSDictionary *)world {
+    NSString *folderName = [world[@"folder"] isKindOfClass:NSString.class] ? world[@"folder"] : nil;
+    NSString *gameDirectory = [self.savesDirectory stringByDeletingLastPathComponent];
+    if (![self isSafeWorldFolderName:folderName] || gameDirectory.length == 0) return nil;
+
+    NSString *backupBase = [[gameDirectory stringByAppendingPathComponent:@".zlauncher/backups/worlds"]
+        stringByStandardizingPath];
+    NSString *backupRoot = [[backupBase stringByAppendingPathComponent:folderName] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:backupBase insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:backupRoot insideDirectory:gameDirectory] ||
+        [backupRoot isEqualToString:gameDirectory]) {
+        return nil;
+    }
+    return backupRoot;
+}
+
+- (void)createBackupForWorld:(NSDictionary *)world {
+    NSString *sourcePath = [world[@"path"] isKindOfClass:NSString.class] ? world[@"path"] : nil;
+    NSString *savesDirectory = [self.savesDirectory copy];
+    NSString *backupRoot = [self backupRootForWorld:world];
+    if (sourcePath.length == 0 || savesDirectory.length == 0 || backupRoot.length == 0 ||
+        ![ZLauncherGameDataUtils isPath:sourcePath insideDirectory:savesDirectory]) {
+        [self showMessage:@"Backup failed" message:@"The world or backup path is no longer inside the selected installation."];
+        return;
+    }
+
+    NSString *identifier = [NSString stringWithFormat:@"%lld-%@",
+        (long long)llround(NSDate.date.timeIntervalSince1970 * 1000.0),
+        NSUUID.UUID.UUIDString.lowercaseString];
+    NSString *staging = [backupRoot stringByAppendingPathComponent:[@".staging-" stringByAppendingString:identifier]];
+    NSString *destination = [backupRoot stringByAppendingPathComponent:identifier];
+    NSString *stagingWorld = [staging stringByAppendingPathComponent:@"world"];
+    NSString *destinationWorld = [destination stringByAppendingPathComponent:@"world"];
+
+    if (![ZLauncherGameDataUtils isPath:staging insideDirectory:backupRoot] ||
+        ![ZLauncherGameDataUtils isPath:destination insideDirectory:backupRoot]) {
+        [self showMessage:@"Backup failed" message:@"The backup destination failed path validation."];
+        return;
+    }
+
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Backing up world"
+                                                                       message:@"Validating the save and creating a separate backup…"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:progress animated:YES completion:nil];
+    __weak typeof(self) weakSelf = self;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *workError = nil;
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSURL *sourceURL = [NSURL fileURLWithPath:sourcePath isDirectory:YES];
+        BOOL success = [weakSelf validateImportedWorldAtURL:sourceURL error:&workError];
+
+        if (success && ![manager createDirectoryAtPath:backupRoot
+                           withIntermediateDirectories:YES attributes:nil error:&workError]) {
+            success = NO;
+        }
+        if (success && ([manager fileExistsAtPath:staging] || [manager fileExistsAtPath:destination])) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldBackup" code:1
+                userInfo:@{NSLocalizedDescriptionKey:@"A backup with this identifier already exists."}];
+            success = NO;
+        }
+        if (success && (![ZLauncherGameDataUtils isPath:backupRoot
+                                      insideDirectory:[self.savesDirectory stringByDeletingLastPathComponent]] ||
+                        ![ZLauncherGameDataUtils isPath:staging insideDirectory:backupRoot])) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldBackup" code:2
+                userInfo:@{NSLocalizedDescriptionKey:@"The backup folder failed path validation."}];
+            success = NO;
+        }
+        if (success && ![manager createDirectoryAtPath:staging
+                            withIntermediateDirectories:NO attributes:nil error:&workError]) {
+            success = NO;
+        }
+        if (success && ![manager copyItemAtPath:sourcePath toPath:stagingWorld error:&workError]) {
+            success = NO;
+        }
+        if (success && ![self validateImportedWorldAtURL:[NSURL fileURLWithPath:stagingWorld isDirectory:YES]
+                                                   error:&workError]) {
+            success = NO;
+        }
+        if (success) {
+            NSDictionary *manifest = @{
+                @"formatVersion": @1,
+                @"worldFolder": world[@"folder"] ?: @"World",
+                @"worldName": world[@"name"] ?: world[@"folder"] ?: @"World",
+                @"createdAt": @([NSDate.date timeIntervalSince1970]),
+                @"backupIdentifier": identifier
+            };
+            NSData *manifestData = [NSJSONSerialization dataWithJSONObject:manifest
+                                                                   options:NSJSONWritingPrettyPrinted
+                                                                     error:&workError];
+            if (manifestData == nil ||
+                ![manifestData writeToFile:[staging stringByAppendingPathComponent:@"manifest.json"]
+                                    options:NSDataWritingAtomic error:&workError]) {
+                success = NO;
+            }
+        }
+        if (success && ![manager moveItemAtPath:staging toPath:destination error:&workError]) {
+            success = NO;
+        }
+        if (!success) [manager removeItemAtPath:staging error:nil];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherWorldManagerViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [progress dismissViewControllerAnimated:YES completion:^{
+                if (success) {
+                    [strongSelf showMessage:@"Backup created"
+                                    message:[NSString stringWithFormat:@"A verified backup of %@ was saved inside this installation.", world[@"name"] ?: world[@"folder"]]];
+                } else {
+                    [strongSelf showMessage:@"Backup failed"
+                                    message:workError.localizedDescription ?: @"The world could not be backed up."];
+                }
+            }];
+        });
+    });
+}
+
+- (void)showBackupsForWorld:(NSDictionary *)world sourceView:(UIView *)sourceView {
+    NSString *backupRoot = [self backupRootForWorld:world];
+    if (backupRoot.length == 0) {
+        [self showMessage:@"Backups unavailable" message:@"The backup path failed validation."];
+        return;
+    }
+
+    NSError *directoryError = nil;
+    NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:backupRoot error:&directoryError];
+    if (directoryError && directoryError.code != NSFileReadNoSuchFileError) {
+        [self showMessage:@"Cannot read backups" message:directoryError.localizedDescription];
+        return;
+    }
+
+    NSMutableArray<NSDictionary *> *backups = [NSMutableArray array];
+    for (NSString *entry in entries ?: @[]) {
+        if ([entry hasPrefix:@"."] || entry.length == 0) continue;
+        NSString *backupPath = [backupRoot stringByAppendingPathComponent:entry];
+        if (![ZLauncherGameDataUtils isPath:backupPath insideDirectory:backupRoot]) continue;
+
+        BOOL isDirectory = NO;
+        if (![NSFileManager.defaultManager fileExistsAtPath:backupPath isDirectory:&isDirectory] || !isDirectory) continue;
+        NSDictionary *manifest = [NSDictionary dictionaryWithContentsOfFile:[backupPath stringByAppendingPathComponent:@"manifest.plist"]];
+        if (![manifest isKindOfClass:NSDictionary.class]) {
+            NSData *data = [NSData dataWithContentsOfFile:[backupPath stringByAppendingPathComponent:@"manifest.json"]];
+            id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            manifest = [parsed isKindOfClass:NSDictionary.class] ? parsed : @{};
+        }
+        NSString *worldPath = [backupPath stringByAppendingPathComponent:@"world"];
+        if (![ZLauncherGameDataUtils isPath:worldPath insideDirectory:backupPath] ||
+            ![NSFileManager.defaultManager fileExistsAtPath:[worldPath stringByAppendingPathComponent:@"level.dat"]]) continue;
+
+        NSDate *createdAt = [manifest[@"createdAt"] respondsToSelector:@selector(doubleValue)]
+            ? [NSDate dateWithTimeIntervalSince1970:[manifest[@"createdAt"] doubleValue]]
+            : ([NSFileManager.defaultManager attributesOfItemAtPath:backupPath error:nil][NSFileCreationDate] ?: [NSDate distantPast]);
+        [backups addObject:@{
+            @"path": backupPath,
+            @"worldPath": worldPath,
+            @"folder": world[@"folder"] ?: @"World",
+            @"name": manifest[@"worldName"] ?: world[@"name"] ?: world[@"folder"] ?: @"World",
+            @"createdAt": createdAt
+        }];
+    }
+
+    [backups sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"createdAt"] compare:a[@"createdAt"]];
+    }];
+
+    if (backups.count == 0) {
+        [self showMessage:@"No backups yet" message:@"Create a backup from this world's actions before restoring it."];
+        return;
+    }
+
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"World backups"
+                                                                  message:[NSString stringWithFormat:@"%@ backup(s)", @(backups.count)]
+                                                           preferredStyle:UIAlertControllerStyleActionSheet];
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateStyle = NSDateFormatterMediumStyle;
+    formatter.timeStyle = NSDateFormatterShortStyle;
+    for (NSDictionary *backup in backups) {
+        NSString *title = [formatter stringFromDate:backup[@"createdAt"]];
+        [menu addAction:[UIAlertAction actionWithTitle:title
+                                                 style:UIAlertActionStyleDefault
+                                               handler:^(UIAlertAction *action) {
+            [self confirmRestoreBackup:backup forWorld:world backupRoot:backupRoot];
+        }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                              style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = sourceView ?: self.view;
+    menu.popoverPresentationController.sourceRect = sourceView ? sourceView.bounds : self.view.bounds;
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)confirmRestoreBackup:(NSDictionary *)backup
+                    forWorld:(NSDictionary *)world
+                  backupRoot:(NSString *)backupRoot {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Restore this backup?"
+                                                                   message:@"The current world will first be moved into a separate pre-restore backup. The selected backup will then replace the active save."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                              style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Restore" style:UIAlertActionStyleDestructive
+                                             handler:^(UIAlertAction *action) {
+        [self performRestoreBackup:backup forWorld:world backupRoot:backupRoot];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)performRestoreBackup:(NSDictionary *)backup
+                    forWorld:(NSDictionary *)world
+                  backupRoot:(NSString *)backupRoot {
+    NSString *savesDirectory = [self.savesDirectory copy];
+    NSString *folderName = [world[@"folder"] isKindOfClass:NSString.class] ? world[@"folder"] : nil;
+    NSString *backupPath = [backup[@"path"] isKindOfClass:NSString.class] ? backup[@"path"] : nil;
+    NSString *sourcePath = [backup[@"worldPath"] isKindOfClass:NSString.class]
+        ? backup[@"worldPath"] : [backupPath stringByAppendingPathComponent:@"world"];
+    if (![self isSafeWorldFolderName:folderName] || savesDirectory.length == 0 ||
+        backupRoot.length == 0 || ![ZLauncherGameDataUtils isPath:backupPath insideDirectory:backupRoot] ||
+        ![ZLauncherGameDataUtils isPath:sourcePath insideDirectory:backupPath]) {
+        [self showMessage:@"Restore failed" message:@"The selected backup path failed validation."];
+        return;
+    }
+
+    NSString *destination = [savesDirectory stringByAppendingPathComponent:folderName];
+    NSString *stagingPath = [savesDirectory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".zlauncher-world-restore-%@", NSUUID.UUID.UUIDString]];
+    NSString *rollbackPath = [savesDirectory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".zlauncher-world-rollback-%@", NSUUID.UUID.UUIDString]];
+    NSString *preRestoreBackup = [backupRoot stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"pre-restore-%@-%@", @((long long)llround(NSDate.date.timeIntervalSince1970 * 1000.0)), NSUUID.UUID.UUIDString]];
+    NSString *preRestoreWorld = [preRestoreBackup stringByAppendingPathComponent:@"world"];
+
+    if (![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory] ||
+        ![ZLauncherGameDataUtils isPath:stagingPath insideDirectory:savesDirectory] ||
+        ![ZLauncherGameDataUtils isPath:rollbackPath insideDirectory:savesDirectory] ||
+        ![ZLauncherGameDataUtils isPath:preRestoreBackup insideDirectory:backupRoot]) {
+        [self showMessage:@"Restore failed" message:@"The restore destination failed path validation."];
+        return;
+    }
+
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Restoring world"
+                                                                       message:@"Verifying the backup and replacing the active save safely…"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:progress animated:YES completion:nil];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *workError = nil;
+        NSFileManager *manager = NSFileManager.defaultManager;
+        BOOL success = [self validateImportedWorldAtURL:[NSURL fileURLWithPath:sourcePath isDirectory:YES]
+                                                  error:&workError];
+        if (success && [manager fileExistsAtPath:stagingPath]) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:1
+                userInfo:@{NSLocalizedDescriptionKey:@"The temporary restore folder already exists."}];
+            success = NO;
+        }
+        if (success && ![manager copyItemAtPath:sourcePath toPath:stagingPath error:&workError]) {
+            success = NO;
+        }
+        if (success && ![self validateImportedWorldAtURL:[NSURL fileURLWithPath:stagingPath isDirectory:YES]
+                                                   error:&workError]) {
+            success = NO;
+        }
+
+        BOOL movedCurrent = NO;
+        if (success && [manager fileExistsAtPath:destination]) {
+            if (![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory] ||
+                [manager fileExistsAtPath:preRestoreBackup]) {
+                workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:2
+                    userInfo:@{NSLocalizedDescriptionKey:@"The current save or pre-restore path failed validation."}];
+                success = NO;
+            } else if (![manager createDirectoryAtPath:preRestoreBackup
+                            withIntermediateDirectories:NO attributes:nil error:&workError]) {
+                success = NO;
+            } else if (![manager moveItemAtPath:destination toPath:preRestoreWorld error:&workError]) {
+                success = NO;
+                [manager removeItemAtPath:preRestoreBackup error:nil];
+            } else {
+                movedCurrent = YES;
+                NSDictionary *manifest = @{
+                    @"formatVersion": @1,
+                    @"worldFolder": folderName,
+                    @"worldName": world[@"name"] ?: folderName,
+                    @"createdAt": @([NSDate.date timeIntervalSince1970]),
+                    @"backupIdentifier": preRestoreBackup.lastPathComponent,
+                    @"reason": @"pre-restore"
+                };
+                NSData *manifestData = [NSJSONSerialization dataWithJSONObject:manifest options:NSJSONWritingPrettyPrinted error:&workError];
+                if (manifestData) {
+                    [manifestData writeToFile:[preRestoreBackup stringByAppendingPathComponent:@"manifest.json"]
+                                      options:NSDataWritingAtomic error:&workError];
+                } else {
+                    success = NO;
+                }
+                if (workError) success = NO;
+            }
+        }
+
+        if (success && ![manager moveItemAtPath:stagingPath toPath:destination error:&workError]) {
+            success = NO;
+        }
+        if (!success) {
+            [manager removeItemAtPath:stagingPath error:nil];
+            if (movedCurrent && ![manager fileExistsAtPath:destination]) {
+                NSError *rollbackError = nil;
+                if (![manager moveItemAtPath:preRestoreWorld toPath:destination error:&rollbackError]) {
+                    workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:3
+                        userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"%@ Rollback also failed: %@. The previous world remains at %@.",
+                            workError.localizedDescription ?: @"Restore failed.", rollbackError.localizedDescription ?: @"unknown error", preRestoreWorld]}];
+                } else {
+                    [manager removeItemAtPath:preRestoreBackup error:nil];
+                }
+            }
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherWorldManagerViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [progress dismissViewControllerAnimated:YES completion:^{
+                if (success) {
+                    [strongSelf showMessage:@"World restored"
+                                    message:@"The selected backup is now active. The previous world was kept in a pre-restore backup."];
+                } else {
+                    [strongSelf showMessage:@"Restore failed"
+                                    message:workError.localizedDescription ?: @"The backup could not be restored."];
+                }
+                [strongSelf reloadWorlds];
             }];
         });
     });
