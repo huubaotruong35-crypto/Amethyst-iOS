@@ -152,7 +152,7 @@ Reviewed current official project material for Zalith Launcher 2, MojoLauncher, 
 
 iOS constraints: Android APK renderer/driver plugins cannot be loaded as arbitrary iOS dylibs; renderer updates must be built, signed and shipped with the app. Android-specific Vulkan/Turnip driver extensions, Android storage APIs, and Compose screens are not direct iOS features. Control layouts and modpacks need format validation, not just a renamed file extension.
 
-An iOS-native parity improvement is now implemented at source level: safe import/export of compatible Pojav/Amethyst JSON control layouts through the Files document picker. More advanced conversion (Zalith/FCL formats), quick-download, per-version LWJGL, keyboard-aware magnifier, complete loader installation, and persistent download queue remain separate work. The new control-layout flow still needs a successful CI compile and on-device regression testing.
+Two iOS-native control-editor improvements are now implemented at source level: safe import/export of compatible Pojav/Amethyst JSON control layouts through the Files document picker, plus a Style Cabinet with four appearance presets and grouped Undo. The presets change colors, stroke, opacity and corner radius while leaving button positions and key bindings unchanged. More advanced conversion (Zalith/FCL formats), quick-download, per-version LWJGL, keyboard-aware magnifier, complete loader installation, and persistent download queue remain separate work. These controls still need a successful CI compile and on-device regression testing.
 
 ## Remaining parity work
 
