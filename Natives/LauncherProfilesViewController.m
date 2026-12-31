@@ -356,6 +356,7 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
         @"gameDir": relativeDirectory
     } mutableCopy];
     PLProfiles.current.selectedProfileName = name;
+    [PLProfiles.current save];
     [self.tableView reloadData];
     [(LauncherNavigationController *)self.navigationController performSelector:@selector(reloadProfileList)];
 }
