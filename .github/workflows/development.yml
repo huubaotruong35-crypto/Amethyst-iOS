@@ -5,9 +5,6 @@ on:
     branches-ignore:
       - 'l10n_main'
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches-ignore:
-      - 'l10n_main'
   workflow_dispatch:
 
 concurrency:
