@@ -357,6 +357,7 @@ payload: native dep_mg java jre assets dep_lwjgl34
 	cp -R $(SOURCEDIR)/JavaApp/libs/others/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	cp $(SOURCEDIR)/JavaApp/build/*.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	cp -R $(WORKINGDIR)/lwjgl34/Frameworks341/* $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks341/ || exit 1
+	cp -R $(WORKINGDIR)/lwjgl34/Frameworks/MoltenVK.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
 	cp $(WORKINGDIR)/lwjgl34/libs341/lwjgl.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs341/lwjgl.jar || exit 1
 	cp $(WORKINGDIR)/lwjgl34/manifest.json $(WORKINGDIR)/AngelAuraAmethyst.app/libs341/manifest.json || exit 1
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo || exit 1
