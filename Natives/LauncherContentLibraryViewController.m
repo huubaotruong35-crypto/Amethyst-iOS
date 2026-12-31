@@ -1366,13 +1366,15 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         __weak typeof(self) weakSelf = self;
         [self.downloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *cancelAction) {
             weakSelf.cancelledByUser = YES;
-            if (weakSelf.activeDownloadIdentifier.length > 0) {
+            NSString *activeIdentifier = [weakSelf.activeDownloadIdentifier copy];
+            if (activeIdentifier.length > 0) {
                 [[ZLauncherBackgroundDownloadManager sharedManager]
-                    cancelDownloadWithIdentifier:weakSelf.activeDownloadIdentifier];
+                    cancelDownloadWithIdentifier:activeIdentifier];
             } else {
                 [weakSelf.activeDownloadTask cancel];
-                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf downloadNextInstallPlanItem]; });
             }
+            [weakSelf clearPendingInstallPlan];
+            [weakSelf finishDownloadWithTitle:nil message:nil];
         }]];
         [self presentViewController:self.downloadAlert animated:YES completion:^{
             [self downloadNextInstallPlanItem];
@@ -1566,6 +1568,11 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         ![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:gameDirectory] ||
         ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory) ||
         index > plan.count) {
+        if (identifier.length > 0 && index < plan.count) {
+            NSString *staleTaskIdentifier = [NSString stringWithFormat:@"%@-%lu", identifier, (unsigned long)index];
+            [[ZLauncherBackgroundDownloadManager sharedManager] cancelDownloadWithIdentifier:staleTaskIdentifier];
+            [[ZLauncherBackgroundDownloadManager sharedManager] removeDownloadRecordForIdentifier:staleTaskIdentifier];
+        }
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
         return;
     }
@@ -1903,6 +1910,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self.downloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         weakSelf.cancelledByUser = YES;
         [[ZLauncherBackgroundDownloadManager sharedManager] cancelDownloadWithIdentifier:identifier];
+        [weakSelf clearPendingSingleDownloadState];
+        [weakSelf finishDownloadWithTitle:nil message:nil];
     }]];
     [self presentViewController:self.downloadAlert animated:YES completion:nil];
 
