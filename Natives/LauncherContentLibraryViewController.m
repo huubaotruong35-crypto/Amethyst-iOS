@@ -829,7 +829,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         UIButton *quickButton = [UIButton buttonWithType:UIButtonTypeSystem];
         quickButton.frame = CGRectMake(40, 0, 36, 38);
         quickButton.tag = indexPath.row;
-        [quickButton setImage:[UIImage systemImageNamed:@"bolt.down"] forState:UIControlStateNormal];
+        [quickButton setImage:[UIImage systemImageNamed:@"arrow.down.circle.fill"] forState:UIControlStateNormal];
         quickButton.tintColor = self.isQuickPreparing ? UIColor.tertiaryLabelColor : self.view.tintColor;
         quickButton.enabled = !self.isQuickPreparing && !self.installingDependencyPlan && self.activeDownloadTask == nil;
         quickButton.accessibilityLabel = @"Quick download newest compatible version";
