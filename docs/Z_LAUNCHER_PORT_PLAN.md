@@ -107,6 +107,13 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Refresh saved Modrinth project metadata from the API and mark projects returning HTTP 404 as unavailable without deleting the user's favorite.
 - [ ] Add multi-platform favorites and on-device regression tests.
 
+### Diagnostics
+- [x] Add a Diagnostics menu screen for the selected installation.
+- [x] List recent game logs and crash reports, limit file sizes, and reject paths or symlinks outside the selected game's data directory.
+- [x] Share individual log/crash files through the iOS share sheet.
+- [x] Generate an environment report with app/OS/device, Minecraft version, Java selection, and renderer while excluding account names, credentials, tokens, and full filesystem paths.
+- [ ] Add searchable log content, crash stack summaries, JVM/renderer compatibility checks, and on-device privacy regression tests.
+
 ### Downloads
 - [x] Show a per-file progress list for active download batches.
 - [x] Allow the user to cancel the active batch with confirmation; canceling clears the active task/session while leaving already-installed files intact.
@@ -137,7 +144,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 2. **Modpack installer:** automatic Forge/NeoForge setup, mirror fallback for Modrinth files, optional-file selection, richer install summaries, and full transactional rollback if a pack fails halfway through. The current importer preflights manifest paths, client environment, published checksums/sizes, and archive overrides, but it deliberately refuses Forge/NeoForge packs rather than creating a broken profile.
 3. **Download queue:** a persistent queue spanning versions, runtimes and modpacks, with per-item pause/resume/retry and recovery after app termination. The current progress controller can cancel the active download batch, but it is not yet a persistent cross-subsystem queue.
 4. **File and world tools:** multi-select copy/move, trash/undo, robust backup/restore, and regression tests for large archives and save folders.
-5. **Diagnostics:** searchable game/launcher logs, crash report summaries, environment diagnostics, and actionable compatibility checks before launch.
+5. **Diagnostics:** add searchable log filters, crash report summaries, deeper environment checks, JVM/renderer compatibility preflight, and exportable redacted reports. The first diagnostics screen now lists recent log/crash files from the selected installation and shares an environment report without credentials.
 6. **Platform and UI polish:** original Z Launcher icon/launch branding, responsive iPhone/iPad screens, accessibility/localization, and renderer compatibility guidance.
 7. **Validation:** real iPhone tests for Microsoft sign-in/refresh/offline use, Java 8/17/21/25, renderers, vanilla and snapshot versions, loader combinations, modpacks, worlds, servers, and controls.
 
