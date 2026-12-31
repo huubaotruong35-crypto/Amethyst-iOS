@@ -84,6 +84,12 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 **Offline limitation:** offline mode can only launch game files and versions that were already downloaded. Creating a new offline profile follows the previously-authenticated-account gate. Microsoft/Xbox online services, multiplayer authentication, and fresh downloads still require connectivity. An unavailable or invalid refresh token is not treated as a successful login.
 
+### Saved projects and profile-aware content paths
+- [x] Add persistent Modrinth project favorites with saved metadata and favorite/unfavorite controls in catalog results.
+- [x] Add a dedicated favorites view with local text filtering and project-version selection through the existing Modrinth detail flow.
+- [x] Resolve installed mods/resource packs/shaders through the same validated per-installation game-data path used by the game runtime and world manager.
+- [ ] Add remote favorite refresh, deleted-project state, multi-platform favorites, and on-device regression tests.
+
 ## Remaining parity work
 
 1. **Installation manager:** create, rename, duplicate, select, and remove isolated instances; select game version and loader; isolate mods, configs, saves, resource packs, and shader packs per instance.

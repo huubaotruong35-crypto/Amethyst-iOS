@@ -4,6 +4,7 @@
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
 #import "PLProfiles.h"
+#import "ZLauncherGameDataUtils.h"
 #import "UIKit+AFNetworking.h"
 #import "utils.h"
 #import "installer/ModpackInstallViewController.h"
@@ -22,6 +23,10 @@
 @property(nonatomic, strong) UIAlertController *downloadAlert;
 @property(nonatomic, strong) UIBarButtonItem *accountButtonItem;
 @property(nonatomic, strong) UIBarButtonItem *installedContentButtonItem;
+@property(nonatomic, strong) UIBarButtonItem *favoritesButtonItem;
+@property(nonatomic, strong) UIView *catalogHeader;
+@property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *favoriteProjects;
+@property(nonatomic) BOOL showingFavorites;
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *installedEntries;
 @property(nonatomic) BOOL showingInstalledContent;
 @property(nonatomic) NSUInteger searchGeneration;
@@ -67,12 +72,18 @@
                                                                        target:self
                                                                        action:@selector(toggleInstalledContent:)];
     self.installedContentButtonItem.accessibilityLabel = @"Installed content";
-    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.installedContentButtonItem];
+    self.favoritesButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"star"]
+                                                                style:UIBarButtonItemStylePlain
+                                                               target:self
+                                                               action:@selector(toggleFavorites:)];
+    self.favoritesButtonItem.accessibilityLabel = @"Favorite projects";
+    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.favoritesButtonItem, self.installedContentButtonItem];
     self.navigationItem.leftItemsSupplementBackButton = YES;
 
     self.modrinth = [ModrinthAPI new];
     self.results = [NSMutableArray new];
     self.installedEntries = [NSMutableArray new];
+    self.favoriteProjects = [self loadFavoriteProjects];
     self.projectType = @"mod";
 
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
@@ -92,6 +103,7 @@
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 104.0)];
     header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.catalogHeader = header;
     self.typeSelector.translatesAutoresizingMaskIntoConstraints = NO;
     [header addSubview:self.typeSelector];
 
@@ -137,7 +149,7 @@
     UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
     LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
     self.accountButtonItem = [menu drawAccountButton];
-    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.installedContentButtonItem];
+    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.favoritesButtonItem, self.installedContentButtonItem];
 }
 
 - (void)changeContentType:(UISegmentedControl *)sender {
@@ -245,24 +257,49 @@
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(runDebouncedSearch) object:nil];
     if (self.showingInstalledContent) {
         [self performSelector:@selector(reloadInstalledContent) withObject:nil afterDelay:0.15];
+    } else if (self.showingFavorites) {
+        [self performSelector:@selector(reloadFavoriteProjects) withObject:nil afterDelay:0.12];
     } else {
         [self performSelector:@selector(runDebouncedSearch) withObject:nil afterDelay:0.45];
     }
 }
 
 - (void)runDebouncedSearch {
-    if (!self.showingInstalledContent) [self loadSearchResultsWithPreviousPage:NO];
+    if (!self.showingInstalledContent && !self.showingFavorites) [self loadSearchResultsWithPreviousPage:NO];
+}
+
+- (void)toggleFavorites:(id)sender {
+    self.showingFavorites = !self.showingFavorites;
+    self.showingInstalledContent = NO;
+    self.searchGeneration += 1;
+    self.favoritesButtonItem.tintColor = self.showingFavorites ? self.view.tintColor : nil;
+    self.installedContentButtonItem.tintColor = nil;
+    [self updateCatalogHeaderForCurrentMode];
+
+    if (self.showingFavorites) {
+        self.navigationItem.prompt = @"Favorite Modrinth projects";
+        self.searchController.searchBar.placeholder = @"Search saved favorites";
+        [self reloadFavoriteProjects];
+    } else {
+        self.navigationItem.prompt = nil;
+        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search %@ on Modrinth",
+            [self.projectType isEqualToString:@"resourcepack"] ? @"resource packs" :
+            [self.projectType isEqualToString:@"shader"] ? @"shaders" : @"mods"];
+        [self loadSearchResultsWithPreviousPage:NO];
+    }
 }
 
 - (void)toggleInstalledContent:(id)sender {
     self.showingInstalledContent = !self.showingInstalledContent;
+    self.showingFavorites = NO;
+    self.searchGeneration += 1;
+    self.favoritesButtonItem.tintColor = nil;
     self.installedContentButtonItem.tintColor = self.showingInstalledContent ? self.view.tintColor : nil;
+    [self updateCatalogHeaderForCurrentMode];
 
     if (self.showingInstalledContent) {
         self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search installed %@", self.targetFolderName];
         self.navigationItem.prompt = [NSString stringWithFormat:@"Installed %@", self.targetFolderName];
-        self.gameVersionFilterButton.hidden = YES;
-        self.loaderFilterButton.hidden = YES;
         [self reloadInstalledContent];
     } else {
         self.gameVersionFilterButton.hidden = NO;
@@ -274,6 +311,97 @@
         [self.tableView reloadData];
         [self loadSearchResultsWithPreviousPage:NO];
     }
+}
+
+- (void)updateCatalogHeaderForCurrentMode {
+    BOOL compact = self.showingInstalledContent || self.showingFavorites;
+    self.typeSelector.hidden = compact;
+    self.gameVersionFilterButton.hidden = compact;
+    self.loaderFilterButton.hidden = compact;
+
+    CGRect frame = self.catalogHeader.frame;
+    frame.size.height = compact ? 4.0 : 104.0;
+    self.catalogHeader.frame = frame;
+    self.tableView.tableHeaderView = self.catalogHeader;
+}
+
+- (NSMutableArray<NSMutableDictionary *> *)loadFavoriteProjects {
+    id saved = [[NSUserDefaults standardUserDefaults] objectForKey:@"ZLauncherFavoriteModrinthProjects"];
+    NSMutableArray *valid = [NSMutableArray array];
+    if (![saved isKindOfClass:NSArray.class]) return valid;
+
+    for (id entry in (NSArray *)saved) {
+        if (![entry isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *item = entry;
+        NSString *projectID = item[@"id"];
+        NSString *title = item[@"title"];
+        if (![projectID isKindOfClass:NSString.class] || projectID.length == 0 ||
+            ![title isKindOfClass:NSString.class] || title.length == 0) continue;
+        [valid addObject:item.mutableCopy];
+    }
+    return valid;
+}
+
+- (void)saveFavoriteProjects {
+    [[NSUserDefaults standardUserDefaults] setObject:self.favoriteProjects ?: @[] forKey:@"ZLauncherFavoriteModrinthProjects"];
+}
+
+- (BOOL)isFavoriteProjectID:(NSString *)projectID {
+    if (projectID.length == 0) return NO;
+    return [self.favoriteProjects filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"id == %@", projectID]].count > 0;
+}
+
+- (void)toggleFavoriteProject:(NSDictionary *)item {
+    NSString *projectID = item[@"id"];
+    if (![projectID isKindOfClass:NSString.class] || projectID.length == 0) return;
+
+    NSUInteger index = [self.favoriteProjects indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger idx, BOOL *stop) {
+        return [entry[@"id"] isEqualToString:projectID];
+    }];
+    if (index != NSNotFound) {
+        [self.favoriteProjects removeObjectAtIndex:index];
+    } else {
+        NSMutableDictionary *saved = [@{
+            @"id": projectID,
+            @"title": item[@"title"] ?: @"Untitled project",
+            @"description": item[@"description"] ?: @"",
+            @"projectType": item[@"projectType"] ?: @"mod",
+            @"apiSource": item[@"apiSource"] ?: @1,
+            @"isModpack": item[@"isModpack"] ?: @NO,
+            @"savedAt": @((long long)[NSDate.date timeIntervalSince1970])
+        } mutableCopy];
+        for (NSString *key in @[@"imageUrl", @"author", @"downloads"]) {
+            if (item[key] != nil) saved[key] = item[key];
+        }
+        [self.favoriteProjects addObject:saved];
+    }
+    [self saveFavoriteProjects];
+
+    if (self.showingFavorites) {
+        [self reloadFavoriteProjects];
+    } else {
+        [self.tableView reloadData];
+    }
+}
+
+- (void)reloadFavoriteProjects {
+    NSString *query = self.searchController.searchBar.text ?: @"";
+    NSString *needle = query.lowercaseString;
+    NSArray *sorted = [self.favoriteProjects sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"savedAt"] compare:a[@"savedAt"]];
+    }];
+    [self.results removeAllObjects];
+    for (NSDictionary *entry in sorted) {
+        NSString *title = [entry[@"title"] description] ?: @"";
+        NSString *description = [entry[@"description"] description] ?: @"";
+        if (needle.length > 0 &&
+            [title.lowercaseString rangeOfString:needle].location == NSNotFound &&
+            [description.lowercaseString rangeOfString:needle].location == NSNotFound) continue;
+        [self.results addObject:entry.mutableCopy];
+    }
+    self.isLoading = NO;
+    [self.tableView reloadData];
+    [self updateEmptyState];
 }
 
 - (NSString *)installedContentDirectory {
@@ -410,6 +538,7 @@
 }
 
 - (void)loadSearchResultsWithPreviousPage:(BOOL)previousPage {
+    if (self.showingInstalledContent || self.showingFavorites) return;
     NSString *query = self.searchController.searchBar.text ?: @"";
     NSUInteger generation = self.searchGeneration;
 
@@ -452,7 +581,7 @@
 
 - (void)updateEmptyState {
     if ((self.showingInstalledContent && self.installedEntries.count > 0) ||
-        (!self.showingInstalledContent && self.results.count > 0)) {
+        ((self.showingFavorites || !self.showingInstalledContent) && self.results.count > 0)) {
         self.tableView.backgroundView = nil;
         return;
     }
@@ -464,7 +593,9 @@
     message.font = [UIFont systemFontOfSize:15.0];
     message.text = self.showingInstalledContent
         ? @"No installed content was found in this profile's folder."
-        : self.isLoading ? @"Searching Modrinth…" : @"Search for a mod, resource pack or shader.";
+        : self.showingFavorites
+            ? @"No saved favorites. Tap the star on a Modrinth project to save it here."
+            : self.isLoading ? @"Searching Modrinth…" : @"Search for a mod, resource pack or shader.";
     self.tableView.backgroundView = message;
 }
 
@@ -522,11 +653,27 @@
     [cell.imageView setImageWithURL:[NSURL URLWithString:item[@"imageUrl"] ?: @""]
                    placeholderImage:placeholder];
 
-    if (indexPath.row >= self.results.count - 3 &&
+    UIButton *favoriteButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    favoriteButton.frame = CGRectMake(0, 0, 38, 38);
+    favoriteButton.tag = indexPath.row;
+    BOOL favorited = [self isFavoriteProjectID:item[@"id"]];
+    [favoriteButton setImage:[UIImage systemImageNamed:favorited ? @"star.fill" : @"star"] forState:UIControlStateNormal];
+    favoriteButton.tintColor = favorited ? UIColor.systemYellowColor : UIColor.secondaryLabelColor;
+    favoriteButton.accessibilityLabel = favorited ? @"Remove from favorites" : @"Add to favorites";
+    [favoriteButton addTarget:self action:@selector(toggleFavoriteFromCell:) forControlEvents:UIControlEventTouchUpInside];
+    cell.accessoryView = favoriteButton;
+
+    if (!self.showingFavorites && indexPath.row >= self.results.count - 3 &&
         !self.modrinth.reachedLastPage && !self.isLoading) {
         [self loadSearchResultsWithPreviousPage:YES];
     }
     return cell;
+}
+
+- (void)toggleFavoriteFromCell:(UIButton *)sender {
+    if (sender.tag < 0 || sender.tag >= self.results.count) return;
+    NSDictionary *item = self.results[sender.tag];
+    [self toggleFavoriteProject:item];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -614,16 +761,13 @@
 }
 
 - (NSString *)gameDirectoryForSelectedProfile {
-    const char *gameDirValue = getenv("GAME_DIR");
-    NSString *gameDirectory = gameDirValue ? [NSString stringWithUTF8String:gameDirValue] : NSHomeDirectory();
-    NSString *profileDirectory = [PLProfiles resolveKeyForCurrentProfile:@"gameDir"];
-
-    if (profileDirectory.length > 0 && ![profileDirectory isEqualToString:@"."]) {
-        gameDirectory = profileDirectory.isAbsolutePath
-            ? profileDirectory
-            : [gameDirectory stringByAppendingPathComponent:profileDirectory];
+    NSError *error = nil;
+    NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
+    NSString *directory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&error];
+    if (directory.length == 0 && error != nil) {
+        NSLog(@"[ZLauncher] Failed to resolve selected installation game-data path: %@", error.localizedDescription);
     }
-    return gameDirectory.stringByStandardizingPath;
+    return directory;
 }
 
 - (NSString *)targetFolderName {
