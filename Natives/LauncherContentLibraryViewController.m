@@ -911,11 +911,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
                 continue;
             }
             NSDictionary *file = [strongSelf primaryFileForModrinthVersion:candidate];
+            if (![file isKindOfClass:NSDictionary.class]) continue;
             NSString *filename = [file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"";
-            if (![file isKindOfClass:NSDictionary.class] ||
-                ![filename.pathExtension.lowercaseString isEqualToString:requiredExtension]) {
-                continue;
-            }
+            if (![filename.pathExtension.lowercaseString isEqualToString:requiredExtension]) continue;
 
             if (!selectedVersion) {
                 selectedVersion = candidate;
