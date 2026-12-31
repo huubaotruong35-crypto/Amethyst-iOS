@@ -2,6 +2,9 @@
 from pathlib import Path
 
 source = Path("Natives/egl_bridge.m").read_text(encoding="utf-8")
+bridge_header = Path("Natives/ctxbridges/bridge_tbl.h").read_text(encoding="utf-8")
+gl_bridge = Path("Natives/ctxbridges/gl_bridge.m").read_text(encoding="utf-8")
+osm_bridge = Path("Natives/ctxbridges/osm_bridge.m").read_text(encoding="utf-8")
 gl_bridge = Path("Natives/ctxbridges/gl_bridge.m").read_text(encoding="utf-8")
 build = Path("Natives/scripts/build_gl4es_ios.sh").read_text(encoding="utf-8")
 
@@ -40,6 +43,12 @@ assert "g_lastGLContext = context;" in create_body
 terminate_body = function_body("void pojavTerminate()")
 assert "g_openGLInitialized = NO;" in terminate_body
 assert "g_gl4esInitialized = false;" in terminate_body
+assert "extern __thread basic_render_window_t *currentBundle;" in bridge_header
+assert "static __thread basic_render_window_t* currentBundle;" not in bridge_header
+assert source.count("__thread basic_render_window_t *currentBundle = NULL;") == 1
+assert "currentBundle = (basic_render_window_t *)bundle;" in gl_bridge
+assert "currentBundle = (basic_render_window_t *)bundle;" in osm_bridge
+assert "br_get_current()" in init_body
 assert "br_make_current(g_lastGLContext)" in terminate_body
 assert terminate_body.index("br_make_current(g_lastGLContext)") < terminate_body.index("g_gl4esClose()")
 assert terminate_body.index("br_terminate()") < terminate_body.index("g_lastGLContext = NULL;")
