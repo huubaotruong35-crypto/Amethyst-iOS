@@ -7,6 +7,9 @@
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
+#include <errno.h>
+#include <sys/stat.h>
+
 @interface LauncherPrefGameDirViewController ()<UITextFieldDelegate>
 @property(nonatomic) NSMutableArray *array;
 @end
@@ -41,8 +44,8 @@
             userInfo:@{NSLocalizedDescriptionKey:@"The game-data folder must remain inside the launcher instances directory."}];
         return nil;
     }
-    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:target error:nil];
-    if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+    struct stat pathStat;
+    if (lstat(target.fileSystemRepresentation, &pathStat) == 0 && S_ISLNK(pathStat.st_mode)) {
         if (error) *error = [NSError errorWithDomain:@"ZLauncherInstances" code:3
             userInfo:@{NSLocalizedDescriptionKey:@"Symbolic-link game-data folders cannot be selected or modified here."}];
         return nil;
@@ -96,6 +99,18 @@
         return;
     }
     NSString *lasmPath = [NSString stringWithUTF8String:gameDirValue];
+    struct stat gameDirStat;
+    if (lstat(lasmPath.fileSystemRepresentation, &gameDirStat) == 0) {
+        if (!S_ISLNK(gameDirStat.st_mode)) {
+            showDialog(localize(@"Cannot switch game-data folder", nil),
+                       @"The current Minecraft data path is a real folder, not a launcher symlink. To protect existing saves and files, Z Launcher will not remove or replace it automatically. Back up or migrate that folder first.");
+            return;
+        }
+    } else if (errno != ENOENT) {
+        showDialog(localize(@"Error", nil), @"The current Minecraft data path could not be checked safely.");
+        return;
+    }
+
     NSError *linkError = nil;
     [NSFileManager.defaultManager removeItemAtPath:lasmPath error:&linkError];
     if (linkError && [NSFileManager.defaultManager fileExistsAtPath:lasmPath]) {
