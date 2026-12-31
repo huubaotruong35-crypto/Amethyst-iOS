@@ -36,11 +36,27 @@ jobs:
 
       - name: Install native build tools
         run: |
-          brew install make cmake ldid
+          set -euo pipefail
+          # The hosted macOS image already includes CMake. Do not ask Homebrew
+          # to upgrade it: that can trigger an unrelated OpenSSL link conflict.
+          brew install make
+          if ! brew install ldid; then
+            # Homebrew can finish installing ldid but return non-zero when a
+            # keg-only OpenSSL link conflicts with the image's legacy symlink.
+            LDID_PREFIX="$(brew --prefix ldid)"
+            if [ ! -x "$LDID_PREFIX/bin/ldid" ]; then
+              echo "::error::ldid was not installed; cannot sign the iOS Mach-O payload."
+              exit 1
+            fi
+            echo "::warning::Homebrew reported a link conflict after installing ldid; using the verified keg binary."
+            echo "$LDID_PREFIX/bin" >> "$GITHUB_PATH"
+          fi
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           command -v gmake
           command -v cmake
           command -v ldid
+          cmake --version
+          ldid -h >/dev/null 2>&1 || true
 
       - name: Verify Apple and Java toolchains
         run: |
