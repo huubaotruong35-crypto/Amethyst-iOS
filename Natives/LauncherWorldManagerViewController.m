@@ -7,6 +7,13 @@
 @interface LauncherWorldManagerViewController ()
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *worlds;
 @property(nonatomic, copy) NSString *savesDirectory;
+
+- (BOOL)isSafeWorldFolderName:(NSString *)name;
+- (BOOL)validateImportedWorldAtURL:(NSURL *)source error:(NSError **)error;
+- (void)createBackupForWorld:(NSDictionary *)world;
+- (void)showBackupsForWorld:(NSDictionary *)world sourceView:(UIView *)sourceView;
+- (void)confirmRestoreBackup:(NSDictionary *)backup forWorld:(NSDictionary *)world backupRoot:(NSString *)backupRoot;
+- (void)performRestoreBackup:(NSDictionary *)backup forWorld:(NSDictionary *)world backupRoot:(NSString *)backupRoot;
 @end
 
 @implementation LauncherWorldManagerViewController
