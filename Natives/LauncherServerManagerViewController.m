@@ -40,8 +40,15 @@
 
     UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addServer)];
     UIBarButtonItem *refresh = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refreshAll)];
-    UIBarButtonItem *import = [[UIBarButtonItem alloc] initWithTitle:@"Import" style:UIBarButtonItemStylePlain target:self action:@selector(importMinecraftServers)];
-    self.navigationItem.rightBarButtonItems = @[refresh, add, import];
+    UIAction *importAction = [UIAction actionWithTitle:@"Import from current installation" image:[UIImage systemImageNamed:@"tray.and.arrow.down"] identifier:nil handler:^(UIAction *action) {
+        [self importMinecraftServers];
+    }];
+    UIAction *exportAction = [UIAction actionWithTitle:@"Export as servers.dat" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *action) {
+        [self exportMinecraftServers];
+    }];
+    UIBarButtonItem *more = [[UIBarButtonItem alloc] initWithTitle:@"More" style:UIBarButtonItemStylePlain target:nil action:nil];
+    more.menu = [UIMenu menuWithTitle:@"" children:@[importAction, exportAction]];
+    self.navigationItem.rightBarButtonItems = @[refresh, add, more];
     self.navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
     self.navigationItem.leftItemsSupplementBackButton = YES;
     [self updateEmptyState];
@@ -185,6 +192,32 @@
     [self refreshAll];
     [self showMessage:@"Server import complete"
               message:[NSString stringWithFormat:@"Added %lu new server(s) from the selected installation's servers.dat. The original file was not changed.", (unsigned long)added]];
+}
+
+- (void)exportMinecraftServers {
+    if (self.servers.count == 0) {
+        [self showMessage:@"Nothing to export" message:@"Add or import at least one server before exporting servers.dat."];
+        return;
+    }
+
+    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"ZLauncherExport-%@", NSUUID.UUID.UUIDString]];
+    NSError *error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:&error]) {
+        [self showMessage:@"Export failed" message:error.localizedDescription ?: @"Unable to create a temporary export folder."];
+        return;
+    }
+
+    NSString *outputPath = [directory stringByAppendingPathComponent:@"servers.dat"];
+    if (![ZLauncherNBTReader writeServerList:self.servers toPath:outputPath error:&error]) {
+        [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        [self showMessage:@"Export failed" message:error.localizedDescription ?: @"Unable to generate the Minecraft server list."];
+        return;
+    }
+
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForExportingURLs:@[[NSURL fileURLWithPath:outputPath]]
+                      asCopy:YES];
+    [self presentViewController:picker animated:YES completion:nil];
 }
 
 - (void)addServer {

@@ -269,7 +269,120 @@ static NSArray<NSDictionary *> *ZLParseServerList(NSData *data, NSError **error)
     return servers;
 }
 
+static void ZLAppendNBTU16(NSMutableData *data, uint16_t value) {
+    uint8_t bytes[2] = {(uint8_t)(value >> 8), (uint8_t)value};
+    [data appendBytes:bytes length:sizeof(bytes)];
+}
+
+static void ZLAppendNBTU32(NSMutableData *data, uint32_t value) {
+    uint8_t bytes[4] = {(uint8_t)(value >> 24), (uint8_t)(value >> 16), (uint8_t)(value >> 8), (uint8_t)value};
+    [data appendBytes:bytes length:sizeof(bytes)];
+}
+
+static BOOL ZLAppendNBTString(NSMutableData *data, NSString *string) {
+    NSData *encoded = [(string ?: @"") dataUsingEncoding:NSUTF8StringEncoding];
+    if (encoded == nil || encoded.length > UINT16_MAX) return NO;
+    ZLAppendNBTU16(data, (uint16_t)encoded.length);
+    [data appendData:encoded];
+    return YES;
+}
+
+static BOOL ZLAppendNamedNBTString(NSMutableData *data, NSString *name, NSString *value) {
+    uint8_t stringTag = 8;
+    [data appendBytes:&stringTag length:1];
+    return ZLAppendNBTString(data, name) && ZLAppendNBTString(data, value);
+}
+
+static NSData *ZLCompressGzip(NSData *input, NSError **error) {
+    if (input.length == 0 || input.length > 4U * 1024U * 1024U || input.length > UINT_MAX) {
+        if (error) *error = ZLNBTReturnError(11, @"The server list is empty or larger than the supported export limit.");
+        return nil;
+    }
+
+    z_stream stream;
+    memset(&stream, 0, sizeof(stream));
+    stream.next_in = (Bytef *)input.bytes;
+    stream.avail_in = (uInt)input.length;
+    if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+        if (error) *error = ZLNBTReturnError(12, @"Unable to initialize gzip compression.");
+        return nil;
+    }
+
+    NSMutableData *output = [NSMutableData data];
+    uint8_t buffer[32 * 1024];
+    int result = Z_OK;
+    while (result != Z_STREAM_END) {
+        stream.next_out = buffer;
+        stream.avail_out = (uInt)sizeof(buffer);
+        result = deflate(&stream, Z_FINISH);
+        if (result != Z_OK && result != Z_STREAM_END) break;
+        NSUInteger produced = sizeof(buffer) - stream.avail_out;
+        if (produced > 0) [output appendBytes:buffer length:produced];
+        if (output.length > 8U * 1024U * 1024U) {
+            result = Z_MEM_ERROR;
+            break;
+        }
+    }
+    deflateEnd(&stream);
+    if (result != Z_STREAM_END || output.length == 0) {
+        if (error) *error = ZLNBTReturnError(13, @"The server list could not be compressed.");
+        return nil;
+    }
+    return output;
+}
+
 @implementation ZLauncherNBTReader
+
++ (BOOL)writeServerList:(NSArray<NSDictionary *> *)servers toPath:(NSString *)outputPath error:(NSError **)error {
+    if (![servers isKindOfClass:NSArray.class] || servers.count > 10000 || outputPath.length == 0) {
+        if (error) *error = ZLNBTReturnError(14, @"The server list or output path is invalid.");
+        return NO;
+    }
+
+    NSMutableData *nbtData = [NSMutableData data];
+    uint8_t compoundTag = 10;
+    uint8_t listTag = 9;
+    uint8_t byteTag = 1;
+    uint8_t endTag = 0;
+
+    [nbtData appendBytes:&compoundTag length:1];
+    ZLAppendNBTU16(nbtData, 0); // Root compound name
+    [nbtData appendBytes:&listTag length:1];
+    if (!ZLAppendNBTString(nbtData, @"servers")) {
+        if (error) *error = ZLNBTReturnError(15, @"The server list tag name could not be encoded.");
+        return NO;
+    }
+    [nbtData appendBytes:&compoundTag length:1];
+    ZLAppendNBTU32(nbtData, (uint32_t)servers.count);
+
+    for (NSDictionary *server in servers) {
+        NSString *name = [server[@"name"] isKindOfClass:NSString.class] ? server[@"name"] : @"Minecraft server";
+        NSString *address = [server[@"address"] isKindOfClass:NSString.class] ? server[@"address"] : @"";
+        if (name.length == 0 || address.length == 0 ||
+            !ZLAppendNamedNBTString(nbtData, @"name", name) ||
+            !ZLAppendNamedNBTString(nbtData, @"ip", address)) {
+            if (error) *error = ZLNBTReturnError(16, @"A server name or address could not be encoded as valid NBT.");
+            return NO;
+        }
+        [nbtData appendBytes:&byteTag length:1];
+        if (!ZLAppendNBTString(nbtData, @"acceptTextures")) {
+            if (error) *error = ZLNBTReturnError(17, @"The server settings tag could not be encoded.");
+            return NO;
+        }
+        uint8_t askBeforeAccepting = 0;
+        [nbtData appendBytes:&askBeforeAccepting length:1];
+        [nbtData appendBytes:&endTag length:1];
+    }
+    [nbtData appendBytes:&endTag length:1];
+
+    NSError *compressionError = nil;
+    NSData *compressed = ZLCompressGzip(nbtData, &compressionError);
+    if (compressed == nil) {
+        if (error) *error = compressionError;
+        return NO;
+    }
+    return [compressed writeToFile:outputPath options:NSDataWritingAtomic error:error];
+}
 
 + (NSArray<NSDictionary *> *)readServerListAtPath:(NSString *)serversDatPath error:(NSError **)error {
     NSData *compressed = [NSData dataWithContentsOfFile:serversDatPath options:NSDataReadingMappedIfSafe error:error];
