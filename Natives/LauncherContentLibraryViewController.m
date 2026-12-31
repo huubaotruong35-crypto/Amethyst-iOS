@@ -12,6 +12,22 @@
 #import "installer/ModpackInstallViewController.h"
 #import "installer/modpack/ModrinthAPI.h"
 
+static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) {
+    if (path.length == 0 || root.length == 0) return YES;
+    NSString *rootPath = root.stringByStandardizingPath;
+    NSString *cursor = path.stringByStandardizingPath;
+    while ([cursor isEqualToString:rootPath] ||
+           [cursor hasPrefix:[rootPath stringByAppendingString:@"/"]]) {
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:cursor error:nil];
+        if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) return YES;
+        if ([cursor isEqualToString:rootPath]) return NO;
+        NSString *parent = cursor.stringByDeletingLastPathComponent;
+        if (parent.length == 0 || [parent isEqualToString:cursor]) break;
+        cursor = parent;
+    }
+    return YES;
+}
+
 @interface LauncherContentLibraryViewController ()
 @property(nonatomic, strong) UISearchController *searchController;
 @property(nonatomic, strong) UISegmentedControl *typeSelector;
@@ -1275,7 +1291,8 @@
 
         NSError *installError = nil;
         NSString *targetPath = entry[@"targetPath"];
-        if (![strongSelf installDownloadedFileAtURL:location toPath:targetPath error:&installError]) {
+        NSString *gameDirectory = [strongSelf.pendingInstallDirectory stringByDeletingLastPathComponent];
+        if (![strongSelf installDownloadedFileAtURL:location toPath:targetPath withinGameDirectory:gameDirectory error:&installError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 strongSelf.pendingInstallPlan = nil;
                 strongSelf.installingDependencyPlan = NO;
@@ -1335,7 +1352,7 @@
 
     [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [confirmation addAction:[UIAlertAction actionWithTitle:fileAlreadyExists ? @"Replace" : @"Install" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [self beginDownloadFile:file toPath:targetPath project:project];
+        [self beginDownloadFile:file toPath:targetPath project:project gameDirectory:baseDirectory];
     }]];
     [self presentViewController:confirmation animated:YES completion:nil];
 }
@@ -1444,12 +1461,29 @@
 
 - (BOOL)installDownloadedFileAtURL:(NSURL *)downloadURL
                             toPath:(NSString *)targetPath
+                withinGameDirectory:(NSString *)gameDirectory
                              error:(NSError **)error {
     NSFileManager *fileManager = NSFileManager.defaultManager;
     NSString *parentDirectory = targetPath.stringByDeletingLastPathComponent;
+    if (gameDirectory.length == 0 ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:parentDirectory insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory) ||
+        ZLauncherContentPathContainsSymlink(parentDirectory, gameDirectory)) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherContentLibrary" code:20
+            userInfo:@{NSLocalizedDescriptionKey:@"The content destination escaped the selected installation or crossed a symbolic link."}];
+        return NO;
+    }
     NSError *directoryError = nil;
     if (![fileManager createDirectoryAtPath:parentDirectory withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
         if (error) *error = directoryError;
+        return NO;
+    }
+    if (![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory) ||
+        ZLauncherContentPathContainsSymlink(parentDirectory, gameDirectory)) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherContentLibrary" code:21
+            userInfo:@{NSLocalizedDescriptionKey:@"The content destination changed during installation and is no longer safe."}];
         return NO;
     }
 
@@ -1497,7 +1531,8 @@
 
 - (void)beginDownloadFile:(NSDictionary *)file
                    toPath:(NSString *)targetPath
-                  project:(NSDictionary *)project {
+                  project:(NSDictionary *)project
+            gameDirectory:(NSString *)gameDirectory {
     NSURL *downloadURL = [NSURL URLWithString:file[@"url"] ?: @""];
     if (downloadURL == nil || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
         [self showError:@"The provider returned an invalid download URL."];
@@ -1578,7 +1613,7 @@
         }
 
         NSError *moveError = nil;
-        if (![strongSelf installDownloadedFileAtURL:location toPath:targetPath error:&moveError]) {
+        if (![strongSelf installDownloadedFileAtURL:location toPath:targetPath withinGameDirectory:gameDirectory error:&moveError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [strongSelf finishDownloadWithTitle:@"Install failed"
                                              message:moveError.localizedDescription ?: @"Could not move the downloaded file into the game folder."];
