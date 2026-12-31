@@ -88,8 +88,9 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Add a UTF-8 text editor for common Minecraft config/metadata formats with a 2 MB limit, atomic Save, and unsaved-change confirmation.
 - [x] Export saved server bookmarks as a Minecraft-compatible gzipped NBT `servers.dat` file through the iOS document picker.
 - [x] Import the active installation's Minecraft Java server list (`servers.dat`) into Z Launcher favorites without modifying the original file.
+- [x] Merge saved server favorites into the active installation's `servers.dat`, preserve existing entries, skip duplicate normalized addresses, and replace the file through a temporary copy with backup/restore on failure.
 - [x] Add a saved Java Edition server list with address validation, ping status, MOTD, version, online/max players, latency, edit/remove, and copy address.
-- [ ] Resolve SRV records, legacy status protocol fallback, server icons, and direct integration with the installation's `servers.dat` file.
+- [ ] Resolve SRV records, legacy status protocol fallback, server icons, and direct integration with server status in the game UI.
 - [x] Add an installation-scoped file browser with folder navigation, hidden-file toggle, file sizes, and modification dates.
 - [x] Add folder creation, multi-item import through Files, export/share, Quick Look preview, rename, and confirmed deletion.
 - [x] Keep navigation and mutations inside the selected installation's data root; symbolic links are not followed.
@@ -118,11 +119,13 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Read compressed Minecraft `level.dat` NBT with bounded gzip decompression to display the stored world name and last-played time.
 - [x] Sort world saves by last played while falling back to the folder modification time for unsupported legacy metadata.
 - [x] Validate imported world folders before copying, reject symbolic links and path escapes, enforce file-count/size bounds, and recheck copied world metadata.
+- [x] Duplicate worlds into a new save folder after validating the source and verify copied metadata before reporting success.
+- [ ] Add backup/restore and progress/cancel controls for very large world copies.
 
 ## Remaining parity work
 
 1. **Installation depth:** per-profile version metadata and loader installation, backup/restore, migration, and tests proving that saves/mods/configs/resource packs remain isolated. The launcher-wide Minecraft versions, libraries, and assets are still shared.
-2. **Modpack installer:** stronger loader dependency automation (especially Forge/NeoForge), mirror fallback for Modrinth files, richer install summaries, conflict handling, and transactional rollback if a pack fails halfway through.
+2. **Modpack installer:** automatic Forge/NeoForge setup, mirror fallback for Modrinth files, optional-file selection, richer install summaries, and full transactional rollback if a pack fails halfway through. The current importer preflights manifest paths, client environment, published checksums/sizes, and archive overrides, but it deliberately refuses Forge/NeoForge packs rather than creating a broken profile.
 3. **Download queue:** a persistent queue spanning versions, runtimes and modpacks, with per-item pause/cancel/retry, clear error detail, and safe recovery after app termination. The existing progress controller is not yet a full queue.
 4. **File and world tools:** multi-select copy/move, trash/undo, robust backup/restore, and regression tests for large archives and save folders.
 5. **Diagnostics:** searchable game/launcher logs, crash report summaries, environment diagnostics, and actionable compatibility checks before launch.
