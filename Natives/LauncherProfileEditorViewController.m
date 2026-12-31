@@ -7,11 +7,13 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ZLauncherGameDataUtils.h"
 
 @interface LauncherProfileEditorViewController()<UIPickerViewDataSource, UIPickerViewDelegate>
 @property(nonatomic) NSString* oldName;
 
 @property(nonatomic) NSArray<NSDictionary *> *versionList;
+@property(nonatomic) NSArray<NSDictionary *> *profileLocalVersionList;
 @property(nonatomic) PickTextField* versionTextField;
 @property(nonatomic) UISegmentedControl* versionTypeControl;
 @property(nonatomic) UIPickerView* versionPickerView;
@@ -60,6 +62,31 @@
     [javaList sortUsingSelector:@selector(compare:)];
     javaList[0] = @"(default)";
 
+    // Build the installed-version list from the profile being edited, not from whichever
+    // profile happens to be active in the launch screen.
+    NSError *profileDirectoryError = nil;
+    NSString *profileGameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:self.profile error:&profileDirectoryError];
+    NSMutableArray<NSDictionary *> *installedVersions = [NSMutableArray new];
+    if (profileGameDirectory.length > 0) {
+        NSString *versionsDirectory = [[profileGameDirectory stringByAppendingPathComponent:@"versions"] stringByStandardizingPath];
+        if ([ZLauncherGameDataUtils isPath:versionsDirectory insideDirectory:profileGameDirectory]) {
+            NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:versionsDirectory error:nil];
+            NSCharacterSet *validCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+            for (NSString *versionID in entries) {
+                if (versionID.length == 0 ||
+                    [versionID rangeOfCharacterFromSet:validCharacters.invertedSet].location != NSNotFound ||
+                    [versionID isEqualToString:@"."] || [versionID isEqualToString:@".."]) continue;
+                NSString *versionDirectory = [[versionsDirectory stringByAppendingPathComponent:versionID] stringByStandardizingPath];
+                if (![ZLauncherGameDataUtils isPath:versionDirectory insideDirectory:profileGameDirectory]) continue;
+                BOOL isDirectory = NO;
+                if ([NSFileManager.defaultManager fileExistsAtPath:versionDirectory isDirectory:&isDirectory] && isDirectory) {
+                    [installedVersions addObject:@{@ "id": versionID, @"type": @"custom"}];
+                }
+            }
+        }
+    }
+    self.profileLocalVersionList = installedVersions;
+
     // Setup version picker
     [self setupVersionPicker];
     id typeVersionPicker = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item){
@@ -70,7 +97,7 @@
         textField.inputView = weakSelf.versionPickerView;
         // Auto pick version type
         if (self.versionList) return;
-        if ([MinecraftResourceUtils findVersion:textField.text inList:localVersionList]) {
+        if ([MinecraftResourceUtils findVersion:textField.text inList:weakSelf.profileLocalVersionList]) {
             self.versionTypeControl.selectedSegmentIndex = 0;
         } else {
             NSDictionary *selected = (id)[MinecraftResourceUtils findVersion:textField.text inList:remoteVersionList];
@@ -282,7 +309,7 @@
     if (sender || !self.versionList) {
         if (self.versionTypeControl.selectedSegmentIndex == 0) {
             // installed
-            newVersionList = localVersionList;
+            newVersionList = self.profileLocalVersionList;
         } else {
             NSString *type = @[@"installed", @"release", @"snapshot", @"old_beta", @"old_alpha"][self.versionTypeControl.selectedSegmentIndex];
             newVersionList = [remoteVersionList filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"(type == %@)", type]];
