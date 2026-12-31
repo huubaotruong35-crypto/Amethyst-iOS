@@ -45,9 +45,11 @@ new = """#if defined(__APPLE__)
 
     const int angleConfig = success ? config_get_int("enableANGLE") : 2;
     global_settings.angle = (angleConfig == 3) ? AngleMode::Enabled : AngleMode::Disabled;
+    global_settings.buffer_coherent_as_flush = (global_settings.angle == AngleMode::Disabled);
 
-    int noErrorConfig = success ? config_get_int("enableNoError") : 2;
-    if (noErrorConfig < 0 || noErrorConfig > 3) noErrorConfig = 2;
+    // Keep upstream's safe default. Error suppression is an explicit opt-in.
+    int noErrorConfig = success ? config_get_int("enableNoError") : 0;
+    if (noErrorConfig < 0 || noErrorConfig > 3) noErrorConfig = 0;
     if (noErrorConfig == 2) {
         global_settings.ignore_error = IgnoreErrorLevel::Partial;
     } else if (noErrorConfig == 3) {
