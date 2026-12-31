@@ -37,25 +37,24 @@ jobs:
       - name: Install native build tools
         run: |
           set -euo pipefail
-          # The hosted macOS image already includes CMake. Do not ask Homebrew
-          # to upgrade it: that can trigger an unrelated OpenSSL link conflict.
+          # The hosted macOS image already includes CMake. Only install GNU Make
+          # through Homebrew; use a pinned official ldid binary to avoid OpenSSL
+          # formula upgrades and host-specific symlink conflicts.
           brew install make
-          if ! brew install ldid; then
-            # Homebrew can finish installing ldid but return non-zero when a
-            # keg-only OpenSSL link conflicts with the image's legacy symlink.
-            LDID_PREFIX="$(brew --prefix ldid)"
-            if [ ! -x "$LDID_PREFIX/bin/ldid" ]; then
-              echo "::error::ldid was not installed; cannot sign the iOS Mach-O payload."
-              exit 1
-            fi
-            echo "::warning::Homebrew reported a link conflict after installing ldid; using the verified keg binary."
-            echo "$LDID_PREFIX/bin" >> "$GITHUB_PATH"
-          fi
+          mkdir -p "$HOME/.local/bin"
+          LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64"
+          LDID_SHA256="d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6"
+          curl -fL --retry 3 --retry-delay 2 "$LDID_URL" -o "$RUNNER_TEMP/ldid"
+          echo "$LDID_SHA256  $RUNNER_TEMP/ldid" | shasum -a 256 -c -
+          chmod 0755 "$RUNNER_TEMP/ldid"
+          install -m 0755 "$RUNNER_TEMP/ldid" "$HOME/.local/bin/ldid"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           command -v gmake
           command -v cmake
           command -v ldid
           cmake --version
+          file "$HOME/.local/bin/ldid"
           ldid -h >/dev/null 2>&1 || true
 
       - name: Verify Apple and Java toolchains
