@@ -3,6 +3,7 @@
 #import "UnzipKit.h"
 #include <sys/stat.h>
 #import "LauncherFileManagerViewController.h"
+#import "LauncherTextEditorViewController.h"
 #import "ZLauncherGameDataUtils.h"
 #import "utils.h"
 
@@ -12,6 +13,8 @@
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *entries;
 @property(nonatomic) BOOL showHiddenFiles;
 @property(nonatomic, strong) NSURL *previewURL;
+- (BOOL)isEditableTextFilePath:(NSString *)path;
+- (void)openTextEditorAtPath:(NSString *)path;
 - (void)extractZipEntry:(NSDictionary *)entry;
 - (void)compressEntry:(NSDictionary *)entry;
 - (BOOL)isSafeArchiveEntryPath:(NSString *)path;
@@ -192,6 +195,8 @@
         }
         LauncherFileManagerViewController *next = [[LauncherFileManagerViewController alloc] initWithRootDirectory:self.rootDirectory currentDirectory:path];
         [self.navigationController pushViewController:next animated:YES];
+    } else if ([self isEditableTextFilePath:path]) {
+        [self openTextEditorAtPath:path];
     } else {
         self.previewURL = [NSURL fileURLWithPath:path];
         QLPreviewController *preview = [QLPreviewController new];
@@ -321,6 +326,14 @@
             }]];
         }
         if (!symlink) {
+            if (!directory && [self isEditableTextFilePath:entry[@"path"]]) {
+                [actions addObject:[UIAction actionWithTitle:@"Edit text"
+                                                       image:[UIImage systemImageNamed:@"pencil.line"]
+                                                  identifier:nil
+                                                     handler:^(UIAction *action) {
+                    [self openTextEditorAtPath:entry[@"path"]];
+                }]];
+            }
             if (!directory && [[entry[@"name"] pathExtension].lowercaseString isEqualToString:@"zip"]) {
                 [actions addObject:[UIAction actionWithTitle:@"Extract here"
                                                        image:[UIImage systemImageNamed:@"archivebox"]
@@ -629,6 +642,24 @@
             }];
         });
     });
+}
+
+- (BOOL)isEditableTextFilePath:(NSString *)path {
+    static NSSet<NSString *> *extensions;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        extensions = [NSSet setWithArray:@[@"txt", @"json", @"properties", @"cfg", @"conf", @"toml", @"ini", @"log", @"md", @"xml", @"yml", @"yaml", @"mcmeta", @"lang", @"csv", @"sh"]];
+    });
+    return [extensions containsObject:path.pathExtension.lowercaseString];
+}
+
+- (void)openTextEditorAtPath:(NSString *)path {
+    if (![self isSafeManagedPath:path]) {
+        [self showMessage:@"Cannot edit file" message:@"This file is outside the selected installation's data directory."];
+        return;
+    }
+    LauncherTextEditorViewController *editor = [[LauncherTextEditorViewController alloc] initWithFilePath:path rootDirectory:self.rootDirectory];
+    [self.navigationController pushViewController:editor animated:YES];
 }
 
 - (void)renameEntry:(NSDictionary *)entry {
