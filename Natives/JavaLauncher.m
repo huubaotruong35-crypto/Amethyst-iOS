@@ -152,7 +152,7 @@ static NSArray<NSDictionary *> *ZLRendererModRecordsFromJAR(NSString *jarPath) {
     }
 
     NSMutableArray<NSDictionary *> *records = [NSMutableArray array];
-    NSSet<NSString *> *supportedRendererModIDs = [NSSet setWithArray:@[@"sodium", @"iris"]];
+    NSSet<NSString *> *supportedRendererModIDs = [NSSet setWithArray:@[@"sodium", @"embeddium", @"iris", @"optifine", @"indium", @"distanthorizons", @"distant_horizons", @"journeymap", @"xaerominimap", @"xaeroworldmap", @"create", @"tacz", @"physicsmod"]];
 
     UZKFileInfo *fabricEntry = metadataEntries[@"fabric.mod.json"];
     if (fabricEntry) {
@@ -454,6 +454,23 @@ static BOOL ZLRendererLibraryExists(NSString *rendererLibrary) {
     return [fm fileExistsAtPath:path];
 }
 
+static NSString *ZLRendererOverrideForVersion(NSString *minecraftVersion) {
+    if (minecraftVersion.length == 0) return nil;
+    NSDictionary *profile = PLProfiles.current.selectedProfile;
+    NSDictionary *overrides = [profile[@"rendererOverrides"] isKindOfClass:NSDictionary.class]
+        ? profile[@"rendererOverrides"] : nil;
+    NSString *value = [overrides[minecraftVersion] isKindOfClass:NSString.class]
+        ? overrides[minecraftVersion] : nil;
+    if (value.length == 0) return nil;
+
+    // Only allow renderer keys that this iOS build actually exposes.
+    if (![getRendererKeys(NO) containsObject:value]) {
+        NSLog(@"[Graphics] Ignoring unavailable per-version renderer override %@ for %@.", value, minecraftVersion);
+        return nil;
+    }
+    return value;
+}
+
 static NSString *ZLResolveRenderer(NSString *requestedRenderer,
                                    NSString *minecraftVersion,
                                    NSString *gameDirectory,
@@ -461,7 +478,24 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
     NSString *requested = [requestedRenderer isKindOfClass:NSString.class] ? requestedRenderer : @"auto";
     BOOL automatic = requested.length == 0 || [requested isEqualToString:@"auto"];
     NSString *candidate = requested;
-    NSString *reason = automatic ? @"automatic compatibility policy" : @"profile override";
+    NSString *reason = automatic ? @"automatic compatibility policy" : @"profile renderer setting";
+
+    NSString *perVersionOverride = ZLRendererOverrideForVersion(minecraftVersion);
+    if (perVersionOverride.length > 0) {
+        requested = perVersionOverride;
+        candidate = perVersionOverride;
+        automatic = [perVersionOverride isEqualToString:@"auto"];
+        reason = automatic ? @"per-version automatic policy" : @"per-version renderer override";
+    }
+
+    // Older profiles can contain the Android Zink option. Do not try to load
+    // the unvalidated OSMesa/Zink path on iOS; switch to the compatibility policy.
+    if ([requested isEqualToString:ZLRendererName(RENDERER_NAME_VK_ZINK)]) {
+        requested = @"auto";
+        candidate = requested;
+        automatic = YES;
+        reason = @"legacy Zink override disabled on iOS; using automatic selection";
+    }
 
     if (automatic) {
         NSString *rendererMod = ZLDetectRendererMod(gameDirectory);
@@ -499,8 +533,7 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
     NSArray<NSString *> *fallbacks = @[
         ZLRendererName(RENDERER_NAME_MOBILEGLUES),
         ZLRendererName(RENDERER_NAME_MTL_ANGLE),
-        ZLRendererName(RENDERER_NAME_GL4ES),
-        ZLRendererName(RENDERER_NAME_VK_ZINK)
+        ZLRendererName(RENDERER_NAME_GL4ES)
     ];
     for (NSString *fallback in fallbacks) {
         if (ZLRendererLibraryExists(fallback)) {
