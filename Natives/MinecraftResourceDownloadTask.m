@@ -472,7 +472,9 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         if (![nameValue isKindOfClass:NSString.class]) continue;
         NSString *name = nameValue;
         NSDictionary *object = [objects[name] isKindOfClass:NSDictionary.class] ? objects[name] : nil;
-        NSString *hash = [object[@"hash"] isKindOfClass:NSString.class] ? object[@"hash"].lowercaseString : @"";
+        id hashValue = object[@"hash"];
+        NSString *hash = [hashValue isKindOfClass:NSString.class]
+            ? [(NSString *)hashValue lowercaseString] : @"";
         if (hash.length != 40 || ZLNormalizedExpectedDigest(hash) == nil) {
             [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Asset %@ has an invalid SHA-1 hash.", name]];
             return nil;

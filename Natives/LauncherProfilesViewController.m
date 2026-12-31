@@ -91,9 +91,8 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
             }]
     ]];
     self.createButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd menu:createMenu];
-    if(@available(iOS 19.0, *)) {
-        self.createButtonItem.sharesBackground = NO;
-    }
+    // sharesBackground is not declared by the iOS 18 SDK used by the CI build.
+    // Keep the menu compatible with the deployment SDK instead of calling a future UIKit API.
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
