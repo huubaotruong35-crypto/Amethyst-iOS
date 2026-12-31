@@ -154,6 +154,7 @@ static BOOL ZLauncherHasSymlinkInPath(NSString *path, NSString *root) {
         NSString *relative = item[@"relative"];
         NSString *target = [[path stringByAppendingPathComponent:relative] stringByStandardizingPath];
         if (![ZLauncherGameDataUtils isPath:target insideDirectory:path] ||
+            ZLauncherHasSymlinkInPath(target, path) ||
             ZLauncherHasSymlinkInPath(target.stringByDeletingLastPathComponent, path)) {
             operationError = ZLauncherModpackArchiveError(12, [NSString stringWithFormat:@"A modpack path escaped or crossed a symbolic link: %@", relative]);
             break;
