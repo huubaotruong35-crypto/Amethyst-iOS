@@ -31,6 +31,7 @@ static bool g_gl4esInitialized = false;
 static pthread_mutex_t g_gl4esInitMutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_openGLInitMutex = PTHREAD_MUTEX_INITIALIZER;
 static BOOL g_openGLInitialized = NO;
+static basic_render_window_t *g_lastGLContext = NULL;
 
 static void ZLInitializeGL4ESIfNeeded(void) {
     pthread_mutex_lock(&g_gl4esInitMutex);
@@ -55,10 +56,14 @@ void JNI_LWJGL_changeRenderer(const char* value_c) {
 void pojavTerminate() {
     CallbackBridge_nativeSetInputReady(NO);
 
-    // Keep the EGL context current while GL4ES frees its GL-side resources.
-    // The library is built in shared-library mode so close_gl4es() decrements
-    // its internal initialization count and allows the next game session to reinitialize.
+    // GLFW may unbind its context before terminating. Restore the last iOS
+    // EGL context on this thread so GL4ES can release GPU-backed state and the
+    // bridge can destroy the actual surface/context instead of leaking it.
     pthread_mutex_lock(&g_openGLInitMutex);
+    if (g_openGLInitialized && g_lastGLContext && br_make_current) {
+        br_make_current(g_lastGLContext);
+    }
+
     pthread_mutex_lock(&g_gl4esInitMutex);
     if (g_isGL4ESRenderer && g_gl4esInitialized && g_gl4esClose) {
         g_gl4esClose();
@@ -74,6 +79,7 @@ void pojavTerminate() {
         br_terminate();
     }
     g_openGLInitialized = NO;
+    g_lastGLContext = NULL;
     pthread_mutex_unlock(&g_openGLInitMutex);
 }
 
@@ -185,6 +191,7 @@ void pojavSwapBuffers() {
 void pojavMakeCurrent(basic_render_window_t* window) {
     pthread_mutex_lock(&g_openGLInitMutex);
     if (g_openGLInitialized && br_make_current) {
+        if (window) g_lastGLContext = window;
         br_make_current(window);
         ZLInitializeGL4ESIfNeeded();
     }
@@ -208,6 +215,7 @@ void* pojavCreateContext(basic_render_window_t* contextSrc) {
     }
 
     basic_render_window_t *context = br_init_context(contextSrc);
+    if (context) g_lastGLContext = context;
     pthread_mutex_unlock(&g_openGLInitMutex);
     return context;
 }
