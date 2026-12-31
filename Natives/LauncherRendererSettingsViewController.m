@@ -43,17 +43,8 @@
     self.settingGroups = @[
         @{
             @"title": @"Compatibility",
-            @"footer": @"These options apply when the selected renderer is MobileGlues. Settings are scoped to the selected installation and Minecraft version. ANGLE inside MobileGlues is separate from the ANGLE renderer in the renderer picker.",
+            @"footer": @"These settings are applied by MobileGlues on the next launch. Automatic error handling is the safe default; suppressing GL errors should be used only to diagnose a specific incompatible mod.",
             @"rows": @[
-                @{
-                    @"key": @"enableANGLE", @"title": @"MobileGlues ANGLE mode", @"type": @"choice",
-                    @"default": @0,
-                    @"choices": @[
-                        @{@"title": @"Automatic (disabled by iOS default)", @"value": @0},
-                        @{@"title": @"Force disabled", @"value": @2},
-                        @{@"title": @"Force enable (experimental)", @"value": @3}
-                    ]
-                },
                 @{
                     @"key": @"enableNoError", @"title": @"OpenGL error handling", @"type": @"choice",
                     @"default": @0,
@@ -65,19 +56,20 @@
                     ]
                 },
                 @{
-                    @"key": @"angleDepthClearFixMode", @"title": @"ANGLE depth-clear workaround", @"type": @"choice",
-                    @"default": @0,
-                    @"choices": @[
-                        @{@"title": @"Disabled", @"value": @0},
-                        @{@"title": @"Mode 1", @"value": @1},
-                        @{@"title": @"Mode 2", @"value": @2}
-                    ]
+                    @"title": @"MobileGlues ANGLE backend",
+                    @"type": @"info",
+                    @"detail": @"The internal ANGLE loader is excluded from this iOS MobileGlues build. Use the separate ANGLE renderer in the renderer picker instead."
+                },
+                @{
+                    @"title": @"ANGLE depth-clear workaround",
+                    @"type": @"info",
+                    @"detail": @"This workaround belongs to MobileGlues' internal ANGLE path and is inactive in the current iOS build."
                 }
             ]
         },
         @{
             @"title": @"OpenGL",
-            @"footer": @"Custom OpenGL version is a compatibility override, not a way to add hardware features the device does not support. Auto is the recommended default.",
+            @"footer": @"A reported OpenGL version is a compatibility override only. It cannot add capabilities that the iPhone GPU or the selected renderer does not implement.",
             @"rows": @[
                 @{
                     @"key": @"customGLVersion", @"title": @"Reported OpenGL version", @"type": @"choice",
@@ -96,10 +88,6 @@
                     ]
                 },
                 @{
-                    @"key": @"enableExtGL43", @"title": @"Expose OpenGL 4.3 extensions", @"type": @"switch",
-                    @"default": @NO
-                },
-                @{
                     @"key": @"enableExtDirectStateAccess", @"title": @"Direct State Access extension", @"type": @"switch",
                     @"default": @YES
                 }
@@ -107,22 +95,68 @@
         },
         @{
             @"title": @"Performance",
-            @"footer": @"Changes are saved per installation and Minecraft version, then applied on the next launch. This pinned iOS MobileGlues source exposes one legacy MultiDraw strategy; newer per-entry-point MultiDraw ordering has not been ported here. Large shader caches use more memory.",
+            @"footer": @"MultiDraw is configured as an ordered preference list. MobileGlues filters out strategies that are unavailable for the current GL entry point or GPU, then falls back through the remaining order. Per-entry overrides are optional; leave them inherited unless a specific game or mod needs a workaround.",
             @"rows": @[
                 @{
                     @"key": @"maxGlslCacheSize", @"title": @"Shader cache limit", @"type": @"slider",
                     @"default": @30, @"min": @0, @"max": @256
                 },
                 @{
-                    @"key": @"multidrawMode", @"title": @"MultiDraw strategy", @"type": @"choice",
-                    @"default": @0,
+                    @"key": @"multidrawOrder", @"title": @"Global MultiDraw order", @"type": @"choice",
+                    @"default": @"",
                     @"choices": @[
-                        @{@"title": @"Automatic", @"value": @0},
-                        @{@"title": @"Prefer indirect", @"value": @1},
-                        @{@"title": @"Prefer base vertex", @"value": @2},
-                        @{@"title": @"Prefer MultiDraw indirect", @"value": @3},
-                        @{@"title": @"Draw elements individually", @"value": @4},
-                        @{@"title": @"Compute shader", @"value": @5}
+                        @{@"title": @"Automatic (upstream default)", @"value": @""},
+                        @{@"title": @"Prefer native and batched paths", @"value": @"native,multiindirect,multibasevertex,multiarrays,indirect,basevertex,unroll,compute"},
+                        @{@"title": @"Prefer indirect paths", @"value": @"multiindirect,indirect,native,multibasevertex,multiarrays,basevertex,unroll,compute"},
+                        @{@"title": @"Prefer compatibility loops", @"value": @"unroll,indirect,basevertex,native,multiarrays,multiindirect,multibasevertex,compute"}
+                    ]
+                },
+                @{
+                    @"key": @"multidrawOrderArrays", @"title": @"glMultiDrawArrays order", @"type": @"choice",
+                    @"default": @"",
+                    @"choices": @[
+                        @{@"title": @"Inherit global order", @"value": @""},
+                        @{@"title": @"Prefer native MultiDrawArrays", @"value": @"multiarrays,multiindirect,unroll"},
+                        @{@"title": @"Prefer MultiDrawIndirect", @"value": @"multiindirect,multiarrays,unroll"},
+                        @{@"title": @"Prefer unrolled draws", @"value": @"unroll,multiindirect,multiarrays"}
+                    ]
+                },
+                @{
+                    @"key": @"multidrawOrderElements", @"title": @"glMultiDrawElements order", @"type": @"choice",
+                    @"default": @"",
+                    @"choices": @[
+                        @{@"title": @"Inherit global order", @"value": @""},
+                        @{@"title": @"Prefer native MultiDrawElements", @"value": @"multiarrays,multiindirect,multibasevertex,indirect,unroll"},
+                        @{@"title": @"Prefer indirect paths", @"value": @"indirect,multiindirect,multiarrays,multibasevertex,unroll"},
+                        @{@"title": @"Prefer unrolled draws", @"value": @"unroll,indirect,multiarrays,multiindirect,multibasevertex"}
+                    ]
+                },
+                @{
+                    @"key": @"multidrawOrderElementsBaseVertex", @"title": @"glMultiDrawElementsBaseVertex order", @"type": @"choice",
+                    @"default": @"",
+                    @"choices": @[
+                        @{@"title": @"Inherit global order", @"value": @""},
+                        @{@"title": @"Prefer native base-vertex batching", @"value": @"multibasevertex,multiindirect,indirect,basevertex,unroll,compute"},
+                        @{@"title": @"Prefer single base-vertex draws", @"value": @"basevertex,multibasevertex,indirect,multiindirect,unroll,compute"},
+                        @{@"title": @"Prefer compatibility loops", @"value": @"unroll,indirect,basevertex,multiindirect,multibasevertex,compute"}
+                    ]
+                },
+                @{
+                    @"key": @"multidrawOrderArraysIndirect", @"title": @"glMultiDrawArraysIndirect order", @"type": @"choice",
+                    @"default": @"",
+                    @"choices": @[
+                        @{@"title": @"Inherit global order", @"value": @""},
+                        @{@"title": @"Prefer MultiDrawIndirect", @"value": @"multiindirect,indirect"},
+                        @{@"title": @"Prefer indirect fallback", @"value": @"indirect,multiindirect"}
+                    ]
+                },
+                @{
+                    @"key": @"multidrawOrderElementsIndirect", @"title": @"glMultiDrawElementsIndirect order", @"type": @"choice",
+                    @"default": @"",
+                    @"choices": @[
+                        @{@"title": @"Inherit global order", @"value": @""},
+                        @{@"title": @"Prefer MultiDrawIndirect", @"value": @"multiindirect,indirect"},
+                        @{@"title": @"Prefer indirect fallback", @"value": @"indirect,multiindirect"}
                     ]
                 },
                 @{
@@ -148,22 +182,22 @@
         },
         @{
             @"title": @"Backend availability",
-            @"footer": @"The iOS target currently ships its GLFW-based window/input bridge. SDL3/Hybrid and SFPEW are not included in this build, so this screen does not expose switches that cannot work.",
+            @"footer": @"Only backends with an iOS implementation are selectable. Android native drivers and Android-only libraries are not copied into this iOS app.",
             @"rows": @[
                 @{
                     @"title": @"Window backend",
                     @"type": @"info",
-                    @"detail": @"GLFW is the only backend currently wired into this iOS target. SDL3/Hybrid needs its matching LWJGL classes, native libraries, and iOS event bridge."
+                    @"detail": @"This iOS target currently ships its GLFW-based window and input bridge. SDL3/Hybrid is not bundled or wired into the iOS event loop."
                 },
                 @{
                     @"title": @"SFPEW compatibility layer",
                     @"type": @"info",
-                    @"detail": @"Not bundled in the current iOS target. MobileGlues settings here do not pretend to enable SFPEW."
+                    @"detail": @"SFPEW is not bundled in this iOS target. It cannot be enabled by writing a setting to config.json."
                 },
                 @{
-                    @"title": @"Per-entry-point MultiDraw order",
+                    @"title": @"Turnip / Vulkan driver",
                     @"type": @"info",
-                    @"detail": @"Available in newer upstream MobileGlues source, but absent from the pinned iOS submodule revision. This screen exposes only the older global MultiDraw strategy."
+                    @"detail": @"Turnip packages built for Android are ELF/Bionic driver modules, not iOS Mach-O frameworks. This iOS build does not bundle an installable Turnip driver."
                 }
             ]
         }
@@ -245,10 +279,14 @@
         LauncherRendererSettingsViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
         NSArray *keys = @[
-            @"enableANGLE", @"enableNoError", @"enableExtGL43", @"enableExtComputeShader",
-            @"enableExtTimerQuery", @"enableExtDirectStateAccess", @"angleDepthClearFixMode",
-            @"customGLVersion", @"fsr1Setting", @"maxGlslCacheSize", @"multidrawMode"
-        ];
+            @"enableNoError", @"enableExtComputeShader", @"enableExtTimerQuery",
+            @"enableExtDirectStateAccess", @"customGLVersion", @"fsr1Setting",
+            @"maxGlslCacheSize", @"multidrawOrder", @"multidrawOrderArrays",
+            @"multidrawOrderElements", @"multidrawOrderElementsBaseVertex",
+            @"multidrawOrderArraysIndirect", @"multidrawOrderElementsIndirect",
+            // Remove legacy settings from the earlier iOS MobileGlues bridge.
+            @"enableANGLE", @"enableExtGL43", @"angleDepthClearFixMode", @"multidrawMode"
+        ]
         [strongSelf.configuration removeObjectsForKeys:keys];
         if ([strongSelf saveConfiguration]) [strongSelf.tableView reloadData];
     }]];

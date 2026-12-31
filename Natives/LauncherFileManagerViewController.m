@@ -7,7 +7,7 @@
 #import "ZLauncherGameDataUtils.h"
 #import "utils.h"
 
-@interface LauncherFileManagerViewController ()
+@interface LauncherFileManagerViewController () <UISearchResultsUpdating>
 @property(nonatomic, copy) NSString *rootDirectory;
 @property(nonatomic, copy) NSString *currentDirectory;
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *entries;

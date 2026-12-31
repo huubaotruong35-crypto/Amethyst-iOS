@@ -181,11 +181,11 @@
         }
         if (alreadySaved) continue;
 
-        [self.servers addObject:@{
+        [self.servers addObject:[@{
             @"id":NSUUID.UUID.UUIDString,
             @"name":entry[@"name"] ?: address,
             @"address":address
-        }];
+        } mutableCopy]];
         added += 1;
     }
 

@@ -732,8 +732,10 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
     NSString *runtimeName = self.javaRuntimes[runtimeMajor][indexPath.row];
     UIAlertAction *ok = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
         NSString *selectedRuntime = self.selectedRuntimes[runtimeMajor.stringValue];
+        id storedDefaultSelections = self.selectedRuntimes[@"0"];
         NSDictionary<NSString *, NSString *> *defaultRuntimeSelections =
-            [self.selectedRuntimes[@"0"] isKindOfClass:NSDictionary.class] ? self.selectedRuntimes[@"0"] : @{};
+            [storedDefaultSelections isKindOfClass:NSDictionary.class]
+                ? (NSDictionary<NSString *, NSString *> *)storedDefaultSelections : @{};
         BOOL selectedForLegacyProfile = NO;
         for (NSString *selectedVersion in defaultRuntimeSelections.allValues) {
             if ([selectedVersion integerValue] == runtimeMajor.integerValue) {
