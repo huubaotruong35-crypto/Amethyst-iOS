@@ -188,7 +188,6 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     }
 
     NSError *pathError = nil;
-    NSDictionary *selectedProfile = PLProfiles.current.selectedProfile ?: @{};
     self.configurationDirectory = self.activeVersionID.length > 0
         ? [ZLauncherGameDataUtils mobileGluesConfigurationDirectoryForProfile:selectedProfile
                                                               versionIdentifier:self.activeVersionID
