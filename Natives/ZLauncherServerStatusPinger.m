@@ -1,4 +1,7 @@
 #import "ZLauncherServerStatusPinger.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -271,7 +274,6 @@ static int ZLConnectWithTimeout(NSString *host, uint16_t port, NSString **failur
         if (error) *error = ZLServerError(9, @"The server stopped responding before its status was received.");
         return nil;
     }
-    close(fd);
 
     const uint8_t *bytes = response.bytes;
     NSUInteger offset = 0;
@@ -317,7 +319,68 @@ static int ZLConnectWithTimeout(NSString *host, uint16_t port, NSString **failur
     NSDictionary *players = [status[@"players"] isKindOfClass:NSDictionary.class] ? status[@"players"] : @{};
     NSDictionary *version = [status[@"version"] isKindOfClass:NSDictionary.class] ? status[@"version"] : @{};
     NSString *description = ZLFlattenDescription(status[@"description"]);
-    NSTimeInterval latency = (NSDate.date.timeIntervalSince1970 - start) * 1000.0;
+    NSTimeInterval statusLatency = (NSDate.date.timeIntervalSince1970 - start) * 1000.0;
+
+    // Modern Java status ping: send packet 0x01 with an eight-byte payload,
+    // then measure the matching pong. If the optional pong is unavailable,
+    // preserve the usable status response and fall back to status-request RTT.
+    uint64_t pingPayloadValue = (uint64_t)(NSProcessInfo.processInfo.systemUptime * 1000000.0);
+    NSMutableData *pingBody = [NSMutableData data];
+    ZLAppendVarInt(pingBody, 1);
+    uint8_t payloadBytes[8];
+    for (NSUInteger index = 0; index < 8; index++) {
+        payloadBytes[index] = (uint8_t)(pingPayloadValue >> (56 - (index * 8)));
+    }
+    [pingBody appendBytes:payloadBytes length:sizeof(payloadBytes)];
+
+    NSMutableData *pingFrame = [NSMutableData data];
+    ZLAppendVarInt(pingFrame, (int32_t)pingBody.length);
+    [pingFrame appendData:pingBody];
+
+    double pingStarted = NSProcessInfo.processInfo.systemUptime;
+    BOOL pingSent = ZLSendAll(fd, pingFrame.bytes, pingFrame.length);
+    NSInteger measuredLatency = (NSInteger)MAX(0, statusLatency);
+    NSString *latencyMethod = @"status-response";
+
+    if (pingSent) {
+        struct timeval pongTimeout;
+        pongTimeout.tv_sec = 1;
+        pongTimeout.tv_usec = 0;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &pongTimeout, sizeof(pongTimeout));
+
+        int32_t pongLength = 0;
+        if (ZLReadVarInt(fd, &pongLength) && pongLength >= 9 && pongLength <= 64) {
+            NSMutableData *pongBody = [NSMutableData dataWithLength:(NSUInteger)pongLength];
+            if (ZLReadExact(fd, pongBody.mutableBytes, pongBody.length)) {
+                const uint8_t *pongBytes = pongBody.bytes;
+                NSUInteger pongOffset = 0;
+                uint32_t pongPacketID = 0;
+                int pongShift = 0;
+                BOOL pongIDComplete = NO;
+                while (pongOffset < pongBody.length && pongShift < 35) {
+                    uint8_t byte = pongBytes[pongOffset++];
+                    pongPacketID |= ((uint32_t)(byte & 0x7F)) << pongShift;
+                    if ((byte & 0x80) == 0) {
+                        pongIDComplete = YES;
+                        break;
+                    }
+                    pongShift += 7;
+                }
+
+                if (pongIDComplete && pongPacketID == 1 && pongBody.length - pongOffset == 8) {
+                    uint64_t echoedPayload = 0;
+                    for (NSUInteger index = 0; index < 8; index++) {
+                        echoedPayload = (echoedPayload << 8) | pongBytes[pongOffset + index];
+                    }
+                    if (echoedPayload == pingPayloadValue) {
+                        measuredLatency = (NSInteger)MAX(0, (NSProcessInfo.processInfo.systemUptime - pingStarted) * 1000.0);
+                        latencyMethod = @"ping-pong";
+                    }
+                }
+            }
+        }
+    }
+    close(fd);
 
     return @{
         @"address": normalized,
@@ -325,7 +388,8 @@ static int ZLConnectWithTimeout(NSString *host, uint16_t port, NSString **failur
         @"version": [version[@"name"] description] ?: @"Unknown",
         @"online": players[@"online"] ?: @0,
         @"max": players[@"max"] ?: @0,
-        @"latency": @((NSInteger)MAX(0, latency))
+        @"latency": @(measuredLatency),
+        @"latencyMethod": latencyMethod
     };
 }
 
