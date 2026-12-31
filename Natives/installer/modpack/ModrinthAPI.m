@@ -1,6 +1,27 @@
 #import "MinecraftResourceDownloadTask.h"
 #import "ModrinthAPI.h"
 #import "PLProfiles.h"
+#import "ZLauncherGameDataUtils.h"
+
+static NSError *ZLauncherModrinthPackError(NSInteger code, NSString *message) {
+    return [NSError errorWithDomain:@"ZLauncherModrinthPack"
+                               code:code
+                           userInfo:@{NSLocalizedDescriptionKey: message ?: @"The Modrinth pack manifest is invalid."}];
+}
+
+static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
+    NSString *rootPath = root.stringByStandardizingPath;
+    NSString *cursor = path.stringByStandardizingPath;
+    while ([ZLauncherGameDataUtils isPath:cursor insideDirectory:rootPath]) {
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:cursor error:nil];
+        if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) return YES;
+        if ([cursor isEqualToString:rootPath]) return NO;
+        NSString *parent = cursor.stringByDeletingLastPathComponent;
+        if (parent.length == 0 || [parent isEqualToString:cursor]) break;
+        cursor = parent;
+    }
+    return YES;
+}
 
 @implementation ModrinthAPI
 
@@ -35,9 +56,7 @@
         @"offset": @(modrinthSearchResult.count)
     };
     NSDictionary *response = [self getEndpoint:@"search" params:params];
-    if (!response) {
-        return nil;
-    }
+    if (!response) return nil;
 
     NSMutableArray *result = modrinthSearchResult ?: [NSMutableArray new];
     for (NSDictionary *hit in response[@"hits"]) {
@@ -61,9 +80,7 @@
 - (void)loadDetailsOfMod:(NSMutableDictionary *)item {
     self.lastError = nil;
     NSArray *response = [self getEndpoint:[NSString stringWithFormat:@"project/%@/version", item[@"id"]] params:nil];
-    if (![response isKindOfClass:NSArray.class]) {
-        return;
-    }
+    if (![response isKindOfClass:NSArray.class]) return;
 
     NSMutableArray *names = [NSMutableArray new];
     NSMutableArray *mcNames = [NSMutableArray new];
@@ -120,40 +137,120 @@
 }
 
 - (void)downloader:(MinecraftResourceDownloadTask *)downloader submitDownloadTasksFromPackage:(NSString *)packagePath toPath:(NSString *)destPath {
-    NSError *error;
+    NSError *error = nil;
     UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&error];
-    if (error) {
-        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to open modpack package: %@", error.localizedDescription]];
+    if (!archive || error) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to open modpack package: %@", error.localizedDescription ?: @"invalid archive"]];
         return;
     }
 
     NSData *indexData = [archive extractDataFromFile:@"modrinth.index.json" error:&error];
-    NSDictionary* indexDict = [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error];
-    if (error) {
-        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to parse modrinth.index.json: %@", error.localizedDescription]];
+    id parsedIndex = indexData ? [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error] : nil;
+    if (error || ![parsedIndex isKindOfClass:NSDictionary.class]) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to parse modrinth.index.json: %@", error.localizedDescription ?: @"missing or invalid manifest"]];
         return;
     }
 
-    downloader.progress.totalUnitCount = [indexDict[@"files"] count];
-    for (NSDictionary *indexFile in indexDict[@"files"]) {
-/*
-        if ([indexFile[@"downloads"] count] > 1) {
-            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Unhandled multiple files download %@", indexFile[@"downloads"]]];
+    NSDictionary *indexDict = parsedIndex;
+    NSArray *indexFiles = [indexDict[@"files"] isKindOfClass:NSArray.class] ? indexDict[@"files"] : nil;
+    NSDictionary *dependencies = [indexDict[@"dependencies"] isKindOfClass:NSDictionary.class] ? indexDict[@"dependencies"] : nil;
+    NSString *packName = [indexDict[@"name"] isKindOfClass:NSString.class] ? [indexDict[@"name"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
+    NSString *minecraftVersion = [dependencies[@"minecraft"] isKindOfClass:NSString.class] ? dependencies[@"minecraft"] : nil;
+    if ([indexDict[@"formatVersion"] integerValue] != 1 ||
+        ![indexDict[@"game"] isEqualToString:@"minecraft"] ||
+        indexFiles == nil || dependencies == nil || packName.length == 0 ||
+        packName.length > 80 || minecraftVersion.length == 0) {
+        [downloader finishDownloadWithErrorString:@"This .mrpack manifest is missing required Minecraft fields or uses an unsupported format version."];
+        return;
+    }
+
+    BOOL isDirectory = NO;
+    if (![NSFileManager.defaultManager fileExistsAtPath:destPath isDirectory:&isDirectory]) {
+        if (![NSFileManager.defaultManager createDirectoryAtPath:destPath withIntermediateDirectories:YES attributes:nil error:&error]) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Could not create the modpack installation folder: %@", error.localizedDescription ?: @"unknown filesystem error"]];
             return;
         }
-*/
-        NSString *url = [indexFile[@"downloads"] firstObject];
-        NSString *sha = indexFile[@"hashes"][@"sha1"];
-        NSString *path = [destPath stringByAppendingPathComponent:indexFile[@"path"]];
-        NSUInteger size = [indexFile[@"fileSize"] unsignedLongLongValue];
-        NSURLSessionDownloadTask *task = [downloader createDownloadTask:url size:size sha:sha altName:nil toPath:path];
+        isDirectory = YES;
+    }
+    NSDictionary *rootAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:destPath error:&error];
+    if (!isDirectory || [rootAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink] ||
+        ZLauncherModpackPathHasSymlink(destPath, destPath)) {
+        [downloader finishDownloadWithErrorString:@"The modpack installation folder is not a safe directory."];
+        return;
+    }
+
+    downloader.progress.totalUnitCount = indexFiles.count;
+    NSMutableSet<NSString *> *seenPaths = [NSMutableSet set];
+    for (id candidate in indexFiles) {
+        if (downloader.progress.cancelled) return;
+        if (![candidate isKindOfClass:NSDictionary.class]) {
+            [downloader finishDownloadWithErrorString:@"The modpack manifest contains an invalid file entry."];
+            return;
+        }
+        NSDictionary *indexFile = candidate;
+        NSDictionary *environment = [indexFile[@"env"] isKindOfClass:NSDictionary.class] ? indexFile[@"env"] : @{};
+        if ([environment[@"client"] isEqualToString:@"unsupported"]) {
+            downloader.progress.completedUnitCount += 1;
+            continue;
+        }
+
+        NSString *relativePath = [indexFile[@"path"] isKindOfClass:NSString.class] ? indexFile[@"path"] : nil;
+        if (![ModpackUtils isSafeRelativePath:relativePath]) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The modpack contains an unsafe file path: %@", relativePath ?: @"(missing)"]];
+            return;
+        }
+        NSString *canonicalPath = [[relativePath precomposedStringWithCanonicalMapping] lowercaseString];
+        if ([seenPaths containsObject:canonicalPath]) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The modpack lists the same file path more than once: %@", relativePath]];
+            return;
+        }
+        [seenPaths addObject:canonicalPath];
+
+        NSArray *downloadURLs = [indexFile[@"downloads"] isKindOfClass:NSArray.class] ? indexFile[@"downloads"] : @[];
+        NSString *urlString = nil;
+        for (id urlCandidate in downloadURLs) {
+            if (![urlCandidate isKindOfClass:NSString.class]) continue;
+            NSURL *url = [NSURL URLWithString:urlCandidate];
+            if ([url.scheme.lowercaseString isEqualToString:@"https"] && url.host.length > 0) {
+                urlString = urlCandidate;
+                break;
+            }
+        }
+        if (urlString.length == 0) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"No valid HTTPS download URL was supplied for %@.", relativePath]];
+            return;
+        }
+
+        NSDictionary *hashes = [indexFile[@"hashes"] isKindOfClass:NSDictionary.class] ? indexFile[@"hashes"] : @{};
+        NSString *sha = [hashes[@"sha512"] isKindOfClass:NSString.class] ? hashes[@"sha512"] :
+            ([hashes[@"sha256"] isKindOfClass:NSString.class] ? hashes[@"sha256"] :
+             ([hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : @""));
+        NSNumber *fileSize = [indexFile[@"fileSize"] isKindOfClass:NSNumber.class] ? indexFile[@"fileSize"] : @0;
+        if (fileSize.longLongValue < 0 || fileSize.unsignedLongLongValue > NSUIntegerMax) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The published file size is invalid for %@.", relativePath]];
+            return;
+        }
+
+        NSString *filePath = [[destPath stringByAppendingPathComponent:relativePath] stringByStandardizingPath];
+        if (![ZLauncherGameDataUtils isPath:filePath insideDirectory:destPath] ||
+            ZLauncherModpackPathHasSymlink(filePath, destPath) ||
+            ZLauncherModpackPathHasSymlink(filePath.stringByDeletingLastPathComponent, destPath)) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The modpack file path escapes the installation or crosses a symbolic link: %@", relativePath]];
+            return;
+        }
+
+        NSURLSessionDownloadTask *task = [downloader createDownloadTask:urlString
+                                                                    size:(NSUInteger)fileSize.unsignedLongLongValue
+                                                                    sha:sha
+                                                                altName:relativePath
+                                                                 toPath:filePath];
         if (task) {
-            [downloader.fileList addObject:indexFile[@"path"]];
+            [downloader.fileList addObject:relativePath];
             [task resume];
         } else if (!downloader.progress.cancelled) {
             downloader.progress.completedUnitCount++;
         } else {
-            return; // cancelled
+            return;
         }
     }
 
@@ -169,29 +266,39 @@
         return;
     }
 
-    // Delete package cache
     [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
 
-    // Download dependency client json (if available)
-    NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:indexDict[@"dependencies"]];
+    NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:dependencies];
     if (depInfo[@"json"]) {
         NSString *jsonPath = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), depInfo[@"id"]];
         NSURLSessionDownloadTask *task = [downloader createDownloadTask:depInfo[@"json"] size:0 sha:nil altName:nil toPath:jsonPath];
         [task resume];
+    } else if (dependencies[@"forge"] || dependencies[@"neoforge"]) {
+        [downloader finishDownloadWithErrorString:@"This modpack requires Forge or NeoForge. The launcher can list and run their installers, but automatic Forge/NeoForge installation from .mrpack files is not yet connected."];
+        return;
     }
-    // TODO: automation for Forge
 
-    // Create profile
+    NSString *profileName = packName;
+    NSUInteger suffix = 2;
+    while (PLProfiles.current.profiles[profileName] != nil) {
+        NSString *candidate = [NSString stringWithFormat:@"%@ (%lu)", packName, (unsigned long)suffix++];
+        profileName = candidate;
+        if (suffix > 10000) {
+            [downloader finishDownloadWithErrorString:@"Too many installations already use this modpack name."];
+            return;
+        }
+    }
+
     NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
-    PLProfiles.current.profiles[indexDict[@"name"]] = @{
+    PLProfiles.current.profiles[profileName] = @{
         @"gameDir": [NSString stringWithFormat:@"./custom_gamedir/%@", destPath.lastPathComponent],
-        @"name": indexDict[@"name"],
-        @"lastVersionId": depInfo[@"id"],
+        @"name": profileName,
+        @"lastVersionId": depInfo[@"id"] ?: minecraftVersion,
         @"icon": [NSString stringWithFormat:@"data:image/png;base64,%@",
-            [[NSData dataWithContentsOfFile:tmpIconPath]
-            base64EncodedStringWithOptions:0]]
+            [[NSData dataWithContentsOfFile:tmpIconPath] base64EncodedStringWithOptions:0] ?: @""]
     }.mutableCopy;
-    PLProfiles.current.selectedProfileName = indexDict[@"name"];
+    PLProfiles.current.selectedProfileName = profileName;
+    [PLProfiles.current save];
 }
 
 @end
