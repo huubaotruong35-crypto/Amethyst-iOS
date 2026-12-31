@@ -117,7 +117,6 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 ### Downloads
 - [x] Show a per-file progress list for active download batches.
-- [ ] Add persistent queued jobs, per-file retry/pause/resume, and recovery after app termination.
 - [x] Allow the user to cancel the active batch with confirmation; canceling clears the active task/session while leaving already-installed files intact.
 - [x] Guard total-progress KVO registration/removal and detach visible per-file observers when the progress sheet closes.
 - [ ] Add persistent queued jobs, per-file retry/pause/resume, and recovery after app termination.
@@ -153,7 +152,7 @@ Reviewed current official project material for Zalith Launcher 2, MojoLauncher, 
 
 iOS constraints: Android APK renderer/driver plugins cannot be loaded as arbitrary iOS dylibs; renderer updates must be built, signed and shipped with the app. Android-specific Vulkan/Turnip driver extensions, Android storage APIs, and Compose screens are not direct iOS features. Control layouts and modpacks need format validation, not just a renamed file extension.
 
-A first iOS-native parity improvement is now being added: safe import/export of compatible Pojav/Amethyst JSON control layouts through the Files document picker. More advanced conversion (Zalith/FCL formats), quick-download, per-version LWJGL, keyboard-aware magnifier, complete loader installation, and persistent download queue remain separate work.
+An iOS-native parity improvement is now implemented at source level: safe import/export of compatible Pojav/Amethyst JSON control layouts through the Files document picker. More advanced conversion (Zalith/FCL formats), quick-download, per-version LWJGL, keyboard-aware magnifier, complete loader installation, and persistent download queue remain separate work. The new control-layout flow still needs a successful CI compile and on-device regression testing.
 
 ## Remaining parity work
 
