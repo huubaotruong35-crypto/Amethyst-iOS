@@ -227,8 +227,9 @@
     id rendererValue = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
     NSString *renderer = [rendererValue isKindOfClass:NSString.class] ? rendererValue : @"Default";
     id javaValue = [PLProfiles resolveKeyForCurrentProfile:@"javaVersion"];
-    NSString *javaVersion = [javaValue respondsToSelector:@selector(stringValue)] ? [javaValue stringValue] : [javaValue description];
-    if (javaVersion.length == 0) javaVersion = @"Auto";
+    NSString *javaVersion = [javaValue isKindOfClass:NSString.class] ? javaValue :
+        ([javaValue respondsToSelector:@selector(stringValue)] ? [javaValue stringValue] : [javaValue description]);
+    if (javaVersion.length == 0 || [javaVersion isEqualToString:@"0"]) javaVersion = @"Auto";
 
     NSDictionary *info = NSBundle.mainBundle.infoDictionary ?: @{};
     NSString *shortVersion = info[@"CFBundleShortVersionString"] ?: @"Unknown";
@@ -239,7 +240,7 @@
 
     NSArray<NSString *> *lines = @[
         @"Z Launcher Diagnostic Report",
-        [NSString stringWithFormat:@"Created: %@", [NSISO8601DateFormatter new].stringFromDate(NSDate.date)],
+        [NSString stringWithFormat:@"Created: %@", [[NSISO8601DateFormatter new] stringFromDate:NSDate.date]],
         [NSString stringWithFormat:@"Device model: %@", UIDevice.currentDevice.model ?: @"Unknown"],
         [NSString stringWithFormat:@"OS: %@", osVersion],
         [NSString stringWithFormat:@"App version: %@ (%@)", shortVersion, buildVersion],
