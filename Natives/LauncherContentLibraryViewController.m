@@ -7,6 +7,7 @@
 #import "LauncherPreferences.h"
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
+#import "ZLauncherBackgroundDownloadManager.h"
 #import "UIKit+AFNetworking.h"
 #import "utils.h"
 #import "installer/ModpackInstallViewController.h"
@@ -40,6 +41,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 @property(nonatomic, strong) ModrinthAPI *modrinth;
 @property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *results;
 @property(nonatomic, strong) NSURLSessionDownloadTask *activeDownloadTask;
+@property(nonatomic, copy) NSString *activeDownloadIdentifier;
+@property(nonatomic, copy) NSString *pendingInstallIdentifier;
 @property(nonatomic, strong) UIAlertController *downloadAlert;
 @property(nonatomic, strong) UIBarButtonItem *accountButtonItem;
 @property(nonatomic, strong) UIBarButtonItem *installedContentButtonItem;
@@ -180,6 +183,11 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
     [self updateEmptyState];
     [self loadSearchResultsWithPreviousPage:NO];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self restorePendingInstallPlanIfNeeded];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -1334,8 +1342,14 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         self.pendingInstallPlan = plan;
         self.pendingInstallDirectory = targetDirectory;
         self.pendingInstallPlanIndex = 0;
+        self.pendingInstallIdentifier = NSUUID.UUID.UUIDString;
         self.cancelledByUser = NO;
         self.installingDependencyPlan = YES;
+        if (![self persistPendingInstallPlan]) {
+            [self clearPendingInstallPlan];
+            [self showError:@"Could not save the installation queue. No downloads were started."];
+            return;
+        }
 
         self.downloadAlert = [UIAlertController
             alertControllerWithTitle:@"Installing mods"
@@ -1344,7 +1358,13 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         __weak typeof(self) weakSelf = self;
         [self.downloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *cancelAction) {
             weakSelf.cancelledByUser = YES;
-            [weakSelf.activeDownloadTask cancel];
+            if (weakSelf.activeDownloadIdentifier.length > 0) {
+                [[ZLauncherBackgroundDownloadManager sharedManager]
+                    cancelDownloadWithIdentifier:weakSelf.activeDownloadIdentifier];
+            } else {
+                [weakSelf.activeDownloadTask cancel];
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf downloadNextInstallPlanItem]; });
+            }
         }]];
         [self presentViewController:self.downloadAlert animated:YES completion:^{
             [self downloadNextInstallPlanItem];
@@ -1353,31 +1373,67 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self presentViewController:confirmation animated:YES completion:nil];
 }
 
+- (BOOL)persistPendingInstallPlan {
+    if (self.pendingInstallPlan.count == 0 ||
+        self.pendingInstallDirectory.length == 0 ||
+        self.pendingInstallIdentifier.length == 0) return NO;
+
+    NSDictionary *state = @{
+        @"formatVersion": @1,
+        @"identifier": self.pendingInstallIdentifier,
+        @"plan": self.pendingInstallPlan,
+        @"targetDirectory": self.pendingInstallDirectory,
+        @"index": @(self.pendingInstallPlanIndex)
+    };
+    NSError *serializationError = nil;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:state options:0 error:&serializationError];
+    if (!data) {
+        NSLog(@"[ZLauncher] Could not persist the mod installation queue: %@", serializationError.localizedDescription);
+        return NO;
+    }
+    [[NSUserDefaults standardUserDefaults] setObject:data forKey:@"zlauncher.pending-modrinth-install"];
+    return YES;
+}
+
+- (void)clearPendingInstallPlan {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
+    self.pendingInstallPlan = nil;
+    self.pendingInstallDirectory = nil;
+    self.pendingInstallIdentifier = nil;
+    self.pendingInstallPlanIndex = 0;
+    self.activeDownloadIdentifier = nil;
+    self.installingDependencyPlan = NO;
+}
+
 - (void)downloadNextInstallPlanItem {
     if (!self.installingDependencyPlan || self.cancelledByUser) {
         [self finishDownloadWithTitle:nil message:nil];
-        self.pendingInstallPlan = nil;
-        self.installingDependencyPlan = NO;
+        [self clearPendingInstallPlan];
         return;
     }
 
     if (self.pendingInstallPlanIndex >= self.pendingInstallPlan.count) {
         NSUInteger installedCount = self.pendingInstallPlan.count;
-        self.pendingInstallPlan = nil;
-        self.installingDependencyPlan = NO;
+        [self clearPendingInstallPlan];
         [self finishDownloadWithTitle:@"Installation complete"
                                message:[NSString stringWithFormat:@"Installed and verified %lu mod file(s), including required dependencies.", (unsigned long)installedCount]];
         return;
     }
 
     NSDictionary *entry = self.pendingInstallPlan[self.pendingInstallPlanIndex];
-    NSDictionary *file = entry[@"file"];
-    NSString *filename = [entry[@"targetPath"] lastPathComponent];
-    NSURL *downloadURL = [NSURL URLWithString:file[@"url"] ?: @""];
-    if (downloadURL == nil || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
-        self.pendingInstallPlan = nil;
-        self.installingDependencyPlan = NO;
-        [self finishDownloadWithTitle:@"Install stopped" message:[NSString stringWithFormat:@"%@ returned an invalid HTTPS URL.", filename]];
+    NSDictionary *file = [entry[@"file"] isKindOfClass:NSDictionary.class] ? entry[@"file"] : nil;
+    NSString *targetPath = [entry[@"targetPath"] isKindOfClass:NSString.class] ? entry[@"targetPath"] : nil;
+    NSString *filename = targetPath.lastPathComponent;
+    NSString *gameDirectory = self.pendingInstallDirectory.stringByDeletingLastPathComponent;
+    NSURL *downloadURL = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+
+    if (!file || targetPath.length == 0 ||
+        downloadURL == nil || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory)) {
+        [self finishDownloadWithTitle:@"Install stopped"
+                               message:[NSString stringWithFormat:@"%@ has an invalid URL or destination path.", filename ?: @"The selected file"]];
+        [self clearPendingInstallPlan];
         return;
     }
 
@@ -1387,34 +1443,49 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         filename];
     self.downloadAlert.message = status;
 
+    NSString *taskIdentifier = [NSString stringWithFormat:@"%@-%lu",
+        self.pendingInstallIdentifier, (unsigned long)self.pendingInstallPlanIndex];
+    self.activeDownloadIdentifier = taskIdentifier;
+    NSDictionary *taskMetadata = @{
+        @"kind": @"modrinth-install-plan",
+        @"planIdentifier": self.pendingInstallIdentifier,
+        @"planIndex": @(self.pendingInstallPlanIndex),
+        @"targetPath": targetPath,
+        @"gameDirectory": gameDirectory
+    };
+
     __weak typeof(self) weakSelf = self;
-    self.activeDownloadTask = [[NSURLSession sharedSession] downloadTaskWithURL:downloadURL
-        completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
+    [[ZLauncherBackgroundDownloadManager sharedManager]
+        downloadURL:downloadURL
+        identifier:taskIdentifier
+        metadata:taskMetadata
+        completion:^(NSURL *location, NSHTTPURLResponse *response, NSError *error) {
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
 
+        ZLauncherBackgroundDownloadManager *downloadManager = [ZLauncherBackgroundDownloadManager sharedManager];
         if (strongSelf.cancelledByUser || error.code == NSURLErrorCancelled) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                strongSelf.pendingInstallPlan = nil;
-                strongSelf.installingDependencyPlan = NO;
+                [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+                strongSelf.activeDownloadIdentifier = nil;
                 [strongSelf finishDownloadWithTitle:nil message:nil];
+                [strongSelf clearPendingInstallPlan];
             });
             return;
         }
 
-        if (error != nil ||
-            ![response isKindOfClass:NSHTTPURLResponse.class] ||
+        if (error != nil || response == nil ||
             ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
-            ((NSHTTPURLResponse *)response).statusCode < 200 ||
-            ((NSHTTPURLResponse *)response).statusCode >= 300 ||
+            response.statusCode < 200 || response.statusCode >= 300 ||
             location == nil) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                strongSelf.pendingInstallPlan = nil;
-                strongSelf.installingDependencyPlan = NO;
+                [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+                strongSelf.activeDownloadIdentifier = nil;
                 [strongSelf finishDownloadWithTitle:@"Install stopped"
                                              message:[NSString stringWithFormat:@"Could not download %@: %@",
                                                 filename,
                                                 error.localizedDescription ?: @"The server returned an invalid response."]];
+                [strongSelf clearPendingInstallPlan];
             });
             return;
         }
@@ -1423,36 +1494,98 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         NSString *verificationError = nil;
         if (![strongSelf verifyDownloadedFileAtPath:location.path hashes:hashes error:&verificationError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                strongSelf.pendingInstallPlan = nil;
-                strongSelf.installingDependencyPlan = NO;
+                [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+                strongSelf.activeDownloadIdentifier = nil;
                 [strongSelf finishDownloadWithTitle:@"Checksum verification failed"
                                              message:[NSString stringWithFormat:@"%@ was not installed. %@",
                                                 filename, verificationError ?: @"The provider did not supply a valid supported checksum."]];
+                [strongSelf clearPendingInstallPlan];
             });
             return;
         }
 
         NSError *installError = nil;
-        NSString *targetPath = entry[@"targetPath"];
-        NSString *gameDirectory = [strongSelf.pendingInstallDirectory stringByDeletingLastPathComponent];
-        if (![strongSelf installDownloadedFileAtURL:location toPath:targetPath withinGameDirectory:gameDirectory error:&installError]) {
+        if (![strongSelf installDownloadedFileAtURL:location
+                                             toPath:targetPath
+                              withinGameDirectory:gameDirectory
+                                             error:&installError]) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                strongSelf.pendingInstallPlan = nil;
-                strongSelf.installingDependencyPlan = NO;
+                [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+                strongSelf.activeDownloadIdentifier = nil;
                 [strongSelf finishDownloadWithTitle:@"Install stopped"
                                              message:[NSString stringWithFormat:@"Could not safely install %@: %@",
                                                 filename, installError.localizedDescription ?: @"File operation failed."]];
+                [strongSelf clearPendingInstallPlan];
             });
             return;
         }
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            strongSelf.activeDownloadTask = nil;
+            [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+            strongSelf.activeDownloadIdentifier = nil;
             strongSelf.pendingInstallPlanIndex += 1;
+            if (![strongSelf persistPendingInstallPlan]) {
+                [strongSelf finishDownloadWithTitle:@"Installation paused"
+                                             message:@"The file was installed, but the remaining queue could not be saved. Re-open Content Library to continue manually."];
+                [strongSelf clearPendingInstallPlan];
+                return;
+            }
             [strongSelf downloadNextInstallPlanItem];
         });
     }];
-    [self.activeDownloadTask resume];
+}
+
+- (void)restorePendingInstallPlanIfNeeded {
+    if (self.installingDependencyPlan || self.viewIfLoaded.window == nil) return;
+
+    NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"zlauncher.pending-modrinth-install"];
+    if (data.length == 0) return;
+
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![object isKindOfClass:NSDictionary.class]) {
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
+        return;
+    }
+    NSDictionary *state = object;
+    NSArray *plan = [state[@"plan"] isKindOfClass:NSArray.class] ? state[@"plan"] : nil;
+    NSString *identifier = [state[@"identifier"] isKindOfClass:NSString.class] ? state[@"identifier"] : nil;
+    NSString *targetDirectory = [state[@"targetDirectory"] isKindOfClass:NSString.class] ? state[@"targetDirectory"] : nil;
+    NSUInteger index = [state[@"index"] respondsToSelector:@selector(unsignedIntegerValue)]
+        ? [state[@"index"] unsignedIntegerValue] : NSUIntegerMax;
+    NSString *gameDirectory = targetDirectory.stringByDeletingLastPathComponent;
+
+    if (plan.count == 0 || identifier.length == 0 ||
+        ![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory) ||
+        index > plan.count) {
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
+        return;
+    }
+
+    self.pendingInstallPlan = plan;
+    self.pendingInstallDirectory = targetDirectory;
+    self.pendingInstallIdentifier = identifier;
+    self.pendingInstallPlanIndex = index;
+    self.cancelledByUser = NO;
+    self.installingDependencyPlan = YES;
+
+    self.downloadAlert = [UIAlertController
+        alertControllerWithTitle:@"Resuming mod installation"
+        message:@"Reconnecting to the background download queue…"
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [self.downloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        weakSelf.cancelledByUser = YES;
+        if (weakSelf.activeDownloadIdentifier.length > 0) {
+            [[ZLauncherBackgroundDownloadManager sharedManager]
+                cancelDownloadWithIdentifier:weakSelf.activeDownloadIdentifier];
+        } else {
+            [weakSelf downloadNextInstallPlanItem];
+        }
+    }]];
+    [self presentViewController:self.downloadAlert animated:YES completion:^{
+        [self downloadNextInstallPlanItem];
+    }];
 }
 
 - (void)confirmInstallFile:(NSDictionary *)file
