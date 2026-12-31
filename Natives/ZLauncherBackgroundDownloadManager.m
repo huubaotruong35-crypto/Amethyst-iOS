@@ -194,7 +194,9 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
     if ([existingRecord[@"status"] isEqualToString:@"completed"]) {
         NSString *savedPath = [existingRecord[@"filePath"] isKindOfClass:NSString.class] ? existingRecord[@"filePath"] : nil;
         if (savedPath.length > 0 && [NSFileManager.defaultManager fileExistsAtPath:savedPath]) {
-            [self invokeCompletionForIdentifier:identifier record:existingRecord error:nil];
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                [self invokeCompletionForIdentifier:identifier record:existingRecord error:nil];
+            });
             return;
         }
         [self removeDownloadRecordForIdentifier:identifier];
