@@ -1095,6 +1095,14 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     }
 
     NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
+    NSString *gameDirectory = targetDirectory.stringByDeletingLastPathComponent;
+    if (![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory) ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory)) {
+        if (errorMessage) *errorMessage = @"The mod installation path is outside the selected profile or crosses a symbolic link.";
+        return NO;
+    }
     NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
 
     for (NSDictionary *plannedEntry in plan) {
@@ -1339,8 +1347,19 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     }
 
     NSString *baseDirectory = [self gameDirectoryForSelectedProfile];
+    if (baseDirectory.length == 0) {
+        [self showError:@"The selected installation game-data directory is unavailable."];
+        return;
+    }
     NSString *targetDirectory = [baseDirectory stringByAppendingPathComponent:[self targetFolderName]];
     NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
+    if (![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:baseDirectory] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:baseDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetDirectory, baseDirectory) ||
+        ZLauncherContentPathContainsSymlink(targetPath, baseDirectory)) {
+        [self showError:@"The content destination is outside the selected installation or crosses a symbolic link."];
+        return;
+    }
 
     BOOL fileAlreadyExists = [NSFileManager.defaultManager fileExistsAtPath:targetPath];
     NSString *confirmationTitle = fileAlreadyExists ? @"Replace existing file?" : @"Install this file?";
