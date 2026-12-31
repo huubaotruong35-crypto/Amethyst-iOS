@@ -607,6 +607,13 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
     self.handleError();
 }
 
+- (void)cancelDownloads {
+    if (self.progress.cancelled || self.progress.finished) return;
+    [self.progress cancel];
+    [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
+    if (self.handleError) self.handleError();
+}
+
 - (void)finishDownloadWithError:(NSError *)error file:(NSString *)file {
     NSString *errorStr = [NSString stringWithFormat:localize(@"launcher.mcl.error_download", NULL), file, error.localizedDescription];
     NSLog(@"[MCDL] Error: %@ %@", errorStr, NSThread.callStackSymbols);
