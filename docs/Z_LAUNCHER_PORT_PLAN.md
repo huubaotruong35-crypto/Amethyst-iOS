@@ -109,6 +109,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 ### Downloads
 - [x] Show a per-file progress list for active download batches.
 - [x] Allow the user to cancel the active batch with confirmation; canceling clears the active task/session while leaving already-installed files intact.
+- [x] Guard total-progress KVO registration/removal and detach visible per-file observers when the progress sheet closes.
 - [ ] Add persistent queued jobs, per-file retry/pause/resume, and recovery after app termination.
 
 ### Installation management
@@ -116,6 +117,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Edit and rename profiles, choose the active installation, and duplicate an installation with player data copied into a new folder.
 - [x] Export an installation's game-data folder through the iOS document picker.
 - [x] Remove an installation while keeping its data, or explicitly delete isolated data after canonical-path and shared-folder checks.
+- [x] Duplicate player data into a staging installation in the background, reject symbolic links throughout copied trees, enforce entry/size limits, and register the new profile only after the copy is complete.
 - [x] Show the selected Minecraft version, game-data isolation state, Java selection, and renderer in the installation list.
 - [x] Validate the selected profile's canonical game-data path again at the Java launch boundary; reject malformed or escaping profile paths before starting the JVM.
 - [ ] Complete version and loader installation per profile, with separate version metadata and libraries where practical. Current profiles still share the launcher-wide version/library/asset store.
