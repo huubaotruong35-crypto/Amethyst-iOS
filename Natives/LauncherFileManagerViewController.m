@@ -13,6 +13,8 @@
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *entries;
 @property(nonatomic) BOOL showHiddenFiles;
 @property(nonatomic, strong) NSURL *previewURL;
+@property(nonatomic, strong) UISearchController *fileSearchController;
+- (NSArray<NSDictionary *> *)displayedEntries;
 - (BOOL)isEditableTextFilePath:(NSString *)path;
 - (void)openTextEditorAtPath:(NSString *)path;
 - (void)extractZipEntry:(NSDictionary *)entry;
@@ -40,6 +42,14 @@
     self.tableView.estimatedRowHeight = 66.0;
     self.tableView.tableFooterView = [UIView new];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+
+    self.fileSearchController = [[UISearchController alloc] initWithSearchResultsController:nil];
+    self.fileSearchController.searchResultsUpdater = self;
+    self.fileSearchController.obscuresBackgroundDuringPresentation = NO;
+    self.fileSearchController.searchBar.placeholder = @"Search files and folders";
+    self.navigationItem.searchController = self.fileSearchController;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.definesPresentationContext = YES;
 
     UIBarButtonItem *addButton = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(showAddMenu:)];
     UIAction *hiddenAction = [UIAction actionWithTitle:@"Show hidden files" image:[UIImage systemImageNamed:@"eye"] identifier:nil handler:^(UIAction *action) {
@@ -135,12 +145,17 @@
 }
 
 - (void)updateEmptyState:(NSString *)message {
-    if (message.length == 0 && self.entries.count > 0) {
+    NSArray<NSDictionary *> *visibleEntries = [self displayedEntries];
+    if (message.length == 0 && visibleEntries.count > 0) {
         self.tableView.backgroundView = nil;
         return;
     }
     UILabel *label = [[UILabel alloc] initWithFrame:self.tableView.bounds];
-    label.text = message ?: @"This folder is empty. Use + to create a folder or import files.";
+    NSString *query = self.fileSearchController.searchBar.text ?: @"";
+    NSString *emptyMessage = query.length > 0
+        ? @"No matching files or folders were found."
+        : @"This folder is empty. Use + to create a folder or import files.";
+    label.text = message ?: emptyMessage;
     label.textColor = UIColor.secondaryLabelColor;
     label.font = [UIFont systemFontOfSize:15.0];
     label.textAlignment = NSTextAlignmentCenter;
@@ -148,8 +163,23 @@
     self.tableView.backgroundView = label;
 }
 
+- (NSArray<NSDictionary *> *)displayedEntries {
+    NSString *query = self.fileSearchController.searchBar.text ?: @"";
+    NSString *needle = query.lowercaseString;
+    if (needle.length == 0) return self.entries;
+    return [self.entries filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *entry, NSDictionary *bindings) {
+        NSString *name = [entry[@"name"] description] ?: @"";
+        return [name.lowercaseString rangeOfString:needle].location != NSNotFound;
+    }]];
+}
+
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    [self.tableView reloadData];
+    [self updateEmptyState:nil];
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.entries.count;
+    return [self displayedEntries].count;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -157,7 +187,7 @@
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
 
-    NSDictionary *entry = self.entries[indexPath.row];
+    NSDictionary *entry = [self displayedEntries][indexPath.row];
     BOOL directory = [entry[@"directory"] boolValue];
     BOOL symlink = [entry[@"symlink"] boolValue];
     cell.textLabel.text = entry[@"name"];
