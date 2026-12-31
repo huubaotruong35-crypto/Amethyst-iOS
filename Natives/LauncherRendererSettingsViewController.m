@@ -46,19 +46,21 @@
             @"rows": @[
                 @{
                     @"key": @"enableANGLE", @"title": @"MobileGlues ANGLE mode", @"type": @"choice",
-                    @"default": @2,
+                    @"default": @0,
                     @"choices": @[
-                        @{@"title": @"Disabled", @"value": @2},
+                        @{@"title": @"Automatic (disabled by iOS default)", @"value": @0},
+                        @{@"title": @"Force disabled", @"value": @2},
                         @{@"title": @"Force enable (experimental)", @"value": @3}
                     ]
                 },
                 @{
                     @"key": @"enableNoError", @"title": @"OpenGL error handling", @"type": @"choice",
-                    @"default": @2,
+                    @"default": @0,
                     @"choices": @[
+                        @{@"title": @"Automatic (recommended)", @"value": @0},
                         @{@"title": @"Normal checks", @"value": @1},
-                        @{@"title": @"Ignore partial errors", @"value": @2},
-                        @{@"title": @"Ignore all errors", @"value": @3}
+                        @{@"title": @"Ignore partial errors (debug only)", @"value": @2},
+                        @{@"title": @"Ignore all errors (debug only)", @"value": @3}
                     ]
                 },
                 @{
