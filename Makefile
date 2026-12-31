@@ -367,6 +367,10 @@ payload: native dep_mg java jre assets dep_lwjgl34
 	if [ '$(SLIMMED_ONLY)' != '1' ]; then \
 		cp -R $(OUTPUTDIR)/java_runtimes $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app; \
 	fi
+	# Sign the embedded MoltenVK framework binary before signing the containing app.
+	if [ -f "$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/Frameworks/MoltenVK.framework/MoltenVK" ]; then \
+		ldid -S "$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/Frameworks/MoltenVK.framework/MoltenVK" || exit 1; \
+	fi; \
 	ldid -S $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app; \
 	if [ '$(TROLLSTORE_JIT_ENT)' == '1' ]; then \
 		ldid -S$(SOURCEDIR)/entitlements.trollstore.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst; \
