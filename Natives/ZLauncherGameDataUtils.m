@@ -49,10 +49,36 @@
 }
 
 + (NSString *)mobileGluesConfigurationDirectoryForProfile:(NSDictionary *)profile error:(NSError **)error {
+    NSString *versionIdentifier = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"latest-release";
+    return [self mobileGluesConfigurationDirectoryForProfile:profile
+                                            versionIdentifier:versionIdentifier
+                                                        error:error];
+}
+
++ (NSString *)mobileGluesConfigurationDirectoryForProfile:(NSDictionary *)profile
+                                        versionIdentifier:(NSString *)versionIdentifier
+                                                    error:(NSError **)error {
     NSString *gameDirectory = [self gameDataDirectoryForProfile:profile error:error];
     if (gameDirectory.length == 0) return nil;
 
-    NSString *configurationDirectory = [[gameDirectory stringByAppendingPathComponent:@".zlauncher/renderer/mobileglues"]
+    NSString *rawIdentifier = [versionIdentifier isKindOfClass:NSString.class] && versionIdentifier.length > 0
+        ? versionIdentifier : @"latest-release";
+    NSMutableCharacterSet *allowed = [NSMutableCharacterSet alphanumericCharacterSet];
+    [allowed addCharactersInString:@"._-"];
+    NSArray<NSString *> *parts = [rawIdentifier componentsSeparatedByCharactersInSet:[allowed invertedSet]];
+    NSString *safeIdentifier = [[parts filteredArrayUsingPredicate:
+        [NSPredicate predicateWithBlock:^BOOL(NSString *part, NSDictionary *bindings) {
+            return part.length > 0;
+        }]] componentsJoinedByString:@"_"];
+    if (safeIdentifier.length == 0 || [safeIdentifier isEqualToString:@"."] ||
+        [safeIdentifier isEqualToString:@".."]) {
+        safeIdentifier = @"unknown-version";
+    }
+    if (safeIdentifier.length > 80) safeIdentifier = [safeIdentifier substringToIndex:80];
+
+    NSString *configurationRoot = [gameDirectory stringByAppendingPathComponent:@".zlauncher/renderer/mobileglues"];
+    NSString *configurationDirectory = [[configurationRoot stringByAppendingPathComponent:safeIdentifier]
         stringByStandardizingPath];
     if (![self isPath:configurationDirectory insideDirectory:gameDirectory]) {
         if (error) *error = [NSError errorWithDomain:@"ZLauncherGameData" code:4
