@@ -40,6 +40,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 ### Graphics renderers
 - [x] Show only iOS-selectable renderer engines: Automatic, GL4ES 1.1.7, ANGLE, and MobileGlues; keep the legacy Zink entry hidden until its iOS Vulkan path is validated on device.
+- [x] Disable GL4ES pre-context initialization and call `initialize_gl4es()` only after the EGL context becomes current.
 - [x] Change the saved renderer setting from the home screen.
 - [ ] Build and test each renderer on supported devices, then document compatibility and recommended defaults.
 - [ ] Add a safe app-update path for newer native renderer builds.

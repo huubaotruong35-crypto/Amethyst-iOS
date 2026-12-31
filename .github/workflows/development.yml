@@ -84,6 +84,7 @@ jobs:
           bash -n Natives/scripts/build_gl4es_ios.sh
           bash -n Natives/scripts/test_renderer_policy.sh
           Natives/scripts/test_renderer_policy.sh
+          python3 Natives/scripts/test_gl4es_init_order.py
 
       - name: Build iOS arm64 IPA, slimmed IPA and TrollStore variants
         run: |

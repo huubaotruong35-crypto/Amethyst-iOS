@@ -39,7 +39,8 @@ cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
     -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$LIBRARY_DIR" \
-    "-DCMAKE_C_FLAGS=-arch arm64" \
+    "-DCMAKE_C_FLAGS=-arch arm64 -DNO_INIT_CONSTRUCTOR" \
+    -DSTATICLIB=OFF \
     -DGL4ES_AS_LIB=ON \
     -DNOX11=ON \
     -DNOEGL=ON \
@@ -55,6 +56,7 @@ vtool -show-build "$LIBRARY" > "$OUTPUT_DIR/build-info.txt"
 grep -qi "platform IOS" "$OUTPUT_DIR/build-info.txt"
 nm -gU "$LIBRARY" > "$OUTPUT_DIR/exported-symbols.txt"
 grep -Eq " _glGetString$" "$OUTPUT_DIR/exported-symbols.txt"
+grep -Eq " _initialize_gl4es$" "$OUTPUT_DIR/exported-symbols.txt"
 install_name_tool -id "@rpath/libgl4es_117.dylib" "$LIBRARY"
 cp "$LIBRARY" "$OUTPUT_DIR/libgl4es_117.dylib"
 otool -L "$OUTPUT_DIR/libgl4es_117.dylib" > "$OUTPUT_DIR/dependencies.txt"

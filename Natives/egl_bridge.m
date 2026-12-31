@@ -21,6 +21,25 @@
 
 int clientAPI;
 
+typedef void (*ZLInitializeGL4ESFunction)(void);
+static void *g_rendererLibraryHandle = NULL;
+static ZLInitializeGL4ESFunction g_gl4esInitialize = NULL;
+static bool g_isGL4ESRenderer = false;
+static bool g_gl4esInitialized = false;
+static pthread_mutex_t g_gl4esInitMutex = PTHREAD_MUTEX_INITIALIZER;
+
+static void ZLInitializeGL4ESIfNeeded(void) {
+    if (!g_isGL4ESRenderer || !g_gl4esInitialize || g_gl4esInitialized) return;
+
+    pthread_mutex_lock(&g_gl4esInitMutex);
+    if (!g_gl4esInitialized && br_get_current()) {
+        g_gl4esInitialize();
+        g_gl4esInitialized = true;
+        NSDebugLog(@"EGLBridge: GL4ES initialized after the EGL context became current");
+    }
+    pthread_mutex_unlock(&g_gl4esInitMutex);
+}
+
 void JNI_LWJGL_changeRenderer(const char* value_c) {
     JNIEnv *env;
     (*runtimeJavaVMPtr)->GetEnv(runtimeJavaVMPtr, (void **)&env, JNI_VERSION_1_4);
@@ -49,7 +68,7 @@ int pojavInit(BOOL useStackQueue) {
 }
 
 int pojavInitOpenGL() {
-    NSString *renderer = NSProcessInfo.processInfo.environment[@"RENDERER"];
+    NSString *renderer = NSProcessInfo.processInfo.environment[@"RENDERER"] ?: @"auto";
     BOOL isAuto = [renderer isEqualToString:@"auto"];
     if (isAuto || [renderer isEqualToString:@ RENDERER_NAME_GL4ES]) {
         // At this point, if renderer is still auto (unspecified major version), pick gl4es
@@ -67,8 +86,31 @@ int pojavInitOpenGL() {
         set_osm_bridge_tbl();
     }
     JNI_LWJGL_changeRenderer(renderer.UTF8String);
-    // Preload renderer library
-    dlopen([NSString stringWithFormat:@"@rpath/%@", renderer].UTF8String, RTLD_GLOBAL);
+    // Preload the selected renderer and fail early if its embedded dylib cannot load.
+    g_isGL4ESRenderer = [renderer isEqualToString:@ RENDERER_NAME_GL4ES];
+    g_gl4esInitialized = false;
+    g_gl4esInitialize = NULL;
+
+    NSString *rendererPath = [NSString stringWithFormat:@"@rpath/%@", renderer];
+    dlerror();
+    g_rendererLibraryHandle = dlopen(rendererPath.UTF8String, RTLD_LAZY | RTLD_GLOBAL);
+    if (!g_rendererLibraryHandle) {
+        const char *loadError = dlerror();
+        NSDebugLog(@"EGLBridge: failed to load renderer %@: %s", renderer,
+                   loadError ? loadError : "unknown error");
+        return JNI_FALSE;
+    }
+
+    if (g_isGL4ESRenderer) {
+        dlerror();
+        g_gl4esInitialize = (ZLInitializeGL4ESFunction)dlsym(g_rendererLibraryHandle, "initialize_gl4es");
+        const char *symbolError = dlerror();
+        if (symbolError || !g_gl4esInitialize) {
+            NSDebugLog(@"EGLBridge: GL4ES initialize_gl4es symbol is unavailable: %s",
+                       symbolError ? symbolError : "unknown symbol error");
+            return JNI_FALSE;
+        }
+    }
 
     return !br_init();
     //return 0;
@@ -99,6 +141,7 @@ void pojavSwapBuffers() {
 
 void pojavMakeCurrent(basic_render_window_t* window) {
     br_make_current(window);
+    ZLInitializeGL4ESIfNeeded();
 }
 
 void* pojavCreateContext(basic_render_window_t* contextSrc) {
