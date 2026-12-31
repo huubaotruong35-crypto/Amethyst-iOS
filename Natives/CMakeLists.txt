@@ -160,6 +160,7 @@ add_executable(AngelAuraAmethyst
   ZLauncherGameDataUtils.m
   LauncherPreferences.m
   LauncherPreferencesViewController.m
+  LauncherRendererSettingsViewController.m
   LauncherPrefContCfgViewController.m
   LauncherPrefGameDirViewController.m
   LauncherPrefManageJREViewController.m
