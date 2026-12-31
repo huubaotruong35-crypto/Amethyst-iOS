@@ -19,6 +19,10 @@
 #include "ctxbridges/osmesa_internal.h"
 #include "utils.h"
 
+// One thread-local EGL/OSMesa context pointer shared by all bridge translation units.
+// Keeping this in one .m file avoids a separate static TLS copy per include.
+__thread basic_render_window_t *currentBundle = NULL;
+
 int clientAPI;
 
 typedef void (*ZLInitializeGL4ESFunction)(void);
