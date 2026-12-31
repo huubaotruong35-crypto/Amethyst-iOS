@@ -39,6 +39,12 @@
 @property(nonatomic, copy) NSString *pendingInstallDirectory;
 @property(nonatomic) NSUInteger pendingInstallPlanIndex;
 @property(nonatomic) BOOL installingDependencyPlan;
+- (NSMutableArray<NSMutableDictionary *> *)loadFavoriteProjects;
+- (void)saveFavoriteProjects;
+- (void)updateCatalogHeaderForCurrentMode;
+- (void)reloadFavoriteProjects;
+- (void)toggleFavoriteFromCell:(UIButton *)sender;
+- (void)openSortOptions:(id)sender;
 - (BOOL)isModrinthVersion:(NSDictionary *)candidate compatibleWithGameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders;
 - (NSDictionary *)primaryFileForModrinthVersion:(NSDictionary *)version;
 - (BOOL)appendModrinthVersionToInstallPlan:(NSDictionary *)version title:(NSString *)title gameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders targetDirectory:(NSString *)targetDirectory visited:(NSMutableSet<NSString *> *)visited plan:(NSMutableArray<NSDictionary *> *)plan errorMessage:(NSString **)errorMessage;
@@ -104,7 +110,7 @@
     self.typeSelector.selectedSegmentIndex = 0;
     [self.typeSelector addTarget:self action:@selector(changeContentType:) forControlEvents:UIControlEventValueChanged];
 
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 104.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 146.0)];
     header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.catalogHeader = header;
     self.typeSelector.translatesAutoresizingMaskIntoConstraints = NO;
@@ -216,11 +222,11 @@
 
 - (void)openSortOptions:(id)sender {
     NSArray<NSDictionary *> *options = @[
-        @{@ "title": @"Relevance", @"value": @"relevance"},
-        @{@ "title": @"Most downloads", @"value": @"downloads"},
-        @{@ "title": @"Most follows", @"value": @"follows"},
-        @{@ "title": @"Newest", @"value": @"newest"},
-        @{@ "title": @"Recently updated", @"value": @"updated"}
+        @{@"title": @"Relevance", @"value": @"relevance"},
+        @{@"title": @"Most downloads", @"value": @"downloads"},
+        @{@"title": @"Most follows", @"value": @"follows"},
+        @{@"title": @"Newest", @"value": @"newest"},
+        @{@"title": @"Recently updated", @"value": @"updated"}
     ];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Sort projects"
                                                                     message:@"Choose how Modrinth search results should be ordered."
@@ -715,7 +721,7 @@
     [favoriteButton addTarget:self action:@selector(toggleFavoriteFromCell:) forControlEvents:UIControlEventTouchUpInside];
     cell.accessoryView = favoriteButton;
 
-    if (!self.showingFavorites && indexPath.row >= self.results.count - 3 &&
+    if (!self.showingFavorites && self.results.count >= 3 && indexPath.row >= self.results.count - 3 &&
         !self.modrinth.reachedLastPage && !self.isLoading) {
         [self loadSearchResultsWithPreviousPage:YES];
     }
