@@ -283,7 +283,6 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
             UIAction *removeAction = [UIAction actionWithTitle:@"Remove installation"
                                                          image:[UIImage systemImageNamed:@"trash"]
                                                     identifier:nil
-                                                    attributes:UIMenuElementAttributesDestructive
                                                        handler:^(UIAction *action) {
                 [self confirmRemoveProfileNamed:profileName];
             }];
