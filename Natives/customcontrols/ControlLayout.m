@@ -44,6 +44,8 @@
     return action == @selector(actionMenuExit:) ||
         action == @selector(actionMenuSave:) ||
         action == @selector(actionMenuLoad:) ||
+        action == @selector(actionMenuImportLayout) ||
+        action == @selector(actionMenuExportLayout) ||
         action == @selector(actionMenuImportLayout:) ||
         action == @selector(actionMenuExportLayout:) ||
         action == @selector(actionMenuSetDef:) ||
