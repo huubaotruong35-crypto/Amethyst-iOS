@@ -1,4 +1,5 @@
 #include <CommonCrypto/CommonDigest.h>
+#include <string.h>
 
 #import "authenticator/BaseAuthenticator.h"
 #import "installer/modpack/ModpackAPI.h"
@@ -546,7 +547,8 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
     }
 
     NSString *title = [modDetail[@"title"] isKindOfClass:NSString.class] ? modDetail[@"title"] : @"Modpack";
-    NSString *slug = [title.lowercaseString stringByReplacingOccurrencesOfString:@"[^a-z0-9]+" withString:@"-" options:NSRegularExpressionSearch range:NSMakeRange(0, title.length)];
+    NSString *lowerTitle = title.lowercaseString;
+    NSString *slug = [lowerTitle stringByReplacingOccurrencesOfString:@"[^a-z0-9]+" withString:@"-" options:NSRegularExpressionSearch range:NSMakeRange(0, lowerTitle.length)];
     slug = [slug stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"-"]];
     if (slug.length > 48) slug = [slug substringToIndex:48];
     if (slug.length == 0) slug = @"modpack";
