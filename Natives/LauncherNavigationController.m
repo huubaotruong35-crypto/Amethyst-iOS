@@ -17,6 +17,7 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ZLauncherGameDataUtils.h"
 
 #import <objc/runtime.h>
 #include <sys/time.h>
@@ -192,11 +193,20 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
     }
 }
 
-- (BOOL)isVersionInstalled:(NSString *)versionId {
-    NSString *localPath = [NSString stringWithFormat:@"%s/versions/%@", getenv("GAME_DIR"), versionId];
-    BOOL isDirectory;
-    [NSFileManager.defaultManager fileExistsAtPath:localPath isDirectory:&isDirectory];
-    return isDirectory;
+- (NSString *)selectedProfileGameDirectoryWithError:(NSError **)error {
+    NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
+    return [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:error];
+}
+
+- (BOOL)isVersionInstalled:(NSString *)versionId inGameDirectory:(NSString *)gameDirectory {
+    NSCharacterSet *validCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+    if (versionId.length == 0 || gameDirectory.length == 0 ||
+        [versionId rangeOfCharacterFromSet:validCharacters.invertedSet].location != NSNotFound ||
+        [versionId isEqualToString:@"."] || [versionId isEqualToString:@".."]) return NO;
+    NSString *versionDirectory = [[gameDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@"versions/%@", versionId]] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:versionDirectory insideDirectory:gameDirectory]) return NO;
+    BOOL isDirectory = NO;
+    return [NSFileManager.defaultManager fileExistsAtPath:versionDirectory isDirectory:&isDirectory] && isDirectory;
 }
 
 - (void)fetchLocalVersionList {
@@ -205,11 +215,19 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
     }
     [localVersionList removeAllObjects];
 
+    NSError *pathError = nil;
+    NSString *gameDirectory = [self selectedProfileGameDirectoryWithError:&pathError];
+    if (gameDirectory.length == 0) {
+        NSDebugLog(@"[VersionList] Cannot read versions for the selected profile: %@", pathError.localizedDescription ?: @"invalid installation path");
+        return;
+    }
+
     NSFileManager *fileManager = [NSFileManager defaultManager];
-    NSString *versionPath = [NSString stringWithFormat:@"%s/versions/", getenv("GAME_DIR")];
-    NSArray *list = [fileManager contentsOfDirectoryAtPath:versionPath error:Nil];
+    NSString *versionPath = [[gameDirectory stringByAppendingPathComponent:@"versions"] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:versionPath insideDirectory:gameDirectory]) return;
+    NSArray *list = [fileManager contentsOfDirectoryAtPath:versionPath error:nil];
     for (NSString *versionId in list) {
-        if (![self isVersionInstalled:versionId]) continue;
+        if (![self isVersionInstalled:versionId inGameDirectory:gameDirectory]) continue;
         [localVersionList addObject:@{
             @"id": versionId,
             @"type": @"custom"
@@ -240,10 +258,10 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
 
 // Invoked by: startup, instance change event
 - (void)reloadProfileList {
-    // Reload local version list
-    [self fetchLocalVersionList];
-    // Reload launcher_profiles.json
+    // Reload launcher_profiles.json before resolving the selected profile's own game directory.
     [PLProfiles updateCurrent];
+    // Reload local versions from this installation, not the shared GAME_DIR root.
+    [self fetchLocalVersionList];
     [self.versionPickerView reloadAllComponents];
     // Reload selected profile info
     self.profileSelectedAt = [PLProfiles.current.profiles.allKeys indexOfObject:PLProfiles.current.selectedProfileName];
@@ -340,7 +358,16 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
         };
     }
 
+    NSError *installationPathError = nil;
+    NSString *installationGameDirectory = [self selectedProfileGameDirectoryWithError:&installationPathError];
+    if (installationGameDirectory.length == 0) {
+        [self setInteractionEnabled:YES forDownloading:YES];
+        showDialog(localize(@"Error", nil), installationPathError.localizedDescription ?: @"The selected installation folder is invalid.");
+        return;
+    }
+
     self.task = [MinecraftResourceDownloadTask new];
+    self.task.gameDirectory = installationGameDirectory;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         __weak LauncherNavigationController *weakSelf = self;
         self.task.handleError = ^{
@@ -438,6 +465,15 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
     }
     [self setInteractionEnabled:NO forDownloading:YES];
     self.task = [MinecraftResourceDownloadTask new];
+    NSError *installationPathError = nil;
+    NSString *installationGameDirectory = [self selectedProfileGameDirectoryWithError:&installationPathError];
+    if (installationGameDirectory.length == 0) {
+        self.task = nil;
+        [self setInteractionEnabled:YES forDownloading:YES];
+        showDialog(localize(@"Error", nil), installationPathError.localizedDescription ?: @"The selected installation folder is invalid.");
+        return;
+    }
+    self.task.gameDirectory = installationGameDirectory;
     NSDictionary *userInfo = notification.userInfo;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         __weak LauncherNavigationController *weakSelf = self;
