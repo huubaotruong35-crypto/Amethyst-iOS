@@ -221,4 +221,8 @@ target_link_libraries(AngelAuraAmethyst
 set_target_properties(AngelAuraAmethyst PROPERTIES
   MACOSX_BUNDLE TRUE
   MACOSX_FRAMEWORK_IDENTIFIER org.cmake.ExecutableTarget
-  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_LIST_DIR}/Info.plist")
+  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_LIST_DIR}/Info.plist"
+  # SDL3/LWJGL 3.4.3 uses a versioned native directory. MoltenVK is embedded
+  # under the standard Frameworks directory, where its @rpath install name lives.
+  INSTALL_RPATH "@executable_path/Frameworks;@executable_path/Frameworks341"
+  BUILD_WITH_INSTALL_RPATH TRUE)
