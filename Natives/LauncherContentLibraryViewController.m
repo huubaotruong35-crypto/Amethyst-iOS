@@ -865,6 +865,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     NSString *gameVersion = self.gameVersionFilter;
     NSString *loader = self.loaderFilter;
     NSString *projectType = self.projectType ?: @"mod";
+    NSUInteger quickSearchGeneration = self.searchGeneration;
     if (gameVersion.length == 0) {
         [self showError:@"Choose a Minecraft version filter first. Quick Download only installs a version explicitly compatible with that game version."];
         return;
@@ -935,6 +936,13 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             owner.navigationItem.prompt = nil;
             [owner.tableView reloadData];
             if (owner.viewIfLoaded.window == nil) return;
+            if (owner.searchGeneration != quickSearchGeneration ||
+                ![owner.projectType isEqualToString:projectType] ||
+                ![owner.gameVersionFilter isEqualToString:gameVersion] ||
+                ![owner.loaderFilter isEqualToString:loader]) {
+                [owner showError:@"The catalog filters changed while Quick Download was checking versions. Run it again with the current filters."];
+                return;
+            }
 
             if (!selectedVersion || !selectedFile) {
                 NSString *message = versionsError.localizedDescription ?: detailsError.localizedDescription;
@@ -1112,10 +1120,15 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
 - (NSDictionary *)primaryFileForModrinthVersion:(NSDictionary *)version {
     NSArray *files = [version[@"files"] isKindOfClass:NSArray.class] ? version[@"files"] : @[];
-    for (NSDictionary *file in files) {
-        if ([file[@"primary"] boolValue]) return file;
+    NSDictionary *fallback = nil;
+    for (id candidate in files) {
+        if (![candidate isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *file = (NSDictionary *)candidate;
+        if (!fallback) fallback = file;
+        id primary = file[@"primary"];
+        if ([primary respondsToSelector:@selector(boolValue)] && [primary boolValue]) return file;
     }
-    return files.firstObject;
+    return fallback;
 }
 
 - (BOOL)appendModrinthVersionToInstallPlan:(NSDictionary *)version
