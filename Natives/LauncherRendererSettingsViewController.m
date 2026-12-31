@@ -458,6 +458,124 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                            : @"The invalid config was preserved as a backup. Defaults are shown until you save a setting.");
 }
 
+- (NSArray<NSString *> *)defaultOrderForRow:(NSDictionary *)row {
+    NSArray<NSDictionary *> *options = [row[@"choices"] isKindOfClass:NSArray.class] ? row[@"choices"] : @[];
+    NSMutableSet<NSString *> *allowedValues = [NSMutableSet set];
+    for (NSDictionary *option in options) {
+        NSString *value = [option[@"value"] isKindOfClass:NSString.class] ? option[@"value"] : nil;
+        if (value.length > 0) [allowedValues addObject:value];
+    }
+
+    NSArray<NSString *> *fallback = [row[@"defaultOrder"] isKindOfClass:NSArray.class]
+        ? row[@"defaultOrder"] : @[];
+    NSString *inheritFrom = [row[@"inheritFrom"] isKindOfClass:NSString.class] ? row[@"inheritFrom"] : nil;
+    if (inheritFrom.length == 0) return fallback;
+
+    NSDictionary *globalRow = nil;
+    for (NSDictionary *group in self.settingGroups) {
+        for (NSDictionary *candidate in group[@"rows"]) {
+            if ([candidate[@"key"] isEqualToString:inheritFrom]) {
+                globalRow = candidate;
+                break;
+            }
+        }
+        if (globalRow) break;
+    }
+
+    NSArray<NSString *> *globalDefault = [globalRow[@"defaultOrder"] isKindOfClass:NSArray.class]
+        ? globalRow[@"defaultOrder"] : @[];
+    NSString *globalStored = [self.configuration[inheritFrom] isKindOfClass:NSString.class]
+        ? self.configuration[inheritFrom] : nil;
+    NSArray<NSString *> *globalOrder = globalStored.length > 0
+        ? [globalStored componentsSeparatedByString:@","] : globalDefault;
+
+    NSString *nativeValue = [row[@"nativeValue"] isKindOfClass:NSString.class] ? row[@"nativeValue"] : nil;
+    NSMutableArray<NSString *> *result = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (NSString *rawValue in globalOrder) {
+        NSString *value = [rawValue isEqualToString:@"native"] ? nativeValue : rawValue;
+        if (value.length > 0 && [allowedValues containsObject:value] && ![seen containsObject:value]) {
+            [result addObject:value];
+            [seen addObject:value];
+        }
+    }
+    for (NSString *value in fallback) {
+        if ([allowedValues containsObject:value] && ![seen containsObject:value]) {
+            [result addObject:value];
+            [seen addObject:value];
+        }
+    }
+    return result;
+}
+
+- (NSArray<NSString *> *)orderedValuesForRow:(NSDictionary *)row {
+    NSString *stored = [self.configuration[row[@"key"]] isKindOfClass:NSString.class]
+        ? self.configuration[row[@"key"]] : nil;
+    NSArray<NSString *> *defaultOrder = [self defaultOrderForRow:row];
+    NSArray<NSString *> *storedValues = stored.length > 0 ? [stored componentsSeparatedByString:@","] : @[];
+    if (storedValues.count == 0) return defaultOrder;
+
+    NSMutableArray<NSString *> *result = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    NSMutableSet<NSString *> *allowed = [NSMutableSet setWithArray:defaultOrder];
+    for (NSString *value in storedValues) {
+        if ([allowed containsObject:value] && ![seen containsObject:value]) {
+            [result addObject:value];
+            [seen addObject:value];
+        }
+    }
+    for (NSString *value in defaultOrder) {
+        if (![seen containsObject:value]) [result addObject:value];
+    }
+    return result;
+}
+
+- (BOOL)saveOrderedValues:(NSArray<NSString *> *)values forRow:(NSDictionary *)row {
+    NSString *key = row[@"key"];
+    NSArray<NSString *> *defaultOrder = [self defaultOrderForRow:row];
+    id previousValue = self.configuration[key];
+    if ([values isEqualToArray:defaultOrder]) {
+        [self.configuration removeObjectForKey:key];
+    } else {
+        self.configuration[key] = [values componentsJoinedByString:@","];
+    }
+    if (![self saveConfiguration]) {
+        if (previousValue) self.configuration[key] = previousValue;
+        else [self.configuration removeObjectForKey:key];
+        return NO;
+    }
+    [self.tableView reloadData];
+    return YES;
+}
+
+- (void)presentOrderEditorForRow:(NSDictionary *)row {
+    NSArray *options = [row[@"choices"] isKindOfClass:NSArray.class] ? row[@"choices"] : @[];
+    NSArray *currentOrder = [self orderedValuesForRow:row];
+    __weak typeof(self) weakSelf = self;
+    ZLRendererOrderEditorViewController *editor =
+        [[ZLRendererOrderEditorViewController alloc] initWithTitle:row[@"title"]
+                                                           options:options
+                                                             order:currentOrder
+                                                        saveHandler:^(NSArray<NSString *> *orderedValues) {
+        [weakSelf saveOrderedValues:orderedValues forRow:row];
+    } resetHandler:^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        NSString *key = row[@"key"];
+        id previousValue = strongSelf.configuration[key];
+        [strongSelf.configuration removeObjectForKey:key];
+        if (![strongSelf saveConfiguration]) {
+            if (previousValue) strongSelf.configuration[key] = previousValue;
+            [strongSelf.tableView reloadData];
+        } else {
+            [strongSelf.tableView reloadData];
+        }
+    }];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:editor];
+    navigation.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:navigation animated:YES completion:nil];
+}
+
 - (id)valueForRow:(NSDictionary *)row {
     if ([row[@"key"] isEqualToString:@"rendererOverride"]) {
         NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
@@ -466,6 +584,9 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         NSString *value = [overrides[self.activeVersionID] isKindOfClass:NSString.class]
             ? overrides[self.activeVersionID] : nil;
         return value ?: @"";
+    }
+    if ([row[@"type"] isEqualToString:@"orderedChoice"]) {
+        return [self orderedValuesForRow:row];
     }
     id value = self.configuration[row[@"key"]];
     return value ?: row[@"default"];
@@ -500,6 +621,24 @@ static BOOL ZLIsJSONBooleanValue(id value) {
 }
 
 - (NSString *)displayValueForRow:(NSDictionary *)row {
+    if ([row[@"type"] isEqualToString:@"orderedChoice"]) {
+        NSString *stored = [self.configuration[row[@"key"]] isKindOfClass:NSString.class]
+            ? self.configuration[row[@"key"]] : nil;
+        if (stored.length == 0) {
+            return row[@"inheritFrom"] ? @"Inherit global order" : @"Upstream default order";
+        }
+        NSArray<NSString *> *values = [self orderedValuesForRow:row];
+        NSMutableArray<NSString *> *labels = [NSMutableArray array];
+        for (NSString *value in values) {
+            for (NSDictionary *option in row[@"choices"]) {
+                if ([option[@"value"] isEqualToString:value]) {
+                    [labels addObject:option[@"title"] ?: value];
+                    break;
+                }
+            }
+        }
+        return [labels componentsJoinedByString:@"  ›  "];
+    }
     id value = [self valueForRow:row];
     if ([row[@"type"] isEqualToString:@"slider"]) {
         return [NSString stringWithFormat:@"%@ MiB", value ?: @0];
@@ -618,7 +757,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         [slider addTarget:self action:@selector(settingSliderChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = slider;
         cell.detailTextLabel.text = [self displayValueForRow:row];
-    } else if ([type isEqualToString:@"choice"]) {
+    } else if ([type isEqualToString:@"choice"] || [type isEqualToString:@"orderedChoice"]) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         cell.detailTextLabel.text = [self displayValueForRow:row];
@@ -632,6 +771,10 @@ static BOOL ZLIsJSONBooleanValue(id value) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSDictionary *row = self.settingGroups[indexPath.section][@"rows"][indexPath.row];
+    if ([row[@"type"] isEqualToString:@"orderedChoice"]) {
+        [self presentOrderEditorForRow:row];
+        return;
+    }
     if (![row[@"type"] isEqualToString:@"choice"]) return;
 
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:row[@"title"]
