@@ -305,9 +305,11 @@
                       message:@"Use a text extension such as .txt, .json, .properties, .cfg, .toml, .ini, .xml, .yml, .md, or .log."];
             return;
         }
-        if (![self isSafeManagedPath:path] || [NSFileManager.defaultManager fileExistsAtPath:path]) {
+        if (![self isSafeManagedPath:path] ||
+            [NSFileManager.defaultManager fileExistsAtPath:path] ||
+            [self isSymbolicLinkAtPath:path]) {
             [self showMessage:@"Cannot create file"
-                      message:@"The path is outside this installation or a file with that name already exists."];
+                      message:@"The path is outside this installation, is a symbolic link, or a file with that name already exists."];
             return;
         }
 
