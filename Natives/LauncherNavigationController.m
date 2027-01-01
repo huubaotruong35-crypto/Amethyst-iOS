@@ -7,6 +7,7 @@
 #import "JavaGUIViewController.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
+#import "LauncherFileManagerViewController.h"
 #import "LauncherPreferences.h"
 #import "MinecraftResourceDownloadTask.h"
 #import "MinecraftResourceUtils.h"
@@ -282,6 +283,22 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
 }
 
 #pragma mark - Options
+- (void)enterFileManager {
+    NSError *error = nil;
+    NSString *gameDirectory = [self selectedProfileGameDirectoryWithError:&error];
+    if (gameDirectory.length == 0) {
+        showDialog(@"Files unavailable",
+                   error.localizedDescription ?: @"Select a valid Minecraft installation before opening its files.");
+        return;
+    }
+
+    LauncherFileManagerViewController *fileManager =
+        [[LauncherFileManagerViewController alloc] initWithRootDirectory:gameDirectory
+                                                       currentDirectory:gameDirectory];
+    fileManager.hidesBottomBarWhenPushed = YES;
+    [self pushViewController:fileManager animated:YES];
+}
+
 - (void)enterCustomControls {
     CustomControlsViewController *vc = [[CustomControlsViewController alloc] init];
     vc.modalPresentationStyle = UIModalPresentationOverFullScreen;

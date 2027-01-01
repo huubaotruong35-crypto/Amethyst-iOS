@@ -63,6 +63,12 @@
         [LauncherMenuCustomItem vcClass:LauncherNewsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherProfilesViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherContentLibraryViewController.class],
+        [LauncherMenuCustomItem
+            title:@"Files"
+            imageName:@"folder"
+            action:^{
+                [contentNavigationController performSelector:@selector(enterFileManager)];
+            }],
         [LauncherMenuCustomItem vcClass:LauncherDiagnosticsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherPreferencesViewController.class],
     ].mutableCopy;
