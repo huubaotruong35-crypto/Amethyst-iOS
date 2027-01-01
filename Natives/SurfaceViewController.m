@@ -330,6 +330,7 @@ static GameSurfaceView* pojavWindow;
         SurfaceViewController *strongSelf = weakSelf;
         if (strongSelf && ZLSDL3IsActive()) {
             ZLSDL3AdoptUIKitWindowIntoView(strongSelf.surfaceView);
+            ZLSetFPSCaptureAvailable(ZLSDL3HasFPSCapture());
         }
         if (strongSelf && [strongSelf.fpsMonitor refreshIfNeededIncludingProcessMemory:getPrefBool(@"video.fps_overlay_show_memory")]) {
             [strongSelf updateFPSOverlay];

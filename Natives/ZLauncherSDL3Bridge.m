@@ -352,6 +352,10 @@ BOOL ZLSDL3IsActive(void) {
     return g_sdl3.active;
 }
 
+BOOL ZLSDL3HasFPSCapture(void) {
+    return g_sdl3.active && g_originalSDLGLSwapWindow != NULL;
+}
+
 BOOL ZLSDL3IsGrabbing(void) {
     if (!g_sdl3.active || !g_sdl3.getWindowRelativeMouseMode) return NO;
     void *window = ZLSDL3FocusedWindow(NO);

@@ -111,13 +111,17 @@
         row.spacing = 7.0;
         [self addSubview:row];
 
+        NSLayoutConstraint *chartWidthConstraint = [_chartView.widthAnchor constraintEqualToConstant:56.0];
+        NSLayoutConstraint *chartHeightConstraint = [_chartView.heightAnchor constraintEqualToConstant:18.0];
+        chartWidthConstraint.priority = UILayoutPriorityDefaultHigh;
+        chartHeightConstraint.priority = UILayoutPriorityDefaultHigh;
         [NSLayoutConstraint activateConstraints:@[
             [row.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:9.0],
             [row.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-9.0],
             [row.topAnchor constraintEqualToAnchor:self.topAnchor constant:5.0],
             [row.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-5.0],
-            [_chartView.widthAnchor constraintEqualToConstant:56.0],
-            [_chartView.heightAnchor constraintEqualToConstant:18.0]
+            chartWidthConstraint,
+            chartHeightConstraint
         ]];
     }
     return self;

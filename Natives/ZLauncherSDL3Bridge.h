@@ -6,6 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 BOOL ZLSDL3Prepare(NSString *libraryPath, NSError **error);
 BOOL ZLSDL3IsActive(void);
+BOOL ZLSDL3HasFPSCapture(void);
 BOOL ZLSDL3IsGrabbing(void);
 
 BOOL ZLSDL3PushKey(int glfwKey, int action, int mods);

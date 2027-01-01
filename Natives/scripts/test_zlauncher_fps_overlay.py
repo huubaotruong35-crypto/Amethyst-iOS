@@ -8,6 +8,7 @@ monitor_h = (ROOT / "ZLauncherFPSMonitor.h").read_text(encoding="utf-8")
 monitor = (ROOT / "ZLauncherFPSMonitor.m").read_text(encoding="utf-8")
 overlay_h = (ROOT / "ZLauncherFPSOverlayView.h").read_text(encoding="utf-8")
 overlay = (ROOT / "ZLauncherFPSOverlayView.m").read_text(encoding="utf-8")
+sdl_h = (ROOT / "ZLauncherSDL3Bridge.h").read_text(encoding="utf-8")
 surface_h = (ROOT / "SurfaceViewController.h").read_text(encoding="utf-8")
 surface = (ROOT / "SurfaceViewController.m").read_text(encoding="utf-8")
 external = (ROOT / "SurfaceViewController+ExternalDisplay.m").read_text(encoding="utf-8")
@@ -28,6 +29,7 @@ checks = {
         "ZLFPSSampleInterval = 1.0", "ZLFPSHistoryLimit = 15",
         "newFrames", "MAX(elapsed", "removeObjectsInRange",
     )),
+    "FPS stays unknown until a fresh frame arrives after session start": "newFrames == 0 && !self.hasSample" in monitor,
     "unsupported renderers show no fabricated FPS value": all(token in monitor_h + monitor + overlay for token in (
         "ZLSetFPSCaptureAvailable", "hasSample", "framesPerSecond = -1", "FPS --",
     )),
@@ -47,12 +49,20 @@ checks = {
         "SDL_GL_SwapWindow", "rebind_symbols", "ZLTrackedSDLGLSwapWindow",
         "if (swapped) ZLRecordPresentedFrame();", "ZLSetFPSCaptureAvailable(fpsHookInstalled)",
     )),
+    "SDL3 FPS capability survives asynchronous UIKit setup": (
+        "ZLSDL3HasFPSCapture" in sdl_h + sdl
+        and "ZLSetFPSCaptureAvailable(ZLSDL3HasFPSCapture())" in surface
+    ),
     "overlay is non-interactive and supports number and chart modes": all(token in overlay_h + overlay for token in (
         "ZLauncherFPSOverlayModeNumber", "ZLauncherFPSOverlayModeChart",
         "userInteractionEnabled = NO", "CAShapeLayer", "FPS --",
     )),
     "overlay opacity and optional process RAM are exposed": all(token in overlay for token in (
         "processMemoryBytes", "showMemory", "NSByteCountFormatter", "self.alpha",
+    )),
+    "hidden FPS chart yields layout constraints cleanly": all(token in overlay for token in (
+        "chartWidthConstraint.priority = UILayoutPriorityDefaultHigh",
+        "chartHeightConstraint.priority = UILayoutPriorityDefaultHigh",
     )),
     "surface controller places overlay above controls and updates from renderer samples": all(token in surface for token in (
         "ZLauncherFPSMonitor", "ZLauncherFPSOverlayView",

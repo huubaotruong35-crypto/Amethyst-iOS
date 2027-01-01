@@ -51,7 +51,7 @@ void ZLSetFPSCaptureAvailable(BOOL available) {
     uint64_t newFrames = totalFrames - self.lastTotalFrameCount;
     self.lastTotalFrameCount = totalFrames;
 
-    if (!captureAvailable || (totalFrames == 0 && !self.hasSample)) {
+    if (!captureAvailable || (newFrames == 0 && !self.hasSample)) {
         self.framesPerSecond = -1;
         self.hasSample = NO;
         self.frameHistory = @[];
