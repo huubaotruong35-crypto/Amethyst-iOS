@@ -123,7 +123,8 @@ def main() -> int:
 
     supported_versions = {32, 33, *range(40, 47)}
     # Keep the test explicit: only canonical values 3.2, 3.3, 4.0-4.6.
-    renderer_body = method_body(renderer, '- (void)viewDidLoad {\\n    [super viewDidLoad];\\n\\n    self.title = @"Renderer settings";')
+    renderer_controller = renderer[renderer.find("@implementation LauncherRendererSettingsViewController"):]
+    renderer_body = method_body(renderer_controller, "- (void)viewDidLoad")
     values_present = {
         int(value)
         for value in ["32", "33", "40", "41", "42", "43", "44", "45", "46"]
