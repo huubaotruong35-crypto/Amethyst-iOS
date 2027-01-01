@@ -66,7 +66,7 @@ path.write_text(source, encoding="utf-8")
 print("Applied Darwin-compatible GL4ES ClientStatei wrappers")
 PY
 
-cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \\
+cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_SYSTEM_PROCESSOR=arm64 \

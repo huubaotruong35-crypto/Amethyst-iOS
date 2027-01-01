@@ -70,6 +70,11 @@ assert 'grep -Eq " _initialize_gl4es$"' in build
 assert 'grep -Eq " _close_gl4es$"' in build
 
 assert "Apple Clang does not support GCC's function alias attribute" in build
+
+cmake_lines = [line for line in build.splitlines() if line.startswith("cmake -S ")]
+assert len(cmake_lines) == 1
+assert cmake_lines[0].endswith(chr(92))
+assert not cmake_lines[0].endswith(chr(92) * 2)
 assert '"$SOURCE_DIR/src/gl/directstate.c"' in build
 assert "AliasDecl(void,gl4es_glEnableClientStatei" in build
 assert "AliasDecl(void,gl4es_glDisableClientStatei" in build
@@ -81,7 +86,6 @@ assert r'gl4es_glEnableClientStateIndexed(array, index);\n' in build
 assert r'gl4es_glDisableClientStateIndexed(array, index);\n' in build
 assert 'if "AliasDecl(" in source:' in build
 
-assert "Darwin does not support GCC alias attributes" in build
 assert "AliasDecl(void,gl4es_glEnableClientStatei" in build
 assert "AliasDecl(void,gl4es_glDisableClientStatei" in build
 assert "void APIENTRY_GL4ES gl4es_glEnableClientStatei(GLenum array, GLuint index)" in build
