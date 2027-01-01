@@ -1,6 +1,9 @@
 name: Z Launcher iOS development build
 
 on:
+  push:
+    branches:
+      - main
   pull_request:
     branches-ignore:
       - 'l10n_main'
@@ -100,6 +103,7 @@ jobs:
           bash -n Natives/scripts/build_gl4es_ios.sh
           bash -n Natives/scripts/test_renderer_policy.sh
           Natives/scripts/test_renderer_policy.sh
+          python3 Natives/scripts/test_zlauncher_ci_contract.py
           python3 Natives/scripts/test_gl4es_init_order.py
           python3 Natives/scripts/test_control_layout_safety.py
           python3 Natives/scripts/test_ios_renderer_account_contract.py

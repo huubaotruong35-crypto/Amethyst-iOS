@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Regression contracts for the development workflow and public project README."""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+workflow_path = ROOT / ".github" / "workflows" / "development.yml"
+readme_path = ROOT / "README.md"
+backup_path = ROOT / ".github" / "workflows" / "development.yml.bak"
+
+workflow = workflow_path.read_text(encoding="utf-8")
+readme = readme_path.read_text(encoding="utf-8")
+event_block = workflow.split("on:\n", 1)[1].split("\nconcurrency:", 1)[0]
+
+checks = {
+    "push trigger targets main": "  push:\n    branches:\n      - main" in event_block,
+    "pull-request trigger is retained": "  pull_request:" in event_block and "branches-ignore:" in event_block,
+    "manual workflow dispatch is retained": "  workflow_dispatch:" in event_block,
+    "CI runs this regression contract": "python3 Natives/scripts/test_zlauncher_ci_contract.py" in workflow,
+    "README badge targets this repository and main": (
+        "Z-Launcher-iOS/actions/workflows/development.yml/badge.svg?branch=main" in readme
+    ),
+    "README contains no stale feature-branch marker": "z-launcher/phase-1-branding" not in readme,
+    "README has no appended legacy duplicate": "=======\nZ Launcher (iOS)" not in readme,
+    "obsolete development workflow backup is removed": not backup_path.exists(),
+}
+failed = [name for name, passed in checks.items() if not passed]
+for name, passed in checks.items():
+    print(("PASS" if passed else "FAIL") + ": " + name)
+if failed:
+    sys.exit(1)
+print(f"All {len(checks)} CI and documentation contracts passed.")
