@@ -296,7 +296,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                     @"key": @"customGLVersion", @"title": @"Reported OpenGL version", @"type": @"choice",
                     @"default": @0,
                     @"choices": @[
-                        @{@"title": @"Automatic", @"value": @0},
+                        @{@"title": @"Driver default (MobileGlues 4.0)", @"value": @0},
                         @{@"title": @"OpenGL 3.2", @"value": @32},
                         @{@"title": @"OpenGL 3.3", @"value": @33},
                         @{@"title": @"OpenGL 4.0", @"value": @40},
@@ -310,7 +310,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 },
                 @{
                     @"key": @"enableExtDirectStateAccess", @"title": @"Direct State Access extension", @"type": @"switch",
-                    @"default": @YES
+                    @"default": @NO
                 }
             ]
         },
@@ -320,7 +320,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
             @"rows": @[
                 @{
                     @"key": @"maxGlslCacheSize", @"title": @"Shader cache limit", @"type": @"slider",
-                    @"default": @30, @"min": @0, @"max": @256
+                    @"default": @32, @"min": @0, @"max": @256
                 },
                 @{
                     @"key": @"multidrawOrder", @"title": @"Global MultiDraw priority", @"type": @"orderedChoice",
@@ -395,7 +395,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 },
                 @{
                     @"key": @"enableExtTimerQuery", @"title": @"Timer-query extension", @"type": @"switch",
-                    @"default": @NO
+                    @"default": @YES
                 },
                 @{
                     @"key": @"fsr1Setting", @"title": @"FSR 1 scaling preset", @"type": @"choice",
