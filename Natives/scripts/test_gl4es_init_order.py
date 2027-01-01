@@ -134,6 +134,15 @@ assert r'gl4es_glEnableClientStateIndexed(array, index);\n' in build
 assert r'gl4es_glDisableClientStateIndexed(array, index);\n' in build
 assert 'if "AliasDecl(" in source:' in build
 
+# Apple builds currently hide GL4ES' Aliased OpenGL API when the source
+# fallback macros omit EXPORT. The iOS build script must annotate the exported
+# entry points; the post-link nm check then proves glGetString is visible.
+assert '"$SOURCE_DIR/src/gl/attributes.h"' in build
+assert 'AliasExport(RET,NAME,X,DEF)       RET NAME##X DEF' in build
+assert '__attribute__((visibility("default"))) RET NAME##X DEF' in build
+assert "Applied iOS default-visibility to GL4ES API aliases" in build
+assert 'for symbol in _glGetString _initialize_gl4es _close_gl4es; do' in build
+
 # lipo command syntax requires the input file before -verify_arch.
 assert 'lipo "$LIBRARY" -verify_arch arm64' in build
 assert 'lipo -verify_arch arm64 "$LIBRARY"' not in build
