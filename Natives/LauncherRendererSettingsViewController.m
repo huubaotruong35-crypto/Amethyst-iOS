@@ -9,6 +9,7 @@
 #import "PLProfiles.h"
 #import "ZLauncherGameDataUtils.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
 
 @interface LauncherRendererSettingsViewController ()
 @property(nonatomic) NSMutableDictionary<NSString *, id> *configuration;
@@ -71,6 +72,9 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    ZLApplyThemeToViewController(self);
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
     self.title = self.editorTitle;
     self.tableView.allowsSelection = NO;
     self.tableView.tableFooterView = [UIView new];
@@ -100,7 +104,14 @@
     NSDictionary *option = self.orderedOptions[indexPath.row];
     cell.textLabel.text = option[@"title"] ?: option[@"value"];
     cell.detailTextLabel.text = option[@"detail"];
-    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.backgroundColor = ZLThemeSurfaceColor();
+    cell.contentView.backgroundColor = ZLThemeSurfaceColor();
+    cell.textLabel.textColor = ZLThemeTextColor();
+    cell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+    cell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+    cell.layer.cornerRadius = 14.0;
+    cell.layer.cornerCurve = kCACornerCurveContinuous;
+    cell.clipsToBounds = YES;
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.showsReorderControl = YES;
     return cell;
@@ -146,10 +157,14 @@ static BOOL ZLIsJSONBooleanValue(id value) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    ZLApplyThemeToViewController(self);
+    self.view.backgroundColor = ZLThemeBackgroundColor();
 
-    self.title = @"Renderer settings";
+    self.title = localize(@"Renderer settings", nil);
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
     self.navigationItem.rightBarButtonItem =
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh
                                                        target:self
@@ -902,13 +917,21 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     }
 
     cell.textLabel.text = row[@"title"];
-    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.textLabel.textColor = ZLThemeTextColor();
+    cell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+    cell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+    cell.backgroundColor = ZLThemeSurfaceColor();
+    cell.contentView.backgroundColor = ZLThemeSurfaceColor();
+    cell.layer.cornerRadius = 14.0;
+    cell.layer.cornerCurve = kCACornerCurveContinuous;
+    cell.clipsToBounds = YES;
     cell.accessoryView = nil;
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
 
     if ([type isEqualToString:@"switch"]) {
         UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.onTintColor = ZLThemePrimaryColor();
         toggle.on = [[self valueForRow:row] boolValue];
         toggle.tag = indexPath.section * 100 + indexPath.row;
         [toggle addTarget:self action:@selector(settingSwitchChanged:) forControlEvents:UIControlEventValueChanged];
@@ -916,6 +939,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         cell.detailTextLabel.text = nil;
     } else if ([type isEqualToString:@"slider"]) {
         UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 142, 32)];
+        slider.tintColor = ZLThemePrimaryColor();
         slider.minimumValue = [row[@"min"] floatValue];
         slider.maximumValue = [row[@"max"] floatValue];
         slider.value = [[self valueForRow:row] floatValue];

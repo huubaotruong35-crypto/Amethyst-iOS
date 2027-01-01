@@ -18,6 +18,7 @@
 #import "installer/ModpackInstallViewController.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
 
 typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     kInstances,
@@ -53,6 +54,11 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    ZLApplyThemeToViewController(self);
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 74.0;
 
     UIMenu *createMenu = [UIMenu menuWithTitle:localize(@"profile.title.create", nil) image:nil identifier:nil
     options:UIMenuOptionsDisplayInline
@@ -100,6 +106,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    ZLApplyThemeToViewController(self);
 
     // Put navigation buttons back in place
     self.navigationItem.rightBarButtonItems = @[[sidebarViewController drawAccountButton], self.createButtonItem];
@@ -236,6 +243,14 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
         [self setupProfileCell:cell atRow:indexPath.row];
     }
 
+    cell.backgroundColor = ZLThemeSurfaceColor();
+    cell.contentView.backgroundColor = ZLThemeSurfaceColor();
+    cell.textLabel.textColor = ZLThemeTextColor();
+    cell.textLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+    cell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+    cell.layer.cornerRadius = 15.0;
+    cell.layer.cornerCurve = kCACornerCurveContinuous;
+    cell.clipsToBounds = YES;
     cell.textLabel.enabled = cell.detailTextLabel.enabled = cell.userInteractionEnabled;
     return cell;
 }
