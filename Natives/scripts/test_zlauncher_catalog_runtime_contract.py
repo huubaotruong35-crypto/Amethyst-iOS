@@ -40,6 +40,7 @@ assert 'sortMode isEqualToString:@"downloads"] ? 6' in curse_api
 assert 'sortMode isEqualToString:@"updated"] ? 3' in curse_api
 assert 'sortMode isEqualToString:@"newest"] ? 11' in curse_api
 assert 'sortMode isEqualToString:@"rating"] ? 12' in curse_api
+assert curse_api.count("- (NSMutableArray *)searchModWithFilters:") == 1
 assert 'getEndpoint:@"categories"' in curse_api
 assert 'params[@"categoryId"] = @(categoryID)' in curse_api
 assert 'params[@"modLoaderType"] = loaderType' in curse_api
@@ -71,13 +72,20 @@ assert "NSLog" not in curse_api
 # the existing HTTPS/checksum/path-safe download pipeline.
 assert '@[@"Modrinth", @"CurseForge"]' in library
 assert "changeCatalogProvider:" in library
+assert "ZLauncherFavoriteCurseForgeProjects" in library
+assert "loadCompatibleFileForModID:modID" in library
+assert "confirmInstallCurseForgeFile:file project:curseProject" in library
+assert 'BOOL favorited = [self isFavoriteProjectID:item[@"id"]];' in library
 assert "categoryFilterButton" in library
 assert "openCategoryFilter:" in library
+assert "ZLModCategoryPickerViewController" in library
+assert "Search categories" in library
 assert "categoryCache" in library
 assert 'filters[@"category"] = self.categoryFilterValue' in library
 assert "ZLModCatalogCell" in library
 assert "[self presentProjectDetails:item]" in library
 assert "isCurseForge" in detail_ui
+assert "openProjectWebsite:" in detail_ui
 assert "loadCategoriesForProjectType:" in modrinth_header
 assert 'getEndpoint:@"tag/category"' in modrinth_api
 assert 'categories:%@' in modrinth_api
@@ -100,6 +108,7 @@ assert 'project[@"apiSource"] integerValue] == 2' in library
 assert "ZLauncherContentPathContainsSymlink" in library
 assert "beginDownloadFile:file toPath:targetPath" in library
 assert "CurseForge browsing currently supports Minecraft mods." in library
+assert "Favorite CurseForge projects" in library
 assert "CurseForge integration is still pending" not in home
 
 # Missing project artwork gets a type-specific fallback; stale reused cell art

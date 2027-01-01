@@ -120,6 +120,93 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 }
 @end
 
+@interface ZLModCategoryPickerViewController : UITableViewController <UISearchResultsUpdating>
+- (instancetype)initWithCategories:(NSArray<NSDictionary *> *)categories
+                     selectedValue:(NSString *)selectedValue
+                           onSelect:(void (^)(NSDictionary *category))onSelect;
+@end
+
+@implementation ZLModCategoryPickerViewController {
+    NSArray<NSDictionary *> *_allCategories;
+    NSArray<NSDictionary *> *_filteredCategories;
+    NSString *_selectedValue;
+    UISearchController *_categorySearchController;
+    void (^_onSelect)(NSDictionary *category);
+}
+- (instancetype)initWithCategories:(NSArray<NSDictionary *> *)categories
+                     selectedValue:(NSString *)selectedValue
+                           onSelect:(void (^)(NSDictionary *category))onSelect {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (!self) return nil;
+    _allCategories = [categories copy] ?: @[];
+    _filteredCategories = _allCategories;
+    _selectedValue = [selectedValue copy] ?: @"";
+    _onSelect = [onSelect copy];
+    return self;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Browse categories";
+    ZLApplyThemeToViewController(self);
+    self.view.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.rowHeight = 52.0;
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
+        target:self action:@selector(cancelSelection)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Any"
+        style:UIBarButtonItemStylePlain target:self action:@selector(clearSelection)];
+    _categorySearchController = [[UISearchController alloc] initWithSearchResultsController:nil];
+    _categorySearchController.searchResultsUpdater = self;
+    _categorySearchController.obscuresBackgroundDuringPresentation = NO;
+    _categorySearchController.searchBar.placeholder = @"Search categories";
+    self.navigationItem.searchController = _categorySearchController;
+    self.definesPresentationContext = YES;
+}
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    NSString *query = searchController.searchBar.text.lowercaseString ?: @"";
+    if (query.length == 0) _filteredCategories = _allCategories;
+    else {
+        NSMutableArray *matches = [NSMutableArray new];
+        for (NSDictionary *category in _allCategories) {
+            NSString *name = [category[@"name"] isKindOfClass:NSString.class] ? category[@"name"] : @"";
+            if ([name.lowercaseString containsString:query]) [matches addObject:category];
+        }
+        _filteredCategories = matches;
+    }
+    [self.tableView reloadData];
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return _filteredCategories.count;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier = @"ZLModCategoryOption";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (cell == nil) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
+    NSDictionary *category = _filteredCategories[indexPath.row];
+    NSString *name = [category[@"name"] isKindOfClass:NSString.class] ? category[@"name"] : @"Category";
+    NSString *value = [category[@"value"] isKindOfClass:NSString.class] ? category[@"value"] : @"";
+    cell.textLabel.text = name;
+    cell.textLabel.textColor = ZLThemeTextColor();
+    cell.backgroundColor = ZLThemeSurfaceColor();
+    cell.accessoryType = [value isEqualToString:_selectedValue] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.tintColor = ZLThemePrimaryColor();
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (_onSelect) _onSelect(_filteredCategories[indexPath.row]);
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)clearSelection {
+    if (_onSelect) _onSelect(nil);
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)cancelSelection {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
 @interface LauncherContentLibraryViewController ()
 @property(nonatomic, strong) UISearchController *searchController;
 @property(nonatomic, strong) UISegmentedControl *typeSelector;
@@ -369,7 +456,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     }
     self.showingFavorites = NO;
     self.showingInstalledContent = NO;
-    self.favoritesButtonItem.enabled = !self.showingCurseForge;
+    self.favoritesButtonItem.enabled = YES;
     self.favoritesButtonItem.tintColor = nil;
     self.categoryFilterValue = @"";
     self.categoryFilterName = @"Any";
@@ -575,31 +662,19 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 }
 
 - (void)showCategoryOptions:(NSArray<NSDictionary *> *)categories {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Browse categories"
-        message:@"Choose a category to narrow the catalog. Select Any category to clear the filter."
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Any category" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        self.categoryFilterValue = @"";
-        self.categoryFilterName = @"Any";
-        [self updateFilterButtonTitles];
-        [self loadSearchResultsWithPreviousPage:NO];
-    }]];
-    for (NSDictionary *category in categories) {
-        NSString *value = [category[@"value"] isKindOfClass:NSString.class] ? category[@"value"] : @"";
-        NSString *name = [category[@"name"] isKindOfClass:NSString.class] ? category[@"name"] : @"";
-        if (value.length == 0 || name.length == 0) continue;
-        NSString *title = [value isEqualToString:self.categoryFilterValue] ? [NSString stringWithFormat:@"✓ %@", name] : name;
-        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            self.categoryFilterValue = value;
-            self.categoryFilterName = name;
-            [self updateFilterButtonTitles];
-            [self loadSearchResultsWithPreviousPage:NO];
-        }]];
-    }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = self.categoryFilterButton;
-    sheet.popoverPresentationController.sourceRect = self.categoryFilterButton.bounds;
-    [self presentViewController:sheet animated:YES completion:nil];
+    __weak typeof(self) weakSelf = self;
+    ZLModCategoryPickerViewController *picker = [[ZLModCategoryPickerViewController alloc]
+        initWithCategories:categories selectedValue:self.categoryFilterValue onSelect:^(NSDictionary *category) {
+            LauncherContentLibraryViewController *owner = weakSelf;
+            if (!owner) return;
+            owner.categoryFilterValue = [category[@"value"] isKindOfClass:NSString.class] ? category[@"value"] : @"";
+            owner.categoryFilterName = [category[@"name"] isKindOfClass:NSString.class] ? category[@"name"] : @"Any";
+            [owner updateFilterButtonTitles];
+            [owner loadSearchResultsWithPreviousPage:NO];
+        }];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:picker];
+    navigation.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:navigation animated:YES completion:nil];
 }
 
 - (void)openGameVersionFilter:(id)sender {
@@ -692,7 +767,6 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 }
 
 - (void)toggleFavorites:(id)sender {
-    if (self.showingCurseForge) return;
     self.showingFavorites = !self.showingFavorites;
     self.showingInstalledContent = NO;
     self.searchGeneration += 1;
@@ -701,8 +775,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self updateCatalogHeaderForCurrentMode];
 
     if (self.showingFavorites) {
-        self.navigationItem.prompt = @"Favorite Modrinth projects";
-        self.searchController.searchBar.placeholder = @"Search saved favorites";
+        self.navigationItem.prompt = [NSString stringWithFormat:@"Favorite %@ projects", self.showingCurseForge ? @"CurseForge" : @"Modrinth"];
+        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search saved %@ favorites", self.showingCurseForge ? @"CurseForge" : @"Modrinth"];
         [self reloadFavoriteProjects];
         [self refreshFavoriteProjectMetadataIfNeeded];
     } else {
@@ -758,31 +832,48 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 }
 
 - (NSMutableArray<NSMutableDictionary *> *)loadFavoriteProjects {
-    id saved = [[NSUserDefaults standardUserDefaults] objectForKey:@"ZLauncherFavoriteModrinthProjects"];
-    NSMutableArray *valid = [NSMutableArray array];
-    if (![saved isKindOfClass:NSArray.class]) return valid;
-
-    for (id entry in (NSArray *)saved) {
-        if (![entry isKindOfClass:NSDictionary.class]) continue;
-        NSDictionary *item = entry;
-        NSString *projectID = item[@"id"];
-        NSString *title = item[@"title"];
-        if (![projectID isKindOfClass:NSString.class] || projectID.length == 0 ||
-            ![title isKindOfClass:NSString.class] || title.length == 0) continue;
-        [valid addObject:item.mutableCopy];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSArray *modrinthSaved = [defaults objectForKey:@"ZLauncherFavoriteModrinthProjects"];
+    NSArray *curseForgeSaved = [defaults objectForKey:@"ZLauncherFavoriteCurseForgeProjects"];
+    NSMutableArray<NSMutableDictionary *> *valid = [NSMutableArray new];
+    NSMutableSet<NSString *> *seen = [NSMutableSet new];
+    NSArray *sources = @[
+        @{@"items": [modrinthSaved isKindOfClass:NSArray.class] ? modrinthSaved : @[], @"provider": @1},
+        @{@"items": [curseForgeSaved isKindOfClass:NSArray.class] ? curseForgeSaved : @[], @"provider": @2}
+    ];
+    for (NSDictionary *source in sources) {
+        for (id entry in source[@"items"]) {
+            if (![entry isKindOfClass:NSDictionary.class]) continue;
+            NSMutableDictionary *item = [entry mutableCopy];
+            NSString *projectID = [item[@"id"] isKindOfClass:NSString.class] ? item[@"id"] : @"";
+            NSString *title = [item[@"title"] isKindOfClass:NSString.class] ? item[@"title"] : @"";
+            if (projectID.length == 0 || title.length == 0) continue;
+            if (![item[@"apiSource"] isKindOfClass:NSNumber.class]) item[@"apiSource"] = source[@"provider"];
+            NSString *identity = [NSString stringWithFormat:@"%@:%@", item[@"apiSource"], projectID];
+            if ([seen containsObject:identity]) continue;
+            [seen addObject:identity];
+            [valid addObject:item];
+        }
     }
     return valid;
 }
 
 - (void)saveFavoriteProjects {
-    [[NSUserDefaults standardUserDefaults] setObject:self.favoriteProjects ?: @[] forKey:@"ZLauncherFavoriteModrinthProjects"];
+    NSMutableArray *modrinth = [NSMutableArray new];
+    NSMutableArray *curseForge = [NSMutableArray new];
+    for (NSDictionary *entry in self.favoriteProjects ?: @[]) {
+        if ([entry[@"apiSource"] integerValue] == 2) [curseForge addObject:entry];
+        else [modrinth addObject:entry];
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setObject:modrinth forKey:@"ZLauncherFavoriteModrinthProjects"];
+    [defaults setObject:curseForge forKey:@"ZLauncherFavoriteCurseForgeProjects"];
 }
 
 - (void)refreshFavoriteProjectMetadataIfNeeded {
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
     if (self.favoriteProjects.count == 0 || now - self.lastFavoriteRefreshTime < 300.0) return;
     self.lastFavoriteRefreshTime = now;
-
     NSArray<NSDictionary *> *snapshot = [self.favoriteProjects copy];
     NSMutableDictionary<NSString *, NSDictionary *> *updates = [NSMutableDictionary dictionary];
     NSLock *lock = [NSLock new];
@@ -790,24 +881,56 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     dispatch_semaphore_t concurrencyLimit = dispatch_semaphore_create(3);
 
     for (NSDictionary *savedProject in snapshot) {
-        NSString *projectID = savedProject[@"id"];
-        if (![projectID isKindOfClass:NSString.class] || projectID.length == 0) continue;
-
+        NSString *projectID = [savedProject[@"id"] isKindOfClass:NSString.class] ? savedProject[@"id"] : @"";
+        if (projectID.length == 0) continue;
         dispatch_group_enter(group);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             dispatch_semaphore_wait(concurrencyLimit, DISPATCH_TIME_FOREVER);
-            ModrinthAPI *api = [ModrinthAPI new];
-            NSDictionary *remote = [api getEndpoint:[NSString stringWithFormat:@"project/%@", projectID] params:nil];
-            NSError *requestError = api.lastError;
+            BOOL isCurseForge = [savedProject[@"apiSource"] integerValue] == 2;
+            NSDictionary *remote = nil;
+            NSError *requestError = nil;
+            if (isCurseForge) {
+                NSString *rawID = [projectID hasPrefix:@"curseforge:"]
+                    ? [projectID substringFromIndex:@"curseforge:".length] : projectID;
+                NSCharacterSet *digits = NSCharacterSet.decimalDigitCharacterSet;
+                if (rawID.length > 0 && [rawID rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound) {
+                    CurseForgeAPI *api = [CurseForgeAPI new];
+                    NSDictionary *response = [api getEndpoint:[NSString stringWithFormat:@"mods/%@", rawID] params:nil];
+                    remote = [response[@"data"] isKindOfClass:NSDictionary.class] ? response[@"data"] : nil;
+                    requestError = api.lastError;
+                }
+            } else {
+                ModrinthAPI *api = [ModrinthAPI new];
+                remote = [api getEndpoint:[NSString stringWithFormat:@"project/%@", projectID] params:nil];
+                requestError = api.lastError;
+            }
 
             NSMutableDictionary *updated = [savedProject mutableCopy];
             BOOL changed = NO;
             if ([remote isKindOfClass:NSDictionary.class]) {
+                if ([remote[@"name"] isKindOfClass:NSString.class]) updated[@"title"] = remote[@"name"];
                 if ([remote[@"title"] isKindOfClass:NSString.class]) updated[@"title"] = remote[@"title"];
+                if ([remote[@"summary"] isKindOfClass:NSString.class]) updated[@"description"] = remote[@"summary"];
                 if ([remote[@"description"] isKindOfClass:NSString.class]) updated[@"description"] = remote[@"description"];
-                if ([remote[@"icon_url"] isKindOfClass:NSString.class]) updated[@"imageUrl"] = remote[@"icon_url"];
+                if ([remote[@"downloadCount"] isKindOfClass:NSNumber.class]) updated[@"downloads"] = remote[@"downloadCount"];
                 if ([remote[@"downloads"] isKindOfClass:NSNumber.class]) updated[@"downloads"] = remote[@"downloads"];
                 if ([remote[@"project_type"] isKindOfClass:NSString.class]) updated[@"projectType"] = remote[@"project_type"];
+                NSDictionary *logo = [remote[@"logo"] isKindOfClass:NSDictionary.class] ? remote[@"logo"] : @{};
+                NSString *iconURL = [remote[@"icon_url"] isKindOfClass:NSString.class] ? remote[@"icon_url"] :
+                    ([logo[@"url"] isKindOfClass:NSString.class] ? logo[@"url"] : nil);
+                if (iconURL.length > 0) updated[@"imageUrl"] = iconURL;
+                NSArray *authors = [remote[@"authors"] isKindOfClass:NSArray.class] ? remote[@"authors"] : @[];
+                if (authors.count > 0 && [authors.firstObject isKindOfClass:NSDictionary.class] &&
+                    [authors.firstObject[@"name"] isKindOfClass:NSString.class]) updated[@"author"] = authors.firstObject[@"name"];
+                NSArray *rawCategories = [remote[@"categories"] isKindOfClass:NSArray.class] ? remote[@"categories"] : @[];
+                if (rawCategories.count > 0) {
+                    NSMutableArray *names = [NSMutableArray new];
+                    for (id value in rawCategories) {
+                        if ([value isKindOfClass:NSString.class]) [names addObject:value];
+                        else if ([value isKindOfClass:NSDictionary.class] && [value[@"name"] isKindOfClass:NSString.class]) [names addObject:value[@"name"]];
+                    }
+                    updated[@"categories"] = names;
+                }
                 updated[@"isUnavailable"] = @NO;
                 updated[@"refreshedAt"] = @((long long)NSDate.date.timeIntervalSince1970);
                 changed = YES;
@@ -819,7 +942,6 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
                     changed = YES;
                 }
             }
-
             if (changed) {
                 [lock lock];
                 updates[projectID] = updated;
@@ -834,22 +956,18 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         LauncherContentLibraryViewController *strongSelf = weakSelf;
         if (!strongSelf || updates.count == 0) return;
-
         for (NSDictionary *updated in updates.allValues) {
             NSString *projectID = updated[@"id"];
             NSUInteger index = [strongSelf.favoriteProjects indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger idx, BOOL *stop) {
-                return [entry[@"id"] isEqualToString:projectID];
+                return [entry[@"id"] isEqualToString:projectID] &&
+                    [entry[@"apiSource"] integerValue] == [updated[@"apiSource"] integerValue];
             }];
-            // A user may have removed a favorite while its metadata was refreshing.
-            if (index != NSNotFound) {
-                [strongSelf.favoriteProjects replaceObjectAtIndex:index withObject:updated.mutableCopy];
-            }
+            if (index != NSNotFound) [strongSelf.favoriteProjects replaceObjectAtIndex:index withObject:updated.mutableCopy];
         }
         [strongSelf saveFavoriteProjects];
         if (strongSelf.showingFavorites) [strongSelf reloadFavoriteProjects];
     });
 }
-
 
 - (BOOL)isFavoriteProjectID:(NSString *)projectID {
     if (projectID.length == 0) return NO;
@@ -899,7 +1017,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     for (NSDictionary *entry in sorted) {
         NSString *title = [entry[@"title"] description] ?: @"";
         NSString *description = [entry[@"description"] description] ?: @"";
-        if ([entry[@"isUnavailable"] boolValue]) description = @"This project is no longer available on Modrinth.";
+        BOOL belongsToCurrentProvider = ([entry[@"apiSource"] integerValue] == 2) == self.showingCurseForge;
+        if (!belongsToCurrentProvider) continue;
+        if ([entry[@"isUnavailable"] boolValue]) description = [NSString stringWithFormat:@"This project is no longer available on %@.", self.showingCurseForge ? @"CurseForge" : @"Modrinth"];
         if (needle.length > 0 &&
             [title.lowercaseString rangeOfString:needle].location == NSNotFound &&
             [description.lowercaseString rangeOfString:needle].location == NSNotFound) continue;
@@ -1113,7 +1233,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     message.text = self.showingInstalledContent
         ? @"No installed content was found in this profile's folder."
         : self.showingFavorites
-            ? @"No saved favorites. Tap the star on a Modrinth project to save it here."
+            ? [NSString stringWithFormat:@"No saved %@ favorites yet. Tap the star on a project to save it here.", self.showingCurseForge ? @"CurseForge" : @"Modrinth"]
             : self.isLoading ? [NSString stringWithFormat:@"Searching %@…", self.showingCurseForge ? @"CurseForge" : @"Modrinth"]
             : (self.showingCurseForge
                 ? ([CurseForgeAPI hasAPIKey] ? @"Search Minecraft mods on CurseForge." : @"Connect an approved CurseForge API key to browse the catalog.")
@@ -1168,7 +1288,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [cell configureWithItem:item provider:(self.showingCurseForge ? @"CurseForge" : @"Modrinth") placeholderSymbol:placeholderSymbol];
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 
-    BOOL favorited = !self.showingCurseForge && [self isFavoriteProjectID:item[@"id"]];
+    BOOL favorited = [self isFavoriteProjectID:item[@"id"]];
     UIButton *favoriteButton = [UIButton buttonWithType:UIButtonTypeSystem];
     favoriteButton.frame = CGRectMake(0, 0, 36, 38);
     favoriteButton.tag = indexPath.row;
@@ -1177,8 +1297,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     favoriteButton.accessibilityLabel = favorited ? @"Remove from favorites" : @"Add to favorites";
     [favoriteButton addTarget:self action:@selector(toggleFavoriteFromCell:) forControlEvents:UIControlEventTouchUpInside];
 
-    BOOL canQuickDownload = !self.showingCurseForge && !self.showingFavorites &&
-        ![self.projectType isEqualToString:@"modpack"] &&
+    BOOL isCurseForgeProject = [item[@"apiSource"] integerValue] == 2;
+    BOOL canQuickDownload = !self.showingFavorites &&
+        (isCurseForgeProject ? [self.projectType isEqualToString:@"mod"] : ![self.projectType isEqualToString:@"modpack"]) &&
         ![item[@"isUnavailable"] boolValue];
     if (canQuickDownload) {
         UIView *actions = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 78, 38)];
@@ -1193,11 +1314,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         [actions addSubview:favoriteButton];
         [actions addSubview:quickButton];
         cell.accessoryView = actions;
-    } else if (!self.showingCurseForge) {
-        cell.accessoryView = favoriteButton;
     } else {
-        cell.accessoryView = nil;
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.accessoryView = favoriteButton;
     }
 
     BOOL hasMoreResults = self.showingCurseForge ? !self.curseforge.reachedLastPage : !self.modrinth.reachedLastPage;
@@ -1251,6 +1369,41 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         LauncherContentLibraryViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
+
+        if ([sourceProject[@"apiSource"] integerValue] == 2) {
+            NSString *rawID = [projectID hasPrefix:@"curseforge:"]
+                ? [projectID substringFromIndex:@"curseforge:".length] : projectID;
+            NSCharacterSet *digits = NSCharacterSet.decimalDigitCharacterSet;
+            NSNumber *modID = rawID.length > 0 &&
+                [rawID rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound
+                ? @((long long)rawID.longLongValue) : nil;
+            CurseForgeAPI *api = [CurseForgeAPI new];
+            NSDictionary *file = modID != nil
+                ? [api loadCompatibleFileForModID:modID preferredFileID:nil gameVersion:gameVersion loader:loader] : nil;
+            NSError *requestError = api.lastError;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LauncherContentLibraryViewController *owner = weakSelf;
+                if (!owner) return;
+                owner.isQuickPreparing = NO;
+                owner.navigationItem.prompt = nil;
+                [owner.tableView reloadData];
+                if (owner.viewIfLoaded.window == nil) return;
+                if (owner.searchGeneration != quickSearchGeneration || !owner.showingCurseForge ||
+                    ![owner.gameVersionFilter isEqualToString:gameVersion] ||
+                    ![owner.loaderFilter isEqualToString:loader]) {
+                    [owner showError:@"The CurseForge catalog filters changed while Quick Download was checking the file. Run it again."];
+                    return;
+                }
+                if (![file isKindOfClass:NSDictionary.class]) {
+                    [owner showError:requestError.localizedDescription ?: @"No distributable CurseForge file matches the selected Minecraft version and loader."];
+                    return;
+                }
+                NSMutableDictionary *curseProject = [sourceProject mutableCopy];
+                curseProject[@"zlauncher.searchFilters"] = @{@"mcVersion": gameVersion, @"loader": loader, @"projectType": @"mod"};
+                [owner confirmInstallCurseForgeFile:file project:curseProject version:@{}];
+            });
+            return;
+        }
 
         ModrinthAPI *api = [ModrinthAPI new];
         NSMutableDictionary *project = [sourceProject mutableCopy];
@@ -1389,10 +1542,10 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (void)presentProjectDetails:(NSMutableDictionary *)item {
     LauncherModrinthProjectViewController *detail = [[LauncherModrinthProjectViewController alloc] initWithProject:item];
     BOOL canFavorite = [item[@"apiSource"] integerValue] != 2;
-    detail.isFavorite = canFavorite && [self isFavoriteProjectID:item[@"id"]];
+    detail.isFavorite = [self isFavoriteProjectID:item[@"id"]];
     __weak typeof(self) weakSelf = self;
     detail.onFavoriteToggle = ^(NSDictionary *project) {
-        if ([project[@"apiSource"] integerValue] != 2) [weakSelf toggleFavoriteProject:project];
+        [weakSelf toggleFavoriteProject:project];
     };
     detail.onChooseVersions = ^(NSDictionary *project) {
         if ([project[@"versionDetailsLoaded"] boolValue]) {

@@ -242,7 +242,6 @@ static const NSInteger ZLCurseForgeMinecraftModsClassID = 6;
 }
 
 - (NSMutableArray *)searchModWithFilters:(NSDictionary<NSString *,NSString *> *)filters
-- (NSMutableArray *)searchModWithFilters:(NSDictionary<NSString *,NSString *> *)filters
                       previousPageResult:(NSMutableArray *)previousResult {
     NSDictionary *safeFilters = [filters isKindOfClass:NSDictionary.class] ? [filters copy] : @{};
     self.lastSearchFilters = safeFilters;

@@ -7,6 +7,7 @@
 @property(nonatomic, copy) NSDictionary *project;
 @property(nonatomic, strong) UIButton *favoriteButton;
 @property(nonatomic, strong) UIButton *versionsButton;
+@property(nonatomic, strong) UIButton *websiteButton;
 @end
 
 @implementation LauncherModrinthProjectViewController
@@ -187,19 +188,24 @@
         [content addArrangedSubview:[self sectionWithTitle:@"DESCRIPTION" content:descriptionView]];
     }
 
+    self.favoriteButton = [self buttonWithTitle:@"" symbol:@"star" primary:NO action:@selector(toggleFavorite:)];
     self.versionsButton = [self buttonWithTitle:@"Choose version" symbol:@"arrow.down.circle.fill" primary:YES action:@selector(chooseVersion:)];
     self.versionsButton.enabled = [self.project[@"versionDetailsLoaded"] boolValue] && versions.count > 0;
     self.versionsButton.alpha = self.versionsButton.enabled ? 1.0 : 0.45;
-    if (isCurseForge) {
-        [content addArrangedSubview:self.versionsButton];
-    } else {
-        self.favoriteButton = [self buttonWithTitle:@"" symbol:@"star" primary:NO action:@selector(toggleFavorite:)];
-        UIStackView *actions = [[UIStackView alloc] initWithArrangedSubviews:@[self.favoriteButton, self.versionsButton]];
-        actions.axis = UILayoutConstraintAxisHorizontal;
-        actions.spacing = 10.0;
-        actions.distribution = UIStackViewDistributionFillEqually;
-        [content addArrangedSubview:actions];
-        [self refreshFavoriteButton];
+    UIStackView *actions = [[UIStackView alloc] initWithArrangedSubviews:@[self.favoriteButton, self.versionsButton]];
+    actions.axis = UILayoutConstraintAxisHorizontal;
+    actions.spacing = 10.0;
+    actions.distribution = UIStackViewDistributionFillEqually;
+    [content addArrangedSubview:actions];
+    [self refreshFavoriteButton];
+
+    NSString *websiteString = isCurseForge
+        ? ([self.project[@"websiteUrl"] isKindOfClass:NSString.class] ? self.project[@"websiteUrl"] : @"")
+        : ([details[@"source_url"] isKindOfClass:NSString.class] ? details[@"source_url"] : @"");
+    NSURL *websiteURL = [NSURL URLWithString:websiteString];
+    if ([websiteURL.scheme.lowercaseString isEqualToString:@"https"] && websiteURL.host.length > 0) {
+        self.websiteButton = [self buttonWithTitle:@"Open project page" symbol:@"arrow.up.right.square" primary:NO action:@selector(openProjectWebsite:)];
+        [content addArrangedSubview:self.websiteButton];
     }
 
     [NSLayoutConstraint activateConstraints:@[
@@ -229,6 +235,18 @@
 
 - (void)chooseVersion:(id)sender {
     if (self.onChooseVersions) self.onChooseVersions(self.project);
+}
+
+- (void)openProjectWebsite:(id)sender {
+    BOOL isCurseForge = [self.project[@"apiSource"] integerValue] == 2;
+    NSDictionary *details = [self.project[@"projectDetails"] isKindOfClass:NSDictionary.class] ? self.project[@"projectDetails"] : @{};
+    NSString *value = isCurseForge
+        ? ([self.project[@"websiteUrl"] isKindOfClass:NSString.class] ? self.project[@"websiteUrl"] : @"")
+        : ([details[@"source_url"] isKindOfClass:NSString.class] ? details[@"source_url"] : @"");
+    NSURL *url = [NSURL URLWithString:value];
+    if ([url.scheme.lowercaseString isEqualToString:@"https"] && url.host.length > 0) {
+        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    }
 }
 
 @end
