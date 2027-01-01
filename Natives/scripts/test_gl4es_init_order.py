@@ -134,6 +134,10 @@ assert r'gl4es_glEnableClientStateIndexed(array, index);\n' in build
 assert r'gl4es_glDisableClientStateIndexed(array, index);\n' in build
 assert 'if "AliasDecl(" in source:' in build
 
+# lipo command syntax requires the input file before -verify_arch.
+assert 'lipo "$LIBRARY" -verify_arch arm64' in build
+assert 'lipo -verify_arch arm64 "$LIBRARY"' not in build
+
 # Shell continuation must be one backslash only.
 cmake_lines = [line for line in build.splitlines() if line.startswith("cmake -S ")]
 assert len(cmake_lines) == 1
