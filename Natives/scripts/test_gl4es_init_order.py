@@ -115,7 +115,7 @@ assert 'grep -Eq " _initialize_gl4es$"' in build
 assert 'grep -Eq " _close_gl4es$"' in build
 assert "GL4ES is compiled with hidden visibility" in build
 assert '"$SOURCE_DIR/src/gl/init.c"' in build
-default_visibility = "__attribute__((visibility(" + chr(92) + '"default"' + chr(92) + ")))"
+default_visibility = r'__attribute__((visibility(\"default\")))'
 assert default_visibility + " void initialize_gl4es() {" in build
 assert default_visibility + " void close_gl4es() {" in build
 assert "Expected exactly one GL4ES lifecycle definition" in build
