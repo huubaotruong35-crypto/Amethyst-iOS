@@ -147,7 +147,15 @@ assert 'if "AliasDecl(" in source:' in build
 # entry points; the post-link nm check then proves glGetString is visible.
 assert '"$SOURCE_DIR/src/gl/attributes.h"' in build
 assert 'AliasExport(RET,NAME,X,DEF)       RET NAME##X DEF' in build
-assert "#define AliasExport(RET,NAME,X,DEF)       EXPORT RET NAME##X DEF" in build
+# Apple cannot use ELF alias attributes. Every public GL alias must be a
+# Mach-O branch trampoline to its hidden gl4es_* implementation.
+assert "#define _AliasExport_(RET,ENM,DEF,INM,SUF)" in build
+assert '"b _gl4es_" #INM' in build
+assert "#define AliasExport(RET,NAME,X,DEF)" in build
+assert "_AliasExport_(RET,NAME##X,DEF,NAME,_SUFF(DEF))" in build
+assert "_AliasExport_(RET,NAME##X,DEF,INM,_SUFF(DEF))" in build
+assert "#define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF" in build
+assert "AliasExport(RET,NAME,X,DEF)       RET NAME##X DEF" not in build
 assert "Applied iOS default-visibility to GL4ES API aliases" in build
 assert 'for symbol in _glGetString _initialize_gl4es _close_gl4es; do' in build
 
