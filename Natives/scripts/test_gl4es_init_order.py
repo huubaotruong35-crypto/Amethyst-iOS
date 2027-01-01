@@ -32,6 +32,11 @@ init_open_body = function_body("int pojavInitOpenGL()")
 assert "RTLD_LAZY | RTLD_GLOBAL" in init_open_body
 assert 'dlsym(g_rendererLibraryHandle, "initialize_gl4es")' in init_open_body
 assert "return 1;" in init_open_body
+assert "if (!br_init)" in init_open_body
+assert "if (!br_init())" in init_open_body
+assert "br_terminate();" in init_open_body
+assert "dlclose(g_rendererLibraryHandle)" in init_open_body
+assert "return !br_init();" not in init_open_body
 assert "return JNI_FALSE;" not in init_open_body
 
 create_body = function_body("void* pojavCreateContext(basic_render_window_t* contextSrc)")
