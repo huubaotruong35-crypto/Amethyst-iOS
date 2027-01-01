@@ -116,7 +116,7 @@ cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
 cmake --build "$BUILD_DIR" --config Release --target GL --parallel "$JOBS"
 LIBRARY="$LIBRARY_DIR/libGL.dylib"
 test -s "$LIBRARY"
-lipo -verify_arch arm64 "$LIBRARY"
+lipo "$LIBRARY" -verify_arch arm64
 vtool -show-build "$LIBRARY" > "$OUTPUT_DIR/build-info.txt"
 grep -qi "platform IOS" "$OUTPUT_DIR/build-info.txt"
 nm -gU "$LIBRARY" > "$OUTPUT_DIR/exported-symbols.txt"
