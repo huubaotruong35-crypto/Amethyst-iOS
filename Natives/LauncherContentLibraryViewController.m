@@ -10,6 +10,7 @@
 #import "ZLauncherBackgroundDownloadManager.h"
 #import "UIKit+AFNetworking.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
 #import "installer/ModpackInstallViewController.h"
 #import "installer/modpack/ModrinthAPI.h"
 
@@ -87,7 +88,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
 - (instancetype)init {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
-    if (self) self.title = @"Content Library";
+    if (self) self.title = localize(@"zlauncher.menu.library", nil);
     return self;
 }
 
@@ -98,7 +99,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (void)viewDidLoad {
     [super viewDidLoad];
 
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    ZLApplyThemeToViewController(self);
+    self.view.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 88.0;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
@@ -128,6 +131,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
     self.searchController.searchResultsUpdater = self;
+    self.searchController.searchBar.tintColor = ZLThemePrimaryColor();
     self.searchController.obscuresBackgroundDuringPresentation = NO;
     self.searchController.hidesNavigationBarDuringPresentation = NO;
     self.searchController.searchBar.placeholder = @"Search mods on Modrinth";
@@ -140,6 +144,13 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
     self.typeSelector = [[UISegmentedControl alloc] initWithItems:@[@"Mods", @"Modpacks", @"Resource packs", @"Shaders"]];
     self.typeSelector.selectedSegmentIndex = 0;
+    self.typeSelector.selectedSegmentTintColor = ZLThemePrimaryContainerColor();
+    [self.typeSelector setTitleTextAttributes:@{NSForegroundColorAttributeName: ZLThemeSecondaryTextColor(),
+                                                NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold]}
+                                      forState:UIControlStateNormal];
+    [self.typeSelector setTitleTextAttributes:@{NSForegroundColorAttributeName: ZLThemePrimaryColor(),
+                                                NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightBold]}
+                                      forState:UIControlStateSelected];
     [self.typeSelector addTarget:self action:@selector(changeContentType:) forControlEvents:UIControlEventValueChanged];
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 146.0)];
@@ -153,13 +164,14 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.sortButton = [UIButton buttonWithType:UIButtonTypeSystem];
     for (UIButton *filterButton in @[self.gameVersionFilterButton, self.loaderFilterButton, self.sortButton]) {
         filterButton.translatesAutoresizingMaskIntoConstraints = NO;
-        filterButton.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-        filterButton.layer.cornerRadius = 10.0;
+        filterButton.backgroundColor = ZLThemeSurfaceColor();
+        filterButton.layer.cornerRadius = 15.0;
+        filterButton.layer.cornerCurve = kCACornerCurveContinuous;
         filterButton.layer.borderWidth = 1.0;
-        filterButton.layer.borderColor = UIColor.separatorColor.CGColor;
+        filterButton.layer.borderColor = ZLThemeOutlineColor().CGColor;
         filterButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
         filterButton.contentEdgeInsets = UIEdgeInsetsMake(9.0, 8.0, 9.0, 8.0);
-        [filterButton setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
+        [filterButton setTitleColor:ZLThemeTextColor() forState:UIControlStateNormal];
         filterButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
         [header addSubview:filterButton];
     }
@@ -760,7 +772,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     UILabel *message = [[UILabel alloc] initWithFrame:self.tableView.bounds];
     message.textAlignment = NSTextAlignmentCenter;
     message.numberOfLines = 0;
-    message.textColor = UIColor.secondaryLabelColor;
+    message.textColor = ZLThemeSecondaryTextColor();
     message.font = [UIFont systemFontOfSize:15.0];
     message.text = self.showingInstalledContent
         ? @"No installed content was found in this profile's folder."
@@ -785,7 +797,14 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         if (installedCell == nil) {
             installedCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:installedIdentifier];
             installedCell.textLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
-            installedCell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            installedCell.backgroundColor = ZLThemeSurfaceColor();
+            installedCell.contentView.backgroundColor = ZLThemeSurfaceColor();
+            installedCell.textLabel.textColor = ZLThemeTextColor();
+            installedCell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+            installedCell.layer.cornerRadius = 14.0;
+            installedCell.layer.cornerCurve = kCACornerCurveContinuous;
+            installedCell.clipsToBounds = YES;
+            installedCell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
             installedCell.detailTextLabel.numberOfLines = 2;
             installedCell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         }
@@ -806,6 +825,13 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     if (cell == nil) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ZLibraryItem"];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.backgroundColor = ZLThemeSurfaceColor();
+        cell.contentView.backgroundColor = ZLThemeSurfaceColor();
+        cell.textLabel.textColor = ZLThemeTextColor();
+        cell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+        cell.layer.cornerRadius = 14.0;
+        cell.layer.cornerCurve = kCACornerCurveContinuous;
+        cell.clipsToBounds = YES;
         cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
         cell.imageView.clipsToBounds = YES;
         cell.imageView.layer.cornerRadius = 9.0;
@@ -833,7 +859,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     favoriteButton.frame = CGRectMake(0, 0, 36, 38);
     favoriteButton.tag = indexPath.row;
     [favoriteButton setImage:[UIImage systemImageNamed:favorited ? @"star.fill" : @"star"] forState:UIControlStateNormal];
-    favoriteButton.tintColor = favorited ? UIColor.systemYellowColor : UIColor.secondaryLabelColor;
+    favoriteButton.tintColor = favorited ? UIColor.systemYellowColor : ZLThemeSecondaryTextColor();
     favoriteButton.accessibilityLabel = favorited ? @"Remove from favorites" : @"Add to favorites";
     [favoriteButton addTarget:self action:@selector(toggleFavoriteFromCell:) forControlEvents:UIControlEventTouchUpInside];
 
@@ -846,7 +872,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         quickButton.frame = CGRectMake(40, 0, 36, 38);
         quickButton.tag = indexPath.row;
         [quickButton setImage:[UIImage systemImageNamed:@"arrow.down.circle.fill"] forState:UIControlStateNormal];
-        quickButton.tintColor = self.isQuickPreparing ? UIColor.tertiaryLabelColor : self.view.tintColor;
+        quickButton.tintColor = self.isQuickPreparing ? ZLThemeSecondaryTextColor() : self.view.tintColor;
         quickButton.enabled = !self.isQuickPreparing && !self.installingDependencyPlan && self.activeDownloadTask == nil;
         quickButton.accessibilityLabel = @"Quick download newest compatible version";
         [quickButton addTarget:self action:@selector(quickDownloadFromCell:) forControlEvents:UIControlEventTouchUpInside];

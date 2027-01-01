@@ -7,6 +7,7 @@
 #import "UIImageView+AFNetworking.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
 
 @interface AccountListViewController()<ASWebAuthenticationPresentationContextProviding>
 
@@ -21,6 +22,11 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    ZLApplyThemeToViewController(self);
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.tableView.rowHeight = 72.0;
 
     if (self.accountList == nil) {
         self.accountList = [NSMutableArray array];
@@ -42,6 +48,17 @@
     }
 
     [self.tableView setSeparatorStyle:UITableViewCellSeparatorStyleSingleLine];
+}
+
+- (void)styleZLauncherAccountCell:(UITableViewCell *)cell {
+    cell.backgroundColor = ZLThemeSurfaceColor();
+    cell.contentView.backgroundColor = ZLThemeSurfaceColor();
+    cell.textLabel.textColor = ZLThemeTextColor();
+    cell.textLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+    cell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+    cell.layer.cornerRadius = 15.0;
+    cell.layer.cornerCurve = kCACornerCurveContinuous;
+    cell.clipsToBounds = YES;
 }
 
 - (BOOL)hasPreviouslyAuthenticatedMicrosoftAccount {
@@ -69,8 +86,10 @@
     }
 
     if (indexPath.row == self.accountList.count) {
-        cell.imageView.image = [UIImage imageNamed:@"IconAdd"];
+        cell.imageView.image = [UIImage systemImageNamed:@"person.badge.plus"];
+        cell.imageView.tintColor = ZLThemePrimaryColor();
         cell.textLabel.text = localize(@"login.option.add", nil);
+        [self styleZLauncherAccountCell:cell];
         return cell;
     }
 
@@ -89,6 +108,7 @@
         cell.detailTextLabel.text = selected[@"xboxGamertag"];
     }
 
+    [self styleZLauncherAccountCell:cell];
     cell.imageView.contentMode = UIViewContentModeCenter;
     [cell.imageView setImageWithURL:[NSURL URLWithString:[selected[@"profilePicURL"] stringByReplacingOccurrencesOfString:@"\\/" withString:@"/"]] placeholderImage:[UIImage imageNamed:@"DefaultAccount"]];
 

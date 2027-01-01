@@ -1,5 +1,7 @@
 #import "LauncherModrinthProjectViewController.h"
 #import "UIImageView+AFNetworking.h"
+#import "utils.h"
+#import "ZLauncherTheme.h"
 
 @interface LauncherModrinthProjectViewController ()
 @property(nonatomic, copy) NSDictionary *project;
@@ -13,7 +15,7 @@
     self = [super init];
     if (self) {
         _project = [project copy];
-        self.title = @"Project details";
+        self.title = localize(@"zlauncher.project.details", nil);
     }
     return self;
 }
@@ -29,7 +31,7 @@
 }
 
 - (UIView *)sectionWithTitle:(NSString *)title content:(UIView *)content {
-    UILabel *heading = [self labelWithText:title size:12.0 weight:UIFontWeightBold color:UIColor.secondaryLabelColor];
+    UILabel *heading = [self labelWithText:title size:12.0 weight:UIFontWeightBold color:ZLThemeSecondaryTextColor()];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[heading, content]];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     stack.axis = UILayoutConstraintAxisVertical;
@@ -37,7 +39,7 @@
 
     UIView *container = [UIView new];
     container.translatesAutoresizingMaskIntoConstraints = NO;
-    container.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    container.backgroundColor = ZLThemeSurfaceColor();
     container.layer.cornerRadius = 16.0;
     container.layer.cornerCurve = kCACornerCurveContinuous;
     [container addSubview:stack];
@@ -57,10 +59,13 @@
     [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
-    button.layer.cornerRadius = 12.0;
-    button.backgroundColor = primary ? self.view.tintColor : UIColor.tertiarySystemGroupedBackgroundColor;
-    [button setTitleColor:primary ? UIColor.whiteColor : UIColor.labelColor forState:UIControlStateNormal];
-    button.tintColor = primary ? UIColor.whiteColor : UIColor.labelColor;
+    button.layer.cornerRadius = 15.0;
+    button.layer.cornerCurve = kCACornerCurveContinuous;
+    button.backgroundColor = primary ? ZLThemePrimaryColor() : ZLThemeSurfaceVariantColor();
+    button.layer.borderWidth = primary ? 0.0 : 1.0;
+    button.layer.borderColor = ZLThemeOutlineColor().CGColor;
+    [button setTitleColor:primary ? UIColor.whiteColor : ZLThemeTextColor() forState:UIControlStateNormal];
+    button.tintColor = primary ? UIColor.whiteColor : ZLThemeTextColor();
     button.contentEdgeInsets = UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0);
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
@@ -68,7 +73,8 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    ZLApplyThemeToViewController(self);
+    self.view.backgroundColor = ZLThemeBackgroundColor();
 
     UIScrollView *scroll = [UIScrollView new];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -88,7 +94,7 @@
     icon.contentMode = UIViewContentModeScaleAspectFill;
     icon.clipsToBounds = YES;
     icon.layer.cornerRadius = 18.0;
-    icon.backgroundColor = UIColor.tertiarySystemGroupedBackgroundColor;
+    icon.backgroundColor = ZLThemeSurfaceVariantColor();
     [NSLayoutConstraint activateConstraints:@[
         [icon.widthAnchor constraintEqualToConstant:82.0],
         [icon.heightAnchor constraintEqualToConstant:82.0]
@@ -97,9 +103,9 @@
     [icon setImageWithURL:[NSURL URLWithString:imageURL ?: @""] placeholderImage:[UIImage systemImageNamed:@"shippingbox.fill"]];
 
     UILabel *title = [self labelWithText:self.project[@"title"] ?: @"Untitled project"
-                                    size:24.0 weight:UIFontWeightBold color:UIColor.labelColor];
+                                    size:24.0 weight:UIFontWeightBold color:ZLThemeTextColor()];
     UILabel *author = [self labelWithText:[NSString stringWithFormat:@"by %@", self.project[@"author"] ?: @"Unknown author"]
-                                     size:14.0 weight:UIFontWeightMedium color:UIColor.secondaryLabelColor];
+                                     size:14.0 weight:UIFontWeightMedium color:ZLThemeSecondaryTextColor()];
     UIStackView *titleStack = [[UIStackView alloc] initWithArrangedSubviews:@[title, author]];
     titleStack.axis = UILayoutConstraintAxisVertical;
     titleStack.spacing = 5.0;
@@ -111,7 +117,7 @@
 
     NSString *summary = self.project[@"description"] ?: @"";
     [content addArrangedSubview:[self sectionWithTitle:@"SUMMARY"
-                                               content:[self labelWithText:summary size:15.0 weight:UIFontWeightRegular color:UIColor.labelColor]]];
+                                               content:[self labelWithText:summary size:15.0 weight:UIFontWeightRegular color:ZLThemeTextColor()]]];
 
     NSNumber *downloads = details[@"downloads"] ?: self.project[@"downloads"] ?: @0;
     NSNumber *followers = details[@"followers"] ?: @0;
@@ -119,12 +125,12 @@
         [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle],
         [NSNumberFormatter localizedStringFromNumber:followers numberStyle:NSNumberFormatterDecimalStyle]];
     [content addArrangedSubview:[self sectionWithTitle:@"POPULARITY"
-                                               content:[self labelWithText:stats size:15.0 weight:UIFontWeightMedium color:UIColor.labelColor]]];
+                                               content:[self labelWithText:stats size:15.0 weight:UIFontWeightMedium color:ZLThemeTextColor()]]];
 
     NSArray *categories = [details[@"categories"] isKindOfClass:NSArray.class] ? details[@"categories"] : @[];
     NSString *categoryText = categories.count > 0 ? [categories componentsJoinedByString:@" · "] : @"Not provided by the project";
     [content addArrangedSubview:[self sectionWithTitle:@"CATEGORIES"
-                                               content:[self labelWithText:categoryText size:14.0 weight:UIFontWeightRegular color:UIColor.labelColor]]];
+                                               content:[self labelWithText:categoryText size:14.0 weight:UIFontWeightRegular color:ZLThemeTextColor()]]];
 
     NSMutableOrderedSet<NSString *> *gameVersions = [NSMutableOrderedSet orderedSet];
     NSMutableOrderedSet<NSString *> *loaders = [NSMutableOrderedSet orderedSet];
@@ -138,8 +144,8 @@
     NSString *versionText = gameVersions.count > 0 ? [[gameVersions array] componentsJoinedByString:@" · "] : @"Version compatibility unavailable";
     NSString *loaderText = loaders.count > 0 ? [[loaders array] componentsJoinedByString:@" · "] : @"Loader metadata unavailable";
     UIStackView *compatibility = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self labelWithText:[NSString stringWithFormat:@"Minecraft: %@", versionText] size:14.0 weight:UIFontWeightRegular color:UIColor.labelColor],
-        [self labelWithText:[NSString stringWithFormat:@"Loaders: %@", loaderText] size:14.0 weight:UIFontWeightRegular color:UIColor.labelColor]
+        [self labelWithText:[NSString stringWithFormat:@"Minecraft: %@", versionText] size:14.0 weight:UIFontWeightRegular color:ZLThemeTextColor()],
+        [self labelWithText:[NSString stringWithFormat:@"Loaders: %@", loaderText] size:14.0 weight:UIFontWeightRegular color:ZLThemeTextColor()]
     ]];
     compatibility.axis = UILayoutConstraintAxisVertical;
     compatibility.spacing = 7.0;
@@ -151,7 +157,7 @@
     NSString *serverSide = details[@"server_side"] ?: @"unknown";
     NSString *meta = [NSString stringWithFormat:@"License: %@\nClient: %@  •  Server: %@", licenseName, clientSide, serverSide];
     [content addArrangedSubview:[self sectionWithTitle:@"PROJECT INFORMATION"
-                                               content:[self labelWithText:meta size:14.0 weight:UIFontWeightRegular color:UIColor.labelColor]]];
+                                               content:[self labelWithText:meta size:14.0 weight:UIFontWeightRegular color:ZLThemeTextColor()]]];
 
     NSString *body = [details[@"body"] isKindOfClass:NSString.class] ? details[@"body"] : @"";
     if (body.length > 0) {
@@ -159,7 +165,7 @@
         descriptionView.translatesAutoresizingMaskIntoConstraints = NO;
         descriptionView.text = body;
         descriptionView.font = [UIFont systemFontOfSize:14.0];
-        descriptionView.textColor = UIColor.labelColor;
+        descriptionView.textColor = ZLThemeTextColor();
         descriptionView.backgroundColor = UIColor.clearColor;
         descriptionView.editable = NO;
         descriptionView.scrollEnabled = NO;
@@ -195,7 +201,7 @@
 - (void)refreshFavoriteButton {
     [self.favoriteButton setTitle:self.isFavorite ? @"Saved" : @"Save" forState:UIControlStateNormal];
     [self.favoriteButton setImage:[UIImage systemImageNamed:self.isFavorite ? @"star.fill" : @"star"] forState:UIControlStateNormal];
-    self.favoriteButton.tintColor = self.isFavorite ? UIColor.systemYellowColor : UIColor.labelColor;
+    self.favoriteButton.tintColor = self.isFavorite ? UIColor.systemYellowColor : ZLThemePrimaryColor();
 }
 
 - (void)toggleFavorite:(id)sender {
