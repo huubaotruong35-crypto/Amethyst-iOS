@@ -6,6 +6,10 @@ build = Path("Natives/scripts/build_gl4es_ios.sh").read_text(encoding="utf-8")
 account = Path("Natives/AccountListViewController.m").read_text(encoding="utf-8")
 auth = Path("Natives/authenticator/BaseAuthenticator.m").read_text(encoding="utf-8")
 local_auth = Path("Natives/authenticator/LocalAuthenticator.m").read_text(encoding="utf-8")
+renderer_settings = Path("Natives/LauncherRendererSettingsViewController.m").read_text(encoding="utf-8")
+mobileglues_patch = Path("Natives/scripts/patch_mobileglues_ios_config.py").read_text(encoding="utf-8")
+java_launcher = Path("Natives/JavaLauncher.m").read_text(encoding="utf-8")
+makefile = Path("Makefile").read_text(encoding="utf-8")
 menu = Path("Natives/LauncherMenuViewController.m").read_text(encoding="utf-8")
 navigation = Path("Natives/LauncherNavigationController.m").read_text(encoding="utf-8")
 file_manager = Path("Natives/LauncherFileManagerViewController.m").read_text(encoding="utf-8")
@@ -21,7 +25,7 @@ assert "tableView:(UITableView *)tableView accessoryButtonTappedForRowWithIndexP
 assert "renameLocalAccountAtIndexPath:" in account
 assert "LocalAuthenticator isValidOfflineUsername:" in account
 assert 'setPrefObject(@"internal.selected_account", newUsername)' in account
-assert "tableView:commitEditingStyle:" in account
+assert "commitEditingStyle:(UITableViewCellEditingStyle)editingStyle" in account
 
 # Do not turn local mode into an entitlement/authentication bypass.
 assert "hasPreviouslyAuthenticatedMicrosoftAccount" in account
@@ -46,5 +50,16 @@ assert 'selector:@selector(enterFileManager)' in menu
 assert 'UIDocumentPickerViewController' in file_manager
 assert 'initForOpeningContentTypes:@[UTTypeItem] asCopy:YES' in file_manager
 assert 'initForExportingURLs:' in file_manager
+
+# Every MobileGlues desktop OpenGL compatibility level shown in the UI must
+# reach the iOS config reader and be loaded from the selected profile at launch.
+for version in (32, 33, 40, 41, 42, 43, 44, 45, 46):
+    assert f'"value": @{version}' in renderer_settings
+assert "customGLVersionInt == 32 || customGLVersionInt == 33" in mobileglues_patch
+assert "customGLVersionInt >= 40 && customGLVersionInt <= 46" in mobileglues_patch
+assert "Version(customGLVersionInt / 10, customGLVersionInt % 10, 0)" in mobileglues_patch
+assert 'setenv("MG_DIR_PATH", mobileGluesDirectory.UTF8String, 1)' in java_launcher
+assert "patch_mobileglues_ios_config.py" in makefile
+assert "does not add GPU features" in renderer_settings
 
 print("Renderer-linking and account-management contract checks passed")
