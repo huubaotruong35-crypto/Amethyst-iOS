@@ -19,6 +19,7 @@ typedef void(^Callback)(id status, BOOL success);
 
 @interface LocalAuthenticator : BaseAuthenticator
 + (BOOL)isValidOfflineUsername:(NSString *)username;
++ (BOOL)renameSavedAccount:(NSString *)oldUsername toUsername:(NSString *)newUsername error:(NSError **)error;
 @end
 
 @interface MicrosoftAuthenticator : BaseAuthenticator
