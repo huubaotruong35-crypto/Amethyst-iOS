@@ -80,11 +80,13 @@ def main() -> int:
          "lstat(newPath.fileSystemRepresentation" in local_auth[local_auth.find("+ (BOOL)renameSavedAccount:"):]),
         ("account list exposes a local-account edit action",
          "accessoryButtonTappedForRowAtIndexPath" in accounts),
+        ("renaming keeps the in-memory selected authenticator in sync",
+         "BaseAuthenticator.current" in accounts),
     ])
 
     check("offline account creation refuses duplicate account filenames", [
-        ("new local account checks for an existing account file",
-         "fileExistsAtPath" in login_body),
+        ("new local account checks for an existing account file, including a symlink",
+         "ZLPathExistsIncludingSymlinks(accountPath)" in login_body),
         ("duplicate accounts return an explicit error",
          "already exists" in login_body.lower()),
     ])
@@ -96,6 +98,8 @@ def main() -> int:
          "- (void)promptForNewTextFile" in file_manager),
         ("creation validates the destination inside the installation",
          "isSafeManagedPath" in file_manager[file_manager.find("- (void)promptForNewTextFile"):]),
+        ("creation rejects symbolic-link destinations",
+         "isSymbolicLinkAtPath:path" in file_manager[file_manager.find("- (void)promptForNewTextFile"):]),
         ("creation opens a usable UTF-8 text editor",
          "openTextEditorAtPath" in file_manager[file_manager.find("- (void)promptForNewTextFile"):]),
     ])
