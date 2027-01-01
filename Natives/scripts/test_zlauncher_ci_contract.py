@@ -27,17 +27,17 @@ checks = {
     "README has no appended legacy duplicate": "=======\nZ Launcher (iOS)" not in readme,
     "obsolete development workflow backup is removed": not backup_path.exists(),
     "Java download errors propagate the real shell status through Make": (
-        "|| exit $?;" in jre_unpack and "|| exit $?;" not in jre_unpack
+        "|| exit $$?;" in jre_unpack and "|| exit $?;" not in jre_unpack
     ),
     "Java archives are discovered by the shell without Make command expansion": (
         "set -- jre$(1)-*.tar.xz;" in jre_unpack
-        and 'if [ ! -f "$1" ]; then' in jre_unpack
+        and 'if [ ! -f "$$1" ]; then' in jre_unpack
         and "$(ls jre" not in jre_unpack
     ),
     "existing Java runtimes skip unpacking and new archives are removed safely": (
         'if [ ! -f "java-$(1)-openjdk/release" ]; then' in jre_unpack
-        and 'tar xvf "$1" -C java-$(1)-openjdk || exit $?;' in jre_unpack
-        and 'rm -f "$1";' in jre_unpack
+        and 'tar xvf "$$1" -C java-$(1)-openjdk || exit $$?;' in jre_unpack
+        and 'rm -f "$$1";' in jre_unpack
         and 'if [ -f "$(ls jre*.tar.xz)"' not in makefile
     ),
 }
