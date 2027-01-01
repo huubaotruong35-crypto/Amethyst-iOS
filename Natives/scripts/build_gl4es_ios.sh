@@ -101,22 +101,23 @@ old_aliases = """  #define AliasExport(RET,NAME,X,DEF)       RET NAME##X DEF
   #define AliasExport_V(RET,NAME)           AliasExport(RET,NAME,,(void))
   #define NonAliasExportDecl(RET,NAME,DEF)  RET NAME DEF
 """
-new_aliases = """  #define _AliasExport_(RET,ENM,DEF,INM,SUF) \\
-      __asm__(\\".globl _\\" #ENM \\"\\\\n\\" \\
-              \\"_\\" #ENM \\":\\\\n\\" \\
-              \\"b _gl4es_\\" #INM \\"\\\\n\\")
-  #define AliasExport(RET,NAME,X,DEF) \\
+new_aliases = r"""  #define _AliasExport_(RET,ENM,DEF,INM,SUF) \
+      EXPORT RET APIENTRY_GL4ES ENM DEF; \
+      __asm__(".globl _" #ENM "\n" \
+              "_" #ENM ":\n" \
+              "b _gl4es_" #INM "\n")
+  #define AliasExport(RET,NAME,X,DEF) \
       _AliasExport_(RET,NAME##X,DEF,NAME,0)
-  #define AliasExport_A(RET,NAME,X,DEF,INM) \\
+  #define AliasExport_A(RET,NAME,X,DEF,INM) \
       _AliasExport_(RET,NAME##X,DEF,INM,0)
-  #define AliasExport_D(RET,NAME,X,DEF) \\
+  #define AliasExport_D(RET,NAME,X,DEF) \
       _AliasExport_(RET,NAME##X,DEF,NAME,0)
-  #define AliasExport_D_1(RET,NAME,X,DEF) \\
+  #define AliasExport_D_1(RET,NAME,X,DEF) \
       _AliasExport_(RET,NAME##X,DEF,NAME,0)
-  #define AliasExport_M(RET,NAME,X,DEF,SUF) \\
+  #define AliasExport_M(RET,NAME,X,DEF,SUF) \
       _AliasExport_(RET,NAME##X,DEF,NAME,0)
-  #define AliasExport_V(RET,NAME) \\
-      _AliasExport_(RET,NAME,(void),NAME,\\"0\\")
+  #define AliasExport_V(RET,NAME) \
+      _AliasExport_(RET,NAME,(void),NAME,"0")
   #define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF
 """
 if source.count(old_aliases) != 1:
@@ -127,9 +128,11 @@ for required in (
     "/* ZLAUNCHER_IOS_DEFAULT_VISIBILITY */",
     '#define EXPORT __attribute__((visibility("default")))',
     "#define _AliasExport_(RET,ENM,DEF,INM,SUF)",
-    '"b _gl4es_" #INM',
-    "_AliasExport_(RET,NAME##X,DEF,NAME,_SUFF(DEF))",
-    "_AliasExport_(RET,NAME##X,DEF,INM,_SUFF(DEF))",
+    r'"b _gl4es_" #INM "\n")',
+    "_AliasExport_(RET,NAME##X,DEF,NAME,0)",
+    "_AliasExport_(RET,NAME##X,DEF,INM,0)",
+    "EXPORT RET APIENTRY_GL4ES ENM DEF;",
+    'new_aliases = r"""',
     "#define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF",
 ):
     if required not in source:

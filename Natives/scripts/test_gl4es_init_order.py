@@ -128,7 +128,9 @@ assert 'Expected exactly one GL4ES Apple EXPORT definition' in build
 assert 'Expected exactly one GL4ES Apple AliasExport fallback block' in build
 assert '#define EXPORT __attribute__((visibility("default")))' in build
 assert '#define _AliasExport_(RET,ENM,DEF,INM,SUF)' in build
-assert '"b _gl4es_" #INM' in build
+assert 'new_aliases = r"""' in build
+assert 'EXPORT RET APIENTRY_GL4ES ENM DEF;' in build
+assert r'"b _gl4es_" #INM "\n")' in build
 assert '_AliasExport_(RET,NAME##X,DEF,NAME,0)' in build
 assert '_AliasExport_(RET,NAME##X,DEF,INM,0)' in build
 assert '#define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF' in build
