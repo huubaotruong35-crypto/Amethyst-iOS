@@ -4,6 +4,7 @@ from pathlib import Path
 
 button_source = Path("Natives/customcontrols/ControlButton.m").read_text(encoding="utf-8")
 layout_source = Path("Natives/customcontrols/CustomControlsUtils.m").read_text(encoding="utf-8")
+control_layout_source = Path("Natives/customcontrols/ControlLayout.m").read_text(encoding="utf-8")
 
 
 def function_body(source: str, signature: str) -> str:
@@ -104,6 +105,16 @@ assert calculate.index("ZLIsSafeControlPositionExpression(string)") < calculate.
 )
 assert "@try" in calculate and "@catch" in calculate
 assert "isfinite" in calculate
+
+validation = function_body(layout_source, "BOOL convertLayoutIfNecessary(NSMutableDictionary* dict)")
+assert "ZLIsValidControlLayoutStructure(dict)" in validation
+assert validation.index("ZLIsValidControlLayoutStructure(dict)") < validation.index("switch (version)")
+
+load_file = function_body(control_layout_source, "- (void)loadControlFile:(NSString *)name")
+assert load_file.index("parseJSONFromFile") < load_file.index("convertLayoutIfNecessary") 
+assert load_file.index("convertLayoutIfNecessary") < load_file.index("[self removeAllButtons]")
+assert "lastPathComponent" in load_file
+assert "NSErrorObject" in load_file
 
 load = function_body(layout_source, "void loadControlObject(UIView* targetView, NSMutableDictionary* controlDictionary)")
 assert "ControlDrawer *drawer = nil;" in load
