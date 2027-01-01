@@ -222,11 +222,6 @@ static BOOL ZLIsValidControlLayoutStructure(NSMutableDictionary *dict) {
     }
     if (dict[@"scaledAt"] && ![dict[@"scaledAt"] isKindOfClass:NSNumber.class]) return NO;
 
-    double savedScale = [dict[@"scaledAt"] doubleValue];
-    if (!(savedScale > 0.0) || savedScale > 1000.0) {
-        dict[@"scaledAt"] = @(100);
-    }
-
     NSArray *drawers = [dict[@"mDrawerDataList"] isKindOfClass:NSArray.class]
         ? dict[@"mDrawerDataList"] : @[];
     for (NSDictionary *drawer in drawers) {
@@ -243,6 +238,12 @@ BOOL convertLayoutIfNecessary(NSMutableDictionary* dict) {
                    @"The control layout has an invalid structure or exceeds supported item limits.");
         return NO;
     }
+
+    double savedScale = [dict[@"scaledAt"] doubleValue];
+    if (!(savedScale > 0.0) || savedScale > 1000.0) {
+        dict[@"scaledAt"] = @(100);
+    }
+
     int version = [dict[@"version"] intValue];
     @try {
         switch (version) {
