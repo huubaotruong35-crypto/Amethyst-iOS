@@ -15,8 +15,9 @@ checks = {
     "guards asynchronous searches against stale results": "searchGeneration" in source and "generation != self.searchGeneration" in source,
     "keeps failures visible without auto-closing the browser": "errorMessage" in source and "actionClose];" not in source,
     "paginates from the visible tail without mutating shared results off-main": "willDisplayCell" in source and "previousResults = previousPage ? self.list.mutableCopy" in source,
-    "keeps the Zalith-like sidebar by pushing into the existing detail navigation": "pushViewController:browser" in Path(__file__).resolve().parents[1].parent.joinpath("LauncherContentLibraryViewController.m").read_text(encoding="utf-8"),
+    "keeps the Zalith-like sidebar by pushing into the existing detail navigation": "pushViewController:browser" in Path(__file__).resolve().parents[1].joinpath("LauncherContentLibraryViewController.m").read_text(encoding="utf-8"),
     "prevents automatic retry loops after a failed next page": "paginationFailed" in source and "retryPagination" in source and "!self.paginationFailed" in source,
+    "returns to the library pane before handing off the installer": "popToViewController:destination" in source and "transitionCoordinator" in source,
 }
 failed = [name for name, passed in checks.items() if not passed]
 for name, passed in checks.items():

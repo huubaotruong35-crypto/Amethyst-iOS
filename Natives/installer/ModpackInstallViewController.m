@@ -787,10 +787,26 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
             [installer installModpackFromDetail:project atIndex:versionIndex];
         }];
     } else {
-        [self.navigationController popViewControllerAnimated:YES];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [installer installModpackFromDetail:project atIndex:versionIndex];
-        });
+        NSUInteger browserIndex = [self.navigationController.viewControllers indexOfObject:self];
+        if (browserIndex != NSNotFound && browserIndex > 0) {
+            UIViewController *destination = self.navigationController.viewControllers[browserIndex - 1];
+            [self.navigationController popToViewController:destination animated:YES];
+            id<UIViewControllerTransitionCoordinator> coordinator = self.navigationController.transitionCoordinator;
+            if (coordinator) {
+                [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                    [installer installModpackFromDetail:project atIndex:versionIndex];
+                }];
+            } else {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [installer installModpackFromDetail:project atIndex:versionIndex];
+                });
+            }
+        } else {
+            [self.navigationController popViewControllerAnimated:YES];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [installer installModpackFromDetail:project atIndex:versionIndex];
+            });
+        }
     }
 }
 
