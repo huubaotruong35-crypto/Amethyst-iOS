@@ -12,8 +12,11 @@
 #import "utils.h"
 #import "ZLauncherTheme.h"
 
+static char ZLRendererSettingsClassAssociationKey;
+
 @interface PLPrefTableViewController()<UIContextMenuInteractionDelegate>{}
 @property(nonatomic) UIMenu* currentMenu;
+- (void)openAccessoryChildPane:(UIButton *)sender;
 @property(nonatomic) UIBarButtonItem *helpBtn;
 
 @end
@@ -228,9 +231,45 @@
     };
 
     self.typePickField = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleGray;
         cell.detailTextLabel.text = weakSelf.getPreference(section, key);
+
+        Class settingsClass = item[@"settingsClass"];
+        if (settingsClass && [settingsClass isSubclassOfClass:UIViewController.class]) {
+            UIView *accessory = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 80.0, 44.0)];
+            accessory.backgroundColor = UIColor.clearColor;
+
+            UIButton *settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
+            settingsButton.frame = CGRectMake(0.0, 0.0, 44.0, 44.0);
+            settingsButton.backgroundColor = ZLThemePrimaryContainerColor();
+            settingsButton.layer.cornerRadius = 12.0;
+            settingsButton.layer.cornerCurve = kCACornerCurveContinuous;
+            settingsButton.clipsToBounds = YES;
+            settingsButton.tintColor = ZLThemePrimaryColor();
+            [settingsButton setImage:[UIImage systemImageNamed:@"gearshape.2"] forState:UIControlStateNormal];
+            settingsButton.accessibilityLabel = @"Renderer settings";
+            settingsButton.accessibilityHint = @"Open advanced renderer configuration";
+            objc_setAssociatedObject(settingsButton,
+                                     &ZLRendererSettingsClassAssociationKey,
+                                     settingsClass,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [settingsButton addTarget:weakSelf
+                               action:@selector(openAccessoryChildPane:)
+                     forControlEvents:UIControlEventTouchUpInside];
+            [accessory addSubview:settingsButton];
+
+            UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+            chevron.frame = CGRectMake(62.0, 15.0, 8.0, 14.0);
+            chevron.contentMode = UIViewContentModeScaleAspectFit;
+            chevron.tintColor = ZLThemeSecondaryTextColor();
+            [accessory addSubview:chevron];
+
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.accessoryView = accessory;
+        } else {
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.accessoryView = nil;
+        }
     };
 
     self.typeSlider = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
@@ -257,6 +296,19 @@
         [view addTarget:weakSelf action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = view;
     };
+}
+
+- (void)openAccessoryChildPane:(UIButton *)sender {
+    Class childClass = objc_getAssociatedObject(sender, &ZLRendererSettingsClassAssociationKey);
+    if (!childClass || ![childClass isSubclassOfClass:UIViewController.class]) return;
+
+    UIViewController *child = [childClass new];
+    if (self.navigationController) {
+        [self.navigationController pushViewController:child animated:YES];
+    } else {
+        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:child];
+        [self presentViewController:navigation animated:YES completion:nil];
+    }
 }
 
 - (void)showAlertOnView:(UIView *)view title:(NSString *)title message:(NSString *)message {

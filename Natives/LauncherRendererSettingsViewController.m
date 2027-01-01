@@ -292,8 +292,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                     @"key": @"enableNoError", @"title": @"OpenGL error handling", @"type": @"choice",
                     @"default": @0,
                     @"choices": @[
-                        @{@"title": @"Automatic (recommended)", @"value": @0},
-                        @{@"title": @"Normal checks", @"value": @1},
+                        @{@"title": @"Automatic / normal checks (recommended)", @"value": @0},
                         @{@"title": @"Ignore partial errors (debug only)", @"value": @2},
                         @{@"title": @"Ignore all errors (debug only)", @"value": @3}
                     ]
@@ -491,7 +490,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         // Z Launcher builds wrote UISwitch values as JSON booleans, which the
         // native parser treated as "missing" and silently ignored.
         NSMutableDictionary *preMigration = [self.configuration mutableCopy];
-        BOOL migratedBooleanValues = NO;
+        BOOL migratedConfigurationValues = NO;
         NSArray<NSString *> *integerBooleanKeys = @[
             @"enableExtComputeShader",
             @"enableExtTimerQuery",
@@ -501,10 +500,22 @@ static BOOL ZLIsJSONBooleanValue(id value) {
             id value = self.configuration[key];
             if (ZLIsJSONBooleanValue(value)) {
                 self.configuration[key] = @([value boolValue] ? 1 : 0);
-                migratedBooleanValues = YES;
+                migratedConfigurationValues = YES;
             }
         }
-        if (migratedBooleanValues && ![self saveConfiguration]) {
+
+        // On the Apple bridge, enableNoError=0 (Auto) and =1 (Disable)
+        // both resolve to IgnoreErrorLevel::None. Normalize the obsolete
+        // duplicate value so the picker never displays two identical modes.
+        id noErrorValue = self.configuration[@"enableNoError"];
+        if ([noErrorValue isKindOfClass:NSNumber.class] &&
+            !ZLIsJSONBooleanValue(noErrorValue) &&
+            [noErrorValue integerValue] == 1) {
+            self.configuration[@"enableNoError"] = @0;
+            migratedConfigurationValues = YES;
+        }
+
+        if (migratedConfigurationValues && ![self saveConfiguration]) {
             self.configuration = preMigration;
         }
         return;
@@ -879,8 +890,11 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         NSMutableDictionary *previousConfiguration = [strongSelf.configuration mutableCopy];
         strongSelf.configuration[@"enableNoError"] = @0;
         strongSelf.configuration[@"enableExtComputeShader"] = @0;
+        strongSelf.configuration[@"enableExtTimerQuery"] = @0;
         strongSelf.configuration[@"enableExtDirectStateAccess"] = @0;
         strongSelf.configuration[@"customGLVersion"] = @33;
+        strongSelf.configuration[@"maxGlslCacheSize"] = @30;
+        strongSelf.configuration[@"fsr1Setting"] = @0;
         strongSelf.configuration[@"multidrawOrder"] =
             @"unroll,native,multiarrays,multiindirect,multibasevertex,indirect,basevertex,compute";
 
@@ -896,6 +910,11 @@ static BOOL ZLIsJSONBooleanValue(id value) {
             @"enableExtGL43",
             @"angleDepthClearFixMode",
             @"multidrawMode",
+            @"multidrawModeArrays",
+            @"multidrawModeElements",
+            @"multidrawModeElementsBaseVertex",
+            @"multidrawModeArraysIndirect",
+            @"multidrawModeElementsIndirect",
             @"multidrawDisableBackends"
         ]];
 
@@ -928,7 +947,10 @@ static BOOL ZLIsJSONBooleanValue(id value) {
             @"multidrawOrderElements", @"multidrawOrderElementsBaseVertex",
             @"multidrawOrderArraysIndirect", @"multidrawOrderElementsIndirect",
             // Remove legacy settings from the earlier iOS MobileGlues bridge.
-            @"enableANGLE", @"enableExtGL43", @"angleDepthClearFixMode", @"multidrawMode"
+            @"enableANGLE", @"enableExtGL43", @"angleDepthClearFixMode",
+            @"multidrawMode", @"multidrawModeArrays", @"multidrawModeElements",
+            @"multidrawModeElementsBaseVertex", @"multidrawModeArraysIndirect",
+            @"multidrawModeElementsIndirect", @"multidrawDisableBackends"
         ];
         NSMutableDictionary *previousConfiguration = [strongSelf.configuration mutableCopy];
         [strongSelf.configuration removeObjectsForKeys:keys];

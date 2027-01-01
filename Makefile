@@ -160,8 +160,9 @@ METHOD_JAVA_UNPACK = \
 	cd $(SOURCEDIR)/depends; \
 	if [ ! -f "java-$(1)-openjdk/release" ] && [ ! -f "$(ls jre$(1)-*.tar.xz)" ]; then \
 		if [ "$(RUNNER)" != "1" ]; then \
-			curl -OJfSL '$(2)'; \
-			unzip jre*-ios-aarch64.zip && rm jre*-ios-aarch64.zip; \
+			curl --retry 5 --retry-all-errors --retry-delay 5 --retry-max-time 300 --connect-timeout 20 --max-time 600 -fLsS -o "jre$(1)-ios-aarch64.zip" '$(2)' || exit $?; \
+			unzip -o "jre$(1)-ios-aarch64.zip" || exit $?; \
+			rm -f "jre$(1)-ios-aarch64.zip"; \
 		fi; \
 		mkdir -p java-$(1)-openjdk; \
 		tar xvf jre$(1)-*.tar.xz -C java-$(1)-openjdk; \

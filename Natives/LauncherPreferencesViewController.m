@@ -206,20 +206,13 @@
             // Video and renderer settings
             @{@"icon": @"video"},
             @{@"key": @"renderer",
+              @"settingsClass": LauncherRendererSettingsViewController.class,
               @"hasDetail": @YES,
               @"icon": @"cpu",
               @"type": self.typePickField,
               @"enableCondition": whenNotInGame,
               @"pickKeys": self.rendererKeys,
               @"pickList": self.rendererList
-            },
-            @{@"key": @"renderer_configuration",
-              @"title": @"Renderer configuration",
-              @"icon": @"gearshape.2",
-              @"type": self.typeChildPane,
-              @"enableCondition": whenNotInGame,
-              @"canDismissWithSwipe": @YES,
-              @"class": LauncherRendererSettingsViewController.class
             },
             @{@"key": @"resolution",
               @"hasDetail": @YES,
