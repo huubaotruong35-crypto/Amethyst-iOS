@@ -76,6 +76,13 @@ assert 'grep -Eq " _close_gl4es$"' in build
 
 assert "Apple Clang does not support GCC's function alias attribute" in build
 
+assert "GL4ES is compiled with hidden visibility" in build
+assert '"$SOURCE_DIR/src/gl/init.c"' in build
+assert 'visibility("default")' in build
+assert 'Expected exactly one GL4ES lifecycle definition' in build
+assert 'grep -Eq " _initialize_gl4es$"' in build
+assert 'grep -Eq " _close_gl4es$"' in build
+
 cmake_lines = [line for line in build.splitlines() if line.startswith("cmake -S ")]
 assert len(cmake_lines) == 1
 assert cmake_lines[0].endswith(chr(92))

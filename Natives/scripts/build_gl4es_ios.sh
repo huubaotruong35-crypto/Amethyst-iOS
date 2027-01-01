@@ -66,7 +66,35 @@ path.write_text(source, encoding="utf-8")
 print("Applied Darwin-compatible GL4ES ClientStatei wrappers")
 PY
 
-cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
+# GL4ES is compiled with hidden visibility. These lifecycle functions are looked up
+# by dlsym() from the launcher bridge, so explicitly export them on Darwin.
+python3 - "$SOURCE_DIR/src/gl/init.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text(encoding="utf-8")
+replacements = {
+    "void initialize_gl4es() {":
+        "__attribute__((visibility(\"default\"))) void initialize_gl4es() {",
+    "void close_gl4es() {":
+        "__attribute__((visibility(\"default\"))) void close_gl4es() {",
+}
+for old, new in replacements.items():
+    count = source.count(old)
+    if count != 1:
+        raise SystemExit(f"Expected exactly one GL4ES lifecycle definition in {path}, found {count}: {old}")
+    source = source.replace(old, new)
+
+for symbol in ("initialize_gl4es", "close_gl4es"):
+    needle = f'__attribute__((visibility("default"))) void {symbol}() {{'
+    if needle not in source:
+        raise SystemExit(f"GL4ES lifecycle export annotation missing: {symbol}")
+path.write_text(source, encoding="utf-8")
+print("Marked GL4ES lifecycle functions as exported for dlsym")
+PY
+
+cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \\
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_SYSTEM_PROCESSOR=arm64 \
