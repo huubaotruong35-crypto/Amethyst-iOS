@@ -17,6 +17,7 @@
 - (NSArray<NSDictionary *> *)displayedEntries;
 - (BOOL)isEditableTextFilePath:(NSString *)path;
 - (void)openTextEditorAtPath:(NSString *)path;
+- (void)promptForNewTextFile;
 - (void)extractZipEntry:(NSDictionary *)entry;
 - (void)compressEntry:(NSDictionary *)entry;
 - (BOOL)isSafeArchiveEntryPath:(NSString *)path;
@@ -154,7 +155,7 @@
     NSString *query = self.fileSearchController.searchBar.text ?: @"";
     NSString *emptyMessage = query.length > 0
         ? @"No matching files or folders were found."
-        : @"This folder is empty. Use + to create a folder or import files.";
+        : @"This folder is empty. Use + to create a text file or folder, or import items from Files.";
     label.text = message ?: emptyMessage;
     label.textColor = UIColor.secondaryLabelColor;
     label.font = [UIFont systemFontOfSize:15.0];
@@ -245,10 +246,13 @@
 
 - (void)showAddMenu:(id)sender {
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Manage files" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [menu addAction:[UIAlertAction actionWithTitle:@"New text file" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self promptForNewTextFile];
+    }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"New folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [self promptForNewFolder];
     }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"Import files or folders" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [menu addAction:[UIAlertAction actionWithTitle:@"Import from Files" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [self importItems];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"Refresh" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -264,6 +268,58 @@
     if ([name isEqualToString:@"."] || [name isEqualToString:@".."]) return NO;
     NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"/\\:"];
     return [name rangeOfCharacterFromSet:invalid].location == NSNotFound;
+}
+
+- (void)promptForNewTextFile {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"New text file"
+        message:@"Create a blank text file in this installation. It will open in the built-in editor."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Example: options.txt or config.json";
+        field.text = @"New Text File.txt";
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.spellCheckingType = UITextSpellCheckingTypeNo;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Create and edit"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        NSString *name = [alert.textFields.firstObject.text
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (name.pathExtension.length == 0) {
+            name = [name stringByAppendingPathExtension:@"txt"];
+        }
+        if (![self isValidEntryName:name]) {
+            [self showMessage:@"Invalid file name"
+                      message:@"File names must be 1-120 characters and cannot contain path separators."];
+            return;
+        }
+
+        NSString *path = [self.currentDirectory stringByAppendingPathComponent:name];
+        if (![self isEditableTextFilePath:path]) {
+            [self showMessage:@"Unsupported text extension"
+                      message:@"Use a text extension such as .txt, .json, .properties, .cfg, .toml, .ini, .xml, .yml, .md, or .log."];
+            return;
+        }
+        if (![self isSafeManagedPath:path] || [NSFileManager.defaultManager fileExistsAtPath:path]) {
+            [self showMessage:@"Cannot create file"
+                      message:@"The path is outside this installation or a file with that name already exists."];
+            return;
+        }
+
+        if (![NSFileManager.defaultManager createFileAtPath:path contents:[NSData data] attributes:nil]) {
+            [self showMessage:@"Create failed" message:@"iOS could not create the new text file in this folder."];
+            return;
+        }
+
+        [self reloadDirectory];
+        [self openTextEditorAtPath:path];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)promptForNewFolder {
