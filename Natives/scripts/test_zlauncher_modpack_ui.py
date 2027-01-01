@@ -18,6 +18,7 @@ checks = {
     "keeps the Zalith-like sidebar by pushing into the existing detail navigation": "pushViewController:browser" in Path(__file__).resolve().parents[1].joinpath("LauncherContentLibraryViewController.m").read_text(encoding="utf-8"),
     "prevents automatic retry loops after a failed next page": "paginationFailed" in source and "retryPagination" in source and "!self.paginationFailed" in source,
     "returns to the library pane before handing off the installer": "popToViewController:destination" in source and "transitionCoordinator" in source,
+    "isolates details loading from catalog searches and ignores a dismissed request": "isLoadingDetails" in source and "detailsGeneration" in source,
 }
 failed = [name for name, passed in checks.items() if not passed]
 for name, passed in checks.items():

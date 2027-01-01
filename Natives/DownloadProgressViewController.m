@@ -1,6 +1,7 @@
 #import <objc/runtime.h>
 #import "DownloadProgressViewController.h"
 #import "ZLauncherTheme.h"
+#include <math.h>
 
 static void *CellProgressObserverContext = &CellProgressObserverContext;
 static void *TotalProgressObserverContext = &TotalProgressObserverContext;
@@ -12,8 +13,6 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 @implementation ZLDownloadProgressRingView {
     CAShapeLayer *_trackLayer;
     CAShapeLayer *_progressLayer;
-    double _fractionCompleted;
-    BOOL _finished;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -53,13 +52,12 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 }
 
 - (void)setFractionCompleted:(double)fraction finished:(BOOL)finished {
-    _fractionCompleted = MIN(1.0, MAX(0.0, fraction));
-    _finished = finished;
-    _progressLayer.strokeEnd = _fractionCompleted;
+    double clampedFraction = MIN(1.0, MAX(0.0, fraction));
+    _progressLayer.strokeEnd = clampedFraction;
     _progressLayer.strokeColor = (finished ? UIColor.systemGreenColor : ZLThemePrimaryColor()).CGColor;
     self.accessibilityLabel = finished
         ? @"Download complete"
-        : [NSString stringWithFormat:@"Download %.0f percent complete", _fractionCompleted * 100.0];
+        : [NSString stringWithFormat:@"Download %.0f percent complete", clampedFraction * 100.0];
 }
 
 @end

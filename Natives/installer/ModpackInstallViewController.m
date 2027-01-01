@@ -341,6 +341,8 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 @property(nonatomic, copy) NSString *errorMessage;
 @property(nonatomic) NSUInteger searchGeneration;
 @property(nonatomic) BOOL isLoading;
+@property(nonatomic) BOOL isLoadingDetails;
+@property(nonatomic) NSUInteger detailsGeneration;
 @property(nonatomic) BOOL reachedLastPage;
 @property(nonatomic) BOOL paginationFailed;
 @end
@@ -500,6 +502,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 }
 
 - (void)loadSearchResultsWithPrevList:(BOOL)previousPage {
+    if (self.isLoadingDetails) return;
     if (previousPage && (self.isLoading || self.reachedLastPage)) return;
     self.isLoading = YES;
     NSUInteger generation = ++self.searchGeneration;
@@ -524,7 +527,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self.searchGeneration) return;
             self.isLoading = NO;
-            self.tableView.allowsSelection = YES;
+            self.tableView.allowsSelection = !self.isLoadingDetails;
             if (loaded != nil) {
                 self.list = loaded;
                 self.reachedLastPage = reachedLastPage;
@@ -700,8 +703,12 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 - (void)actionClose {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(runDebouncedSearch) object:nil];
     if (self.navigationController.presentingViewController != nil) {
-        [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+        self.detailsGeneration += 1;
+    self.isLoadingDetails = NO;
+    [self.navigationController dismissViewControllerAnimated:YES completion:nil];
     } else {
+        self.detailsGeneration += 1;
+        self.isLoadingDetails = NO;
         [self.navigationController popViewControllerAnimated:YES];
     }
 }
@@ -730,21 +737,33 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.row >= self.list.count || self.isLoading) return;
+    if (indexPath.row >= self.list.count || self.isLoading || self.isLoadingDetails) return;
 
     NSMutableDictionary *selectedProject = [self.list[indexPath.row] mutableCopy];
     ZLModpackCardCell *cell = (ZLModpackCardCell *)[tableView cellForRowAtIndexPath:indexPath];
     UIImage *selectedImage = [cell isKindOfClass:ZLModpackCardCell.class] ? cell.projectIconView.image : nil;
-    self.isLoading = YES;
+    self.isLoadingDetails = YES;
+    NSUInteger detailsGeneration = ++self.detailsGeneration;
     self.tableView.allowsSelection = NO;
+    self.searchController.searchBar.userInteractionEnabled = NO;
+    self.versionFilterButton.enabled = NO;
+    self.loaderFilterButton.enabled = NO;
+    self.sortFilterButton.enabled = NO;
+    self.navigationItem.rightBarButtonItem.enabled = NO;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         ModrinthAPI *api = [ModrinthAPI new];
         [api loadDetailsOfMod:selectedProject];
         NSError *requestError = api.lastError;
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.isLoading = NO;
-            self.tableView.allowsSelection = YES;
+            if (detailsGeneration != self.detailsGeneration) return;
+            self.isLoadingDetails = NO;
+            self.tableView.allowsSelection = !self.isLoading;
+            self.searchController.searchBar.userInteractionEnabled = YES;
+            self.versionFilterButton.enabled = YES;
+            self.loaderFilterButton.enabled = YES;
+            self.sortFilterButton.enabled = YES;
+            self.navigationItem.rightBarButtonItem.enabled = YES;
             if (![selectedProject[@"versionDetailsLoaded"] boolValue]) {
                 [self presentLoadError:requestError];
                 return;
