@@ -22,12 +22,28 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - name: Checkout repository and submodules
+      - name: Checkout repository source
         uses: actions/checkout@v4
         with:
-          submodules: recursive
-          # The Makefile only reads the checked-out HEAD commit; full history is unnecessary.
+          # Initialize only the submodules required by the iOS build; MobileGlues' optional Perfetto module is not used.
+          submodules: false
           fetch-depth: 1
+
+      - name: Initialize required native dependencies
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 --jobs 4 -- \
+            Natives/external/DBNumberedSlider \
+            Natives/external/fishhook \
+            Natives/external/AFNetworking \
+            Natives/external/MobileGlues
+          git -C Natives/external/MobileGlues submodule update --init --depth 1 --jobs 4 -- \
+            MobileGlues-cpp/3rdparty/xxhash \
+            MobileGlues-cpp/3rdparty/glslang \
+            MobileGlues-cpp/3rdparty/SPIRV-Cross \
+            MobileGlues-cpp/include/ska
+          git submodule status
+          git -C Natives/external/MobileGlues submodule status
 
       - name: Set up JDK 8
         uses: actions/setup-java@v4
