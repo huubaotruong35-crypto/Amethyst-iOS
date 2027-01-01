@@ -121,7 +121,7 @@ load_file = function_body(control_layout_source, "- (BOOL)loadControlFile:(NSStr
 assert load_file.index("parseJSONFromFile") < load_file.index("convertLayoutIfNecessary") 
 assert load_file.index("convertLayoutIfNecessary") < load_file.index("[self removeAllButtons]")
 assert "BOOL" in control_layout_source[control_layout_source.index("- (BOOL)loadControlFile:"):control_layout_source.index("- (void)removeAllButtons")]
-assert "if ([self loadControlFile:name])" in controller_source
+assert 'if ([self loadControlFile:fileName])' in controller_source
 assert "if (![self.ctrlView loadControlFile:file]) return NO;" in controller_source
 assert "if (![self loadControlFile:fileName]) return;" in controller_source
 assert "- (BOOL)loadControlFile:(NSString *)file;" in controller_source
