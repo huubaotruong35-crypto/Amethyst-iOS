@@ -121,6 +121,14 @@ assert default_visibility + " void close_gl4es() {" in build
 assert "Expected exactly one GL4ES lifecycle definition" in build
 assert "Marked GL4ES lifecycle functions as exported for dlsym" in build
 
+# GL4ES 1.1.7's Apple fallback aliases must opt out of hidden visibility.
+assert '"$SOURCE_DIR/src/gl/attributes.h"' in build
+assert 'Expected exactly one GL4ES Apple EXPORT definition' in build
+assert 'Expected exactly one GL4ES Apple AliasExport fallback block' in build
+assert '#define EXPORT __attribute__((visibility("default")))' in build
+assert '#define AliasExport(RET,NAME,X,DEF)       EXPORT RET NAME##X DEF' in build
+assert 'Applied iOS default-visibility to GL4ES API aliases' in build
+
 # Apple Clang does not support these GCC alias declarations. Verify the build
 # script replaces exactly those APIs with forwarding functions.
 assert '"$SOURCE_DIR/src/gl/directstate.c"' in build

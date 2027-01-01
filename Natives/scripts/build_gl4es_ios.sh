@@ -66,6 +66,65 @@ path.write_text(source, encoding="utf-8")
 print("Applied Darwin-compatible GL4ES ClientStatei wrappers")
 PY
 
+# GL4ES excludes Apple from its normal AliasExport visibility branch. With
+# -fvisibility=hidden that leaves glGetString and the other GL entry points
+# absent from the dylib's export table. Export the public API on iOS explicitly.
+python3 - "$SOURCE_DIR/src/gl/attributes.h" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text(encoding="utf-8")
+marker = "/* ZLAUNCHER_IOS_DEFAULT_VISIBILITY */"
+if marker in source:
+    print("GL4ES iOS public API visibility patch already applied.")
+    raise SystemExit(0)
+
+old_export = """ #if defined(__EMSCRIPTEN__) || defined(__APPLE__)
+   #define EXPORT
+"""
+new_export = """ /* ZLAUNCHER_IOS_DEFAULT_VISIBILITY */
+ #if defined(__EMSCRIPTEN__)
+   #define EXPORT
+ #elif defined(__APPLE__)
+   #define EXPORT __attribute__((visibility("default")))
+"""
+if source.count(old_export) != 1:
+    raise SystemExit(f"Expected exactly one GL4ES Apple EXPORT definition in {path}")
+source = source.replace(old_export, new_export, 1)
+
+old_aliases = """  #define AliasExport(RET,NAME,X,DEF)       RET NAME##X DEF
+  #define AliasExport_A(RET,NAME,X,DEF,INM) AliasExport(RET,NAME,X,DEF)
+  #define AliasExport_D(RET,NAME,X,DEF)     AliasExport(RET,NAME,X,DEF)
+  #define AliasExport_D_1(RET,NAME,X,DEF)   AliasExport(RET,NAME,X,DEF)
+  #define AliasExport_M(RET,NAME,X,DEF,SUF) AliasExport(RET,NAME,X,DEF)
+  #define AliasExport_V(RET,NAME)           AliasExport(RET,NAME,,(void))
+  #define NonAliasExportDecl(RET,NAME,DEF)  RET NAME DEF
+"""
+new_aliases = """  #define AliasExport(RET,NAME,X,DEF)       EXPORT RET NAME##X DEF
+  #define AliasExport_A(RET,NAME,X,DEF,INM) AliasExport(RET,NAME,X,DEF)
+  #define AliasExport_D(RET,NAME,X,DEF)     AliasExport(RET,NAME,X,DEF)
+  #define AliasExport_D_1(RET,NAME,X,DEF)   AliasExport(RET,NAME,X,DEF)
+  #define AliasExport_M(RET,NAME,X,DEF,SUF) AliasExport(RET,NAME,X,DEF)
+  #define AliasExport_V(RET,NAME)           AliasExport(RET,NAME,,(void))
+  #define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF
+"""
+if source.count(old_aliases) != 1:
+    raise SystemExit(f"Expected exactly one GL4ES Apple AliasExport fallback block in {path}")
+source = source.replace(old_aliases, new_aliases, 1)
+
+for required in (
+    "/* ZLAUNCHER_IOS_DEFAULT_VISIBILITY */",
+    '#define EXPORT __attribute__((visibility("default")))',
+    "#define AliasExport(RET,NAME,X,DEF)       EXPORT RET NAME##X DEF",
+    "#define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF",
+):
+    if required not in source:
+        raise SystemExit(f"GL4ES iOS public API export patch incomplete: {required}")
+path.write_text(source, encoding="utf-8")
+print("Applied iOS default-visibility to GL4ES API aliases")
+PY
+
 # GL4ES is compiled with hidden visibility. These lifecycle functions are looked up
 # by dlsym() from the launcher bridge, so explicitly export them on Darwin.
 python3 - "$SOURCE_DIR/src/gl/init.c" <<'PY'
