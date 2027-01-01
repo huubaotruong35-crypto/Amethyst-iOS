@@ -294,7 +294,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 @{
                     @"title": @"MobileGlues ANGLE backend",
                     @"type": @"info",
-                    @"detail": @"The internal ANGLE loader is excluded from this iOS MobileGlues build. Use the separate ANGLE renderer in the picker; the iOS ANGLE path requires Minecraft 1.17 or newer."
+                    @"detail": @"MobileGlues' internal ANGLE loader is disabled in this Apple build. Do not force enableAngle here. To test ANGLE, choose the separate Z Launcher ANGLE renderer; it requires Minecraft 1.17 or newer."
                 },
                 @{
                     @"title": @"ANGLE depth-clear workaround",
@@ -305,11 +305,11 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         },
         @{
             @"title": @"OpenGL",
-            @"footer": @"A reported OpenGL version is a compatibility override only. It cannot add GPU capabilities. On this iOS build, value 0 uses MobileGlues' compiled default (OpenGL 4.0), not the device's highest supported version.",
+            @"footer": @"iOS compatibility default: report OpenGL 3.3, disable Direct State Access, and prefer the unrolled MultiDraw fallback on GLES 3.0. The reported version does not create GPU features. Automatic (0) uses MobileGlues' compiled OpenGL 4.0 default; choose a higher level only for a mod that requires it.",
             @"rows": @[
                 @{
                     @"key": @"customGLVersion", @"title": @"Reported OpenGL version", @"type": @"choice",
-                    @"default": @0,
+                    @"default": @33,
                     @"choices": @[
                         @{@"title": @"Automatic", @"value": @0},
                         @{@"title": @"OpenGL 3.2", @"value": @32},
@@ -325,13 +325,13 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 },
                 @{
                     @"key": @"enableExtDirectStateAccess", @"title": @"Direct State Access extension", @"type": @"switch",
-                    @"default": @YES
+                    @"default": @NO
                 }
             ]
         },
         @{
             @"title": @"Performance",
-            @"footer": @"MultiDraw is configured as an ordered preference list. MobileGlues filters out strategies that are unavailable for the current GL entry point or GPU, then falls back through the remaining order. Per-entry overrides are optional; leave them inherited unless a specific game or mod needs a workaround.",
+            @"footer": @"The safe iOS default puts unrolled draws first for list-based MultiDraw calls, avoiding a dependency on GL_EXT_multi_draw_indirect on GLES 3.0. MobileGlues still capability-filters each path. Explicit per-entry or global orders remain respected, so you can test faster strategies on a driver that actually exposes them.",
             @"rows": @[
                 @{
                     @"key": @"maxGlslCacheSize", @"title": @"Shader cache limit", @"type": @"slider",
@@ -339,7 +339,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 },
                 @{
                     @"key": @"multidrawOrder", @"title": @"Global MultiDraw priority", @"type": @"orderedChoice",
-                    @"defaultOrder": @[@"native", @"multiindirect", @"multibasevertex", @"multiarrays", @"indirect", @"basevertex", @"unroll", @"compute"],
+                    @"defaultOrder": @[@"unroll", @"native", @"multiarrays", @"multiindirect", @"multibasevertex", @"indirect", @"basevertex", @"compute"],
                     @"choices": @[
                         @{@ "title": @"Native / upstream automatic", @"value": @"native", @"detail": @"Use MobileGlues' native strategy for each GL entry point."},
                         @{@ "title": @"MultiDrawIndirect", @"value": @"multiindirect"},
@@ -353,7 +353,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 },
                 @{
                     @"key": @"multidrawOrderArrays", @"title": @"glMultiDrawArrays priority", @"type": @"orderedChoice",
-                    @"defaultOrder": @[@"multiarrays", @"multiindirect", @"unroll"],
+                    @"defaultOrder": @[@"unroll", @"multiarrays", @"multiindirect"],
                     @"inheritFrom": @"multidrawOrder", @"nativeValue": @"multiarrays",
                     @"choices": @[
                         @{@ "title": @"MultiDrawArrays", @"value": @"multiarrays"},
@@ -363,7 +363,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 },
                 @{
                     @"key": @"multidrawOrderElements", @"title": @"glMultiDrawElements priority", @"type": @"orderedChoice",
-                    @"defaultOrder": @[@"multiarrays", @"multiindirect", @"multibasevertex", @"indirect", @"unroll"],
+                    @"defaultOrder": @[@"unroll", @"multiarrays", @"multibasevertex", @"indirect", @"multiindirect"],
                     @"inheritFrom": @"multidrawOrder", @"nativeValue": @"multiarrays",
                     @"choices": @[
                         @{@ "title": @"MultiDrawElements", @"value": @"multiarrays"},
@@ -375,7 +375,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 },
                 @{
                     @"key": @"multidrawOrderElementsBaseVertex", @"title": @"glMultiDrawElementsBaseVertex priority", @"type": @"orderedChoice",
-                    @"defaultOrder": @[@"multibasevertex", @"multiindirect", @"indirect", @"basevertex", @"unroll", @"compute"],
+                    @"defaultOrder": @[@"unroll", @"basevertex", @"multibasevertex", @"indirect", @"multiindirect", @"compute"],
                     @"inheritFrom": @"multidrawOrder", @"nativeValue": @"multibasevertex",
                     @"choices": @[
                         @{@ "title": @"MultiBaseVertex", @"value": @"multibasevertex"},

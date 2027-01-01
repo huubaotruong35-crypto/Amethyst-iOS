@@ -26,9 +26,14 @@ fixture = r"""
     global_settings.hide_mg_env_level = HideMGEnvLevel::Disabled;
 
 #else
+    parse_multidraw_orders();
+}
 const char* const k_md_default_global_order[] = {
     "native", "multiindirect", "multibasevertex", "multiarrays", "indirect", "basevertex", "unroll", "compute",
 };
+static void parse_multidraw_orders() {
+    const std::string raw_global = md_config_string("multidrawOrder");
+}
 """
 
 with tempfile.TemporaryDirectory(prefix="zlauncher-mobileglues-") as temp:

@@ -1,28 +1,18 @@
 #!/usr/bin/env python3
 """Apply the Z Launcher iOS settings bridge to the pinned MobileGlues 2.0.1 source.
 
-The upstream Android path already reads MG_DIR_PATH/config.json. The Apple path
-uses compile-time defaults, so this guarded patch reads only settings that exist
-in the pinned 2.0.1 source. MultiDraw order parsing is upstream-owned and runs
-after this block, so global and per-entry-point order keys work without a fork.
+MobileGlues v2.0.1.1 has the same renderer as v2.0.1; the hotfix only updates
+its companion plugin UI. Apple builds use compile-time defaults and skip the
+Android config reader. This guarded patch reads MG_DIR_PATH/config.json and
+supplies iOS-safe defaults only when a setting is absent.
 """
 from pathlib import Path
 import sys
 
-if len(sys.argv) != 2:
-    raise SystemExit("usage: patch_mobileglues_ios_config.py <settings.cpp>")
+APPLE_MARKER = "// ZLAUNCHER_IOS_CONFIG_V2_0_1"
+MULTIDRAW_MARKER = "// ZLAUNCHER_IOS_ES30_SAFE_MULTIDRAW_DEFAULT"
 
-target = Path(sys.argv[1])
-if not target.is_file():
-    raise SystemExit(f"MobileGlues settings source not found: {target}")
-
-source = target.read_text(encoding="utf-8")
-marker = "// ZLAUNCHER_IOS_CONFIG_V2_0_1"
-if marker in source:
-    print("MobileGlues 2.0.1 iOS config reader already applied.")
-    raise SystemExit(0)
-
-old = """#if defined(__APPLE__)
+OLD_APPLE_BLOCK = """#if defined(__APPLE__)
     global_settings.angle = AngleMode::Disabled;
     global_settings.angle_config = AngleConfig::DisableIfPossible;
     global_settings.angle_supported = false;
@@ -38,7 +28,7 @@ old = """#if defined(__APPLE__)
 #else
 """
 
-new = """#if defined(__APPLE__)
+NEW_APPLE_BLOCK = """#if defined(__APPLE__)
     // ZLAUNCHER_IOS_CONFIG_V2_0_1
     // MG_DIR_PATH/config.json is loaded by init_config() before proc_init().
     // MobileGlues' internal ANGLE loader is excluded on Apple in gles/loader.cpp;
@@ -63,22 +53,26 @@ new = """#if defined(__APPLE__)
     global_settings.ext_timer_query = success && config_get_int("enableExtTimerQuery") > 0;
 
     const int directStateAccess = success ? config_get_int("enableExtDirectStateAccess") : -1;
-    global_settings.ext_direct_state_access = directStateAccess < 0 ? true : directStateAccess > 0;
+    // Explicit user choice wins; only missing values receive the safer iOS default.
+    global_settings.ext_direct_state_access = directStateAccess < 0 ? false : directStateAccess > 0;
 
     int cacheSizeMiB = success ? config_get_int("maxGlslCacheSize") : -1;
     if (cacheSizeMiB < 0) cacheSizeMiB = 30;
     if (cacheSizeMiB > 8192) cacheSizeMiB = 8192;
     global_settings.max_glsl_cache_size = static_cast<size_t>(cacheSizeMiB) * 1024u * 1024u;
 
-    // Internal ANGLE is unavailable in this Apple build, so its depth-clear
-    // workaround is deliberately held at the neutral value.
+    // Internal ANGLE is unavailable in this Apple build; use the separate
+    // Z Launcher ANGLE renderer when a profile specifically needs that backend.
     global_settings.angle_depth_clear_fix_mode = AngleDepthClearFixMode::Disabled;
 
-    int customGLVersionInt = success ? config_get_int("customGLVersion") : 0;
+    // Missing values use OpenGL 3.3 compatibility. Explicit 0 still means
+    // "Automatic" and preserves MobileGlues' compiled OpenGL 4.0 default.
+    int customGLVersionInt = success ? config_get_int("customGLVersion") : -1;
+    if (customGLVersionInt < 0) customGLVersionInt = 33;
     const bool validCustomVersion =
         customGLVersionInt == 0 || customGLVersionInt == 32 || customGLVersionInt == 33 ||
         (customGLVersionInt >= 40 && customGLVersionInt <= 46);
-    if (!validCustomVersion) customGLVersionInt = 0;
+    if (!validCustomVersion) customGLVersionInt = 33;
     if (customGLVersionInt == 0) {
         global_settings.custom_gl_version = Version();
     } else {
@@ -95,11 +89,70 @@ new = """#if defined(__APPLE__)
 #else
 """
 
-if old not in source:
-    raise SystemExit(
-        "MobileGlues settings.cpp does not match the expected 2.0.1 Apple defaults. "
-        "Refusing to patch an unknown source revision."
-    )
+OLD_MULTIDRAW_ORDER = """const char* const k_md_default_global_order[] = {
+    "native", "multiindirect", "multibasevertex", "multiarrays", "indirect", "basevertex", "unroll", "compute",
+};"""
 
-target.write_text(source.replace(old, new, 1), encoding="utf-8")
-print("Applied verified Z Launcher iOS config reader for MobileGlues 2.0.1.")
+NEW_MULTIDRAW_ORDER = """const char* const k_md_default_global_order[] = {
+    // ZLAUNCHER_IOS_ES30_SAFE_MULTIDRAW_DEFAULT
+    // Put the always-available unrolled implementation first for list-based APIs.
+    // Upstream capability filtering still permits a faster backend if configured.
+    "unroll", "native", "multiarrays", "multiindirect", "multibasevertex", "indirect", "basevertex", "compute",
+};"""
+
+
+def patch_source(source: str) -> str:
+    if APPLE_MARKER not in source:
+        if OLD_APPLE_BLOCK not in source:
+            raise ValueError(
+                "MobileGlues settings.cpp does not match the expected 2.0.1 Apple defaults. "
+                "Refusing to patch an unknown source revision."
+            )
+        source = source.replace(OLD_APPLE_BLOCK, NEW_APPLE_BLOCK, 1)
+    else:
+        required = (
+            "directStateAccess < 0 ? false : directStateAccess > 0",
+            'success ? config_get_int("customGLVersion") : -1',
+            "if (customGLVersionInt < 0) customGLVersionInt = 33;",
+        )
+        if any(token not in source for token in required):
+            raise ValueError("Existing Z Launcher MobileGlues Apple patch is incomplete or has unexpected defaults.")
+
+    if MULTIDRAW_MARKER not in source:
+        if OLD_MULTIDRAW_ORDER not in source:
+            raise ValueError(
+                "MobileGlues MultiDraw default order does not match the pinned 2.0.1 source. "
+                "Refusing to patch an unknown source revision."
+            )
+        source = source.replace(OLD_MULTIDRAW_ORDER, NEW_MULTIDRAW_ORDER, 1)
+    elif '"unroll", "native", "multiarrays", "multiindirect"' not in source:
+        raise ValueError("Existing Z Launcher MobileGlues MultiDraw patch is incomplete.")
+
+    return source
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: patch_mobileglues_ios_config.py <settings.cpp>")
+
+    target = Path(sys.argv[1])
+    if not target.is_file():
+        raise SystemExit(f"MobileGlues settings source not found: {target}")
+
+    source = target.read_text(encoding="utf-8")
+    try:
+        patched = patch_source(source)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+
+    if patched == source:
+        print("MobileGlues 2.0.1 iOS safe config and MultiDraw defaults already applied.")
+        return 0
+
+    target.write_text(patched, encoding="utf-8")
+    print("Applied Z Launcher iOS config bridge and GLES 3.0-safe MultiDraw defaults.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

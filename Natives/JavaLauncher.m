@@ -744,6 +744,12 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
                            mobileGluesPathError.localizedDescription ?: @"Could not prepare MobileGlues settings.");
                 return 1;
             }
+            // MG_MULTIDRAW_MODE belongs to the pre-2.0 renderer UI. MobileGlues
+            // 2.x ignores it and reads per-profile MultiDraw orders from config.json.
+            if (getenv("MG_MULTIDRAW_MODE") != NULL) {
+                unsetenv("MG_MULTIDRAW_MODE");
+                NSLog(@"[Graphics] Ignoring legacy MG_MULTIDRAW_MODE; MobileGlues 2.x uses config.json MultiDraw order settings.");
+            }
             setenv("MG_DIR_PATH", mobileGluesDirectory.UTF8String, 1);
         } else {
             unsetenv("MG_DIR_PATH");
