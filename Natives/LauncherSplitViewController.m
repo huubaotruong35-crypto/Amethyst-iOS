@@ -4,6 +4,7 @@
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
 
 extern NSMutableDictionary *prefDict;
 
@@ -23,7 +24,7 @@ extern NSMutableDictionary *prefDict;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.view.backgroundColor = ZLThemeBackgroundColor();
     if ([getPrefObject(@"control.control_safe_area") length] == 0) {
         setPrefObject(@"control.control_safe_area", NSStringFromUIEdgeInsets(getDefaultSafeArea()));
     }
@@ -35,9 +36,14 @@ extern NSMutableDictionary *prefDict;
     detailVc.toolbarHidden = NO;
 
     self.viewControllers = @[masterVc, detailVc];
+    self.minimumPrimaryColumnWidth = 208.0;
+    self.maximumPrimaryColumnWidth = 264.0;
+    self.preferredPrimaryColumnWidthFraction = 0.27;
+    self.preferredDisplayMode = UISplitViewControllerDisplayModeOneBesideSecondary;
     [self changeDisplayModeForSize:self.view.frame.size];
-    
-    self.maximumPrimaryColumnWidth = self.view.bounds.size.width * 0.95;
+
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applyZLauncherTheme) name:ZLauncherThemeDidChangeNotification object:nil];
+    [self applyZLauncherTheme];
 }
 
 - (void)splitViewController:(UISplitViewController *)svc willChangeToDisplayMode:(UISplitViewControllerDisplayMode)displayMode {
@@ -52,6 +58,15 @@ extern NSMutableDictionary *prefDict;
 {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
     [self changeDisplayModeForSize:size];
+}
+
+- (void)applyZLauncherTheme {
+    ZLApplyThemeToWindow(self.view.window);
+    self.view.backgroundColor = ZLThemeBackgroundColor();
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:ZLauncherThemeDidChangeNotification object:nil];
 }
 
 - (void)changeDisplayModeForSize:(CGSize)size {

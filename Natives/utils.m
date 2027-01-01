@@ -8,6 +8,7 @@
 #include <dirent.h>
 
 #include "utils.h"
+#import "LauncherPreferences.h"
 
 CFTypeRef SecTaskCopyValueForEntitlement(void* task, NSString* entitlement, CFErrorRef  _Nullable *error);
 void* SecTaskCreateFromSelf(CFAllocatorRef allocator);
@@ -116,18 +117,49 @@ NSError* saveJSONToFile(NSDictionary *dict, NSString *path) {
 }
 
 NSString* localize(NSString* key, NSString* comment) {
-    NSString *value = NSLocalizedString(key, nil);
-    if (![NSLocale.preferredLanguages[0] isEqualToString:@"en"] && [value isEqualToString:key]) {
-        NSString* path = [NSBundle.mainBundle pathForResource:@"en" ofType:@"lproj"];
-        NSBundle* languageBundle = [NSBundle bundleWithPath:path];
-        value = [languageBundle localizedStringForKey:key value:nil table:nil];
+    if (key.length == 0) return key ?: @"";
 
-        if ([value isEqualToString:key]) {
-            value = [[NSBundle bundleWithIdentifier:@"com.apple.UIKit"] localizedStringForKey:key value:nil table:nil];
+    NSString *requestedLanguage = [getPrefObject(@"general.language") isKindOfClass:NSString.class]
+        ? getPrefObject(@"general.language") : @"system";
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+
+    if (![requestedLanguage isEqualToString:@"system"] && requestedLanguage.length > 0) {
+        [candidates addObject:requestedLanguage];
+        NSString *baseLanguage = [[requestedLanguage componentsSeparatedByString:@"-"] firstObject];
+        if (baseLanguage.length > 0 && ![candidates containsObject:baseLanguage]) {
+            [candidates addObject:baseLanguage];
+        }
+    } else {
+        NSString *preferredLanguage = NSLocale.preferredLanguages.firstObject;
+        if (preferredLanguage.length > 0) {
+            [candidates addObject:preferredLanguage];
+            NSString *baseLanguage = [[preferredLanguage componentsSeparatedByString:@"-"] firstObject];
+            if (baseLanguage.length > 0 && ![candidates containsObject:baseLanguage]) {
+                [candidates addObject:baseLanguage];
+            }
         }
     }
 
-    return value;
+    for (NSString *candidate in candidates) {
+        NSString *path = [NSBundle.mainBundle pathForResource:candidate ofType:@"lproj"];
+        if (path.length == 0) continue;
+        NSBundle *languageBundle = [NSBundle bundleWithPath:path];
+        NSString *value = [languageBundle localizedStringForKey:key value:nil table:nil];
+        if (value.length > 0 && ![value isEqualToString:key]) return value;
+    }
+
+    NSString *systemValue = NSLocalizedString(key, nil);
+    if (systemValue.length > 0 && ![systemValue isEqualToString:key]) return systemValue;
+
+    NSString *englishPath = [NSBundle.mainBundle pathForResource:@"en" ofType:@"lproj"];
+    if (englishPath.length > 0) {
+        NSBundle *englishBundle = [NSBundle bundleWithPath:englishPath];
+        NSString *englishValue = [englishBundle localizedStringForKey:key value:nil table:nil];
+        if (englishValue.length > 0 && ![englishValue isEqualToString:key]) return englishValue;
+    }
+
+    NSString *systemFallback = [[NSBundle bundleWithIdentifier:@"com.apple.UIKit"] localizedStringForKey:key value:nil table:nil];
+    return systemFallback ?: key;
 }
 
 void customNSLog(const char *file, int lineNumber, const char *functionName, NSString *format, ...)

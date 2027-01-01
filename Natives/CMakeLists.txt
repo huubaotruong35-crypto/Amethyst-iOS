@@ -159,6 +159,7 @@ add_executable(AngelAuraAmethyst
   LauncherServerManagerViewController.m
   ZLauncherServerStatusPinger.m
   ZLauncherGameDataUtils.m
+  ZLauncherTheme.m
   LauncherPreferences.m
   LauncherPreferencesViewController.m
   LauncherRendererSettingsViewController.m
