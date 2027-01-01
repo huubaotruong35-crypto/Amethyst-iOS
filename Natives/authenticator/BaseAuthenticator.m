@@ -55,21 +55,58 @@ static BaseAuthenticator *current = nil;
 }
 
 - (BOOL)saveChanges {
-    NSError *error;
-
+    NSError *error = nil;
     [self.authData removeObjectForKey:@"input"];
 
-    NSString *newPath = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), self.authData[@"username"]];
-    if (self.authData[@"oldusername"] != nil && ![self.authData[@"username"] isEqualToString:self.authData[@"oldusername"]]) {
-        NSString *oldPath = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), self.authData[@"oldusername"]];
-        [NSFileManager.defaultManager moveItemAtPath:oldPath toPath:newPath error:&error];
-        // handle error?
+    NSString *username = self.authData[@"username"];
+    NSString *oldUsername = self.authData[@"oldusername"];
+    if (![username isKindOfClass:NSString.class] || username.length == 0 ||
+        [username containsString:@"/"] || [username containsString:@"\\"] ||
+        [username containsString:@":"] || [username rangeOfString:@".."].location != NSNotFound) {
+        showDialog(@"Error while saving file", @"The account filename is invalid.");
+        return NO;
+    }
+
+    NSString *accountsDirectory = [NSString stringWithFormat:@"%s/accounts", getenv("AME_HOME")];
+    NSString *newPath = [accountsDirectory stringByAppendingPathComponent:[username stringByAppendingString:@".json"]];
+    NSString *oldPath = nil;
+    BOOL movedOldFile = NO;
+
+    if ([oldUsername isKindOfClass:NSString.class] && oldUsername.length > 0 &&
+        ![username isEqualToString:oldUsername]) {
+        if ([oldUsername containsString:@"/"] || [oldUsername containsString:@"\\"] ||
+            [oldUsername containsString:@":"] || [oldUsername rangeOfString:@".."].location != NSNotFound) {
+            showDialog(@"Error while saving file", @"The previous account filename is invalid.");
+            return NO;
+        }
+        oldPath = [accountsDirectory stringByAppendingPathComponent:[oldUsername stringByAppendingString:@".json"]];
+        if ([NSFileManager.defaultManager fileExistsAtPath:newPath]) {
+            showDialog(@"Error while saving file", @"Another account already uses the new filename.");
+            return NO;
+        }
+        NSDictionary *oldAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:oldPath error:nil];
+        if ([oldAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+            showDialog(@"Error while saving file", @"The previous account file is a symbolic link and was left untouched.");
+            return NO;
+        }
+        if ([NSFileManager.defaultManager fileExistsAtPath:oldPath]) {
+            if (![NSFileManager.defaultManager moveItemAtPath:oldPath toPath:newPath error:&error]) {
+                showDialog(@"Error while saving file", error.localizedDescription ?: @"Could not rename the previous account file.");
+                return NO;
+            }
+            movedOldFile = YES;
+        }
     }
 
     [self.authData removeObjectForKey:@"oldusername"];
-
     error = saveJSONToFile(self.authData, newPath);
-
+    if (error != nil && movedOldFile) {
+        NSError *rollbackError = nil;
+        [NSFileManager.defaultManager moveItemAtPath:newPath toPath:oldPath error:&rollbackError];
+        if (rollbackError != nil) {
+            NSLog(@"[ZLauncherAccount] Account save failed and rollback failed: %@", rollbackError);
+        }
+    }
     if (error != nil) {
         showDialog(@"Error while saving file", error.localizedDescription);
     }

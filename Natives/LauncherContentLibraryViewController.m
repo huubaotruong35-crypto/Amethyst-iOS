@@ -1,0 +1,2085 @@
+#import <CommonCrypto/CommonDigest.h>
+#import "LauncherContentLibraryViewController.h"
+#import "AFNetworking.h"
+#import "LauncherModrinthProjectViewController.h"
+#import "LauncherMenuViewController.h"
+#import "LauncherNavigationController.h"
+#import "LauncherPreferences.h"
+#import "PLProfiles.h"
+#import "ZLauncherGameDataUtils.h"
+#import "ZLauncherBackgroundDownloadManager.h"
+#import "UIKit+AFNetworking.h"
+#import "utils.h"
+#import "ZLauncherTheme.h"
+#import "installer/ModpackInstallViewController.h"
+#import "installer/modpack/ModrinthAPI.h"
+
+static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) {
+    if (path.length == 0 || root.length == 0) return YES;
+    NSString *rootPath = root.stringByStandardizingPath;
+    NSString *cursor = path.stringByStandardizingPath;
+    while ([cursor isEqualToString:rootPath] ||
+           [cursor hasPrefix:[rootPath stringByAppendingString:@"/"]]) {
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:cursor error:nil];
+        if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) return YES;
+        if ([cursor isEqualToString:rootPath]) return NO;
+        NSString *parent = cursor.stringByDeletingLastPathComponent;
+        if (parent.length == 0 || [parent isEqualToString:cursor]) break;
+        cursor = parent;
+    }
+    return YES;
+}
+
+@interface LauncherContentLibraryViewController ()
+@property(nonatomic, strong) UISearchController *searchController;
+@property(nonatomic, strong) UISegmentedControl *typeSelector;
+@property(nonatomic, strong) UIButton *gameVersionFilterButton;
+@property(nonatomic, strong) UIButton *loaderFilterButton;
+@property(nonatomic, strong) UIButton *sortButton;
+@property(nonatomic, copy) NSString *sortMode;
+@property(nonatomic, copy) NSString *gameVersionFilter;
+@property(nonatomic, copy) NSString *loaderFilter;
+@property(nonatomic, strong) ModrinthAPI *modrinth;
+@property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *results;
+@property(nonatomic, strong) NSURLSessionDownloadTask *activeDownloadTask;
+@property(nonatomic, copy) NSString *activeDownloadIdentifier;
+@property(nonatomic, copy) NSString *pendingInstallIdentifier;
+@property(nonatomic, strong) UIAlertController *downloadAlert;
+@property(nonatomic, strong) UIBarButtonItem *accountButtonItem;
+@property(nonatomic, strong) UIBarButtonItem *installedContentButtonItem;
+@property(nonatomic, strong) UIBarButtonItem *favoritesButtonItem;
+@property(nonatomic, strong) UIView *catalogHeader;
+@property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *favoriteProjects;
+@property(nonatomic) BOOL showingFavorites;
+@property(nonatomic) NSTimeInterval lastFavoriteRefreshTime;
+@property(nonatomic, strong) NSMutableArray<NSDictionary *> *installedEntries;
+@property(nonatomic) BOOL showingInstalledContent;
+@property(nonatomic) NSUInteger searchGeneration;
+@property(nonatomic) BOOL isLoading;
+@property(nonatomic) BOOL isQuickPreparing;
+@property(nonatomic) BOOL cancelledByUser;
+@property(nonatomic, copy) NSString *projectType;
+@property(nonatomic, copy) NSArray<NSDictionary *> *pendingInstallPlan;
+@property(nonatomic, copy) NSString *pendingInstallDirectory;
+@property(nonatomic) NSUInteger pendingInstallPlanIndex;
+@property(nonatomic) BOOL installingDependencyPlan;
+- (NSMutableArray<NSMutableDictionary *> *)loadFavoriteProjects;
+- (void)saveFavoriteProjects;
+- (void)updateCatalogHeaderForCurrentMode;
+- (void)reloadFavoriteProjects;
+- (void)refreshFavoriteProjectMetadataIfNeeded;
+- (void)toggleFavoriteFromCell:(UIButton *)sender;
+- (void)quickDownloadFromCell:(UIButton *)sender;
+- (void)openSortOptions:(id)sender;
+- (BOOL)isModrinthVersion:(NSDictionary *)candidate compatibleWithGameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders;
+- (NSDictionary *)primaryFileForModrinthVersion:(NSDictionary *)version;
+- (BOOL)appendModrinthVersionToInstallPlan:(NSDictionary *)version title:(NSString *)title gameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders targetDirectory:(NSString *)targetDirectory visited:(NSMutableSet<NSString *> *)visited plan:(NSMutableArray<NSDictionary *> *)plan errorMessage:(NSString **)errorMessage;
+- (void)downloadNextInstallPlanItem;
+- (BOOL)persistPendingInstallPlan;
+- (void)clearPendingInstallPlan;
+- (void)restorePendingInstallPlanIfNeeded;
+- (BOOL)persistPendingSingleDownloadState:(NSDictionary *)state;
+- (void)clearPendingSingleDownloadState;
+- (void)restorePendingSingleDownloadIfNeeded;
+- (void)startSingleContentDownload:(NSDictionary *)file project:(NSDictionary *)project targetPath:(NSString *)targetPath gameDirectory:(NSString *)gameDirectory identifier:(NSString *)identifier resuming:(BOOL)resuming;
+@end
+
+@implementation LauncherContentLibraryViewController
+
+- (instancetype)init {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) self.title = localize(@"zlauncher.menu.library", nil);
+    return self;
+}
+
+- (NSString *)imageName {
+    return @"square.grid.2x2";
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+
+    ZLApplyThemeToViewController(self);
+    self.view.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 88.0;
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+
+    UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
+    LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
+    self.navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
+    self.accountButtonItem = [menu drawAccountButton];
+    self.installedContentButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"archivebox"]
+                                                                        style:UIBarButtonItemStylePlain
+                                                                       target:self
+                                                                       action:@selector(toggleInstalledContent:)];
+    self.installedContentButtonItem.accessibilityLabel = @"Installed content";
+    self.favoritesButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"star"]
+                                                                style:UIBarButtonItemStylePlain
+                                                               target:self
+                                                               action:@selector(toggleFavorites:)];
+    self.favoritesButtonItem.accessibilityLabel = @"Favorite projects";
+    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.favoritesButtonItem, self.installedContentButtonItem];
+    self.navigationItem.leftItemsSupplementBackButton = YES;
+
+    self.modrinth = [ModrinthAPI new];
+    self.results = [NSMutableArray new];
+    self.installedEntries = [NSMutableArray new];
+    self.favoriteProjects = [self loadFavoriteProjects];
+    self.projectType = @"mod";
+
+    self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
+    self.searchController.searchResultsUpdater = self;
+    self.searchController.searchBar.tintColor = ZLThemePrimaryColor();
+    self.searchController.obscuresBackgroundDuringPresentation = NO;
+    self.searchController.hidesNavigationBarDuringPresentation = NO;
+    self.searchController.searchBar.placeholder = @"Search mods on Modrinth";
+    self.navigationItem.searchController = self.searchController;
+    self.definesPresentationContext = YES;
+
+    self.gameVersionFilter = @"";
+    self.loaderFilter = @"";
+    self.sortMode = @"relevance";
+
+    self.typeSelector = [[UISegmentedControl alloc] initWithItems:@[@"Mods", @"Modpacks", @"Resource packs", @"Shaders"]];
+    self.typeSelector.selectedSegmentIndex = 0;
+    self.typeSelector.selectedSegmentTintColor = ZLThemePrimaryContainerColor();
+    [self.typeSelector setTitleTextAttributes:@{NSForegroundColorAttributeName: ZLThemeSecondaryTextColor(),
+                                                NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold]}
+                                      forState:UIControlStateNormal];
+    [self.typeSelector setTitleTextAttributes:@{NSForegroundColorAttributeName: ZLThemePrimaryColor(),
+                                                NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightBold]}
+                                      forState:UIControlStateSelected];
+    [self.typeSelector addTarget:self action:@selector(changeContentType:) forControlEvents:UIControlEventValueChanged];
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 146.0)];
+    header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.catalogHeader = header;
+    self.typeSelector.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:self.typeSelector];
+
+    self.gameVersionFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.loaderFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.sortButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    for (UIButton *filterButton in @[self.gameVersionFilterButton, self.loaderFilterButton, self.sortButton]) {
+        filterButton.translatesAutoresizingMaskIntoConstraints = NO;
+        filterButton.backgroundColor = ZLThemeSurfaceColor();
+        filterButton.layer.cornerRadius = 15.0;
+        filterButton.layer.cornerCurve = kCACornerCurveContinuous;
+        filterButton.layer.borderWidth = 1.0;
+        filterButton.layer.borderColor = ZLThemeOutlineColor().CGColor;
+        filterButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        filterButton.contentEdgeInsets = UIEdgeInsetsMake(9.0, 8.0, 9.0, 8.0);
+        [filterButton setTitleColor:ZLThemeTextColor() forState:UIControlStateNormal];
+        filterButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+        [header addSubview:filterButton];
+    }
+    [self.gameVersionFilterButton addTarget:self action:@selector(openGameVersionFilter:) forControlEvents:UIControlEventTouchUpInside];
+    [self.loaderFilterButton addTarget:self action:@selector(openLoaderFilter:) forControlEvents:UIControlEventTouchUpInside];
+    [self.sortButton addTarget:self action:@selector(openSortOptions:) forControlEvents:UIControlEventTouchUpInside];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.typeSelector.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
+        [self.typeSelector.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
+        [self.typeSelector.topAnchor constraintEqualToAnchor:header.topAnchor constant:8.0],
+        [self.typeSelector.heightAnchor constraintEqualToConstant:32.0],
+        [self.gameVersionFilterButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
+        [self.gameVersionFilterButton.trailingAnchor constraintEqualToAnchor:header.centerXAnchor constant:-5.0],
+        [self.gameVersionFilterButton.topAnchor constraintEqualToAnchor:self.typeSelector.bottomAnchor constant:8.0],
+        [self.loaderFilterButton.leadingAnchor constraintEqualToAnchor:header.centerXAnchor constant:5.0],
+        [self.loaderFilterButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
+        [self.loaderFilterButton.topAnchor constraintEqualToAnchor:self.typeSelector.bottomAnchor constant:8.0],
+        [self.gameVersionFilterButton.heightAnchor constraintEqualToConstant:40.0],
+        [self.loaderFilterButton.heightAnchor constraintEqualToConstant:40.0],
+        [self.sortButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
+        [self.sortButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
+        [self.sortButton.topAnchor constraintEqualToAnchor:self.gameVersionFilterButton.bottomAnchor constant:6.0],
+        [self.sortButton.heightAnchor constraintEqualToConstant:34.0]
+    ]];
+    [self updateFilterButtonTitles];
+    [self updateSortButtonTitle];
+    self.tableView.tableHeaderView = header;
+
+    [self updateEmptyState];
+    [self loadSearchResultsWithPreviousPage:NO];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self restorePendingInstallPlanIfNeeded];
+    if (!self.installingDependencyPlan) [self restorePendingSingleDownloadIfNeeded];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
+    LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
+    self.accountButtonItem = [menu drawAccountButton];
+    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.favoritesButtonItem, self.installedContentButtonItem];
+}
+
+- (void)changeContentType:(UISegmentedControl *)sender {
+    if (sender.selectedSegmentIndex == 1) {
+        sender.selectedSegmentIndex = 0;
+        [self presentModpackBrowser];
+        return;
+    }
+
+    switch (sender.selectedSegmentIndex) {
+        case 2: self.projectType = @"resourcepack"; break;
+        case 3: self.projectType = @"shader"; break;
+        default: self.projectType = @"mod"; break;
+    }
+
+    self.searchController.searchBar.placeholder = self.showingInstalledContent
+        ? [NSString stringWithFormat:@"Search installed %@", self.targetFolderName]
+        : [NSString stringWithFormat:@"Search %@ on Modrinth",
+        sender.selectedSegmentIndex == 2 ? @"resource packs" :
+        sender.selectedSegmentIndex == 3 ? @"shaders" : @"mods"];
+
+    self.gameVersionFilterButton.hidden = self.showingInstalledContent;
+    self.loaderFilterButton.hidden = self.showingInstalledContent;
+    if (self.showingInstalledContent) {
+        self.navigationItem.prompt = [NSString stringWithFormat:@"Installed %@", self.targetFolderName];
+        [self reloadInstalledContent];
+        return;
+    }
+    [self loadSearchResultsWithPreviousPage:NO];
+}
+
+- (void)updateFilterButtonTitles {
+    NSString *versionTitle = self.gameVersionFilter.length > 0
+        ? [NSString stringWithFormat:@"Version: %@", self.gameVersionFilter]
+        : @"Version: Any";
+    NSString *loaderTitle = self.loaderFilter.length > 0
+        ? [NSString stringWithFormat:@"Loader: %@", self.loaderFilter.capitalizedString]
+        : @"Loader: Any";
+    [self.gameVersionFilterButton setTitle:versionTitle forState:UIControlStateNormal];
+    [self.loaderFilterButton setTitle:loaderTitle forState:UIControlStateNormal];
+}
+
+- (void)updateSortButtonTitle {
+    NSDictionary *titles = @{
+        @"relevance": @"Relevance",
+        @"downloads": @"Most downloads",
+        @"follows": @"Most follows",
+        @"newest": @"Newest",
+        @"updated": @"Recently updated"
+    };
+    NSString *title = titles[self.sortMode] ?: @"Relevance";
+    [self.sortButton setTitle:[NSString stringWithFormat:@"Sort: %@", title] forState:UIControlStateNormal];
+}
+
+- (void)openSortOptions:(id)sender {
+    NSArray<NSDictionary *> *options = @[
+        @{@"title": @"Relevance", @"value": @"relevance"},
+        @{@"title": @"Most downloads", @"value": @"downloads"},
+        @{@"title": @"Most follows", @"value": @"follows"},
+        @{@"title": @"Newest", @"value": @"newest"},
+        @{@"title": @"Recently updated", @"value": @"updated"}
+    ];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Sort projects"
+                                                                    message:@"Choose how Modrinth search results should be ordered."
+                                                             preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary *option in options) {
+        NSString *value = option[@"value"];
+        NSString *title = [value isEqualToString:self.sortMode]
+            ? [NSString stringWithFormat:@"✓ %@", option[@"title"]] : option[@"title"];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            self.sortMode = value;
+            [self updateSortButtonTitle];
+            if (!self.showingInstalledContent && !self.showingFavorites) {
+                [self loadSearchResultsWithPreviousPage:NO];
+            }
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.sortButton;
+    sheet.popoverPresentationController.sourceRect = self.sortButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)openGameVersionFilter:(id)sender {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Minecraft version"
+        message:@"Enter an exact version such as 1.20.1. Leave blank to show every version."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"1.20.1";
+        field.text = self.gameVersionFilter;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        self.gameVersionFilter = @"";
+        [self updateFilterButtonTitles];
+        [self loadSearchResultsWithPreviousPage:NO];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Apply" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *version = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        self.gameVersionFilter = version ?: @"";
+        [self updateFilterButtonTitles];
+        [self loadSearchResultsWithPreviousPage:NO];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)openLoaderFilter:(id)sender {
+    NSArray<NSDictionary *> *options = @[
+        @{@"title": @"Any loader", @"value": @""},
+        @{@"title": @"Fabric", @"value": @"fabric"},
+        @{@"title": @"Forge", @"value": @"forge"},
+        @{@"title": @"NeoForge", @"value": @"neoforge"},
+        @{@"title": @"Quilt", @"value": @"quilt"},
+        @{@"title": @"LiteLoader", @"value": @"liteloader"},
+        @{@"title": @"OptiFine", @"value": @"optifine"}
+    ];
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:@"Mod loader"
+        message:@"Filter projects by the loader category on Modrinth."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary *option in options) {
+        [sheet addAction:[UIAlertAction actionWithTitle:option[@"title"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            self.loaderFilter = option[@"value"];
+            [self updateFilterButtonTitles];
+            [self loadSearchResultsWithPreviousPage:NO];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.loaderFilterButton;
+    sheet.popoverPresentationController.sourceRect = self.loaderFilterButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)presentModpackBrowser {
+    ModpackInstallViewController *browser = [ModpackInstallViewController new];
+    [self.navigationController pushViewController:browser animated:YES];
+}
+
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(runDebouncedSearch) object:nil];
+    if (self.showingInstalledContent) {
+        [self performSelector:@selector(reloadInstalledContent) withObject:nil afterDelay:0.15];
+    } else if (self.showingFavorites) {
+        [self performSelector:@selector(reloadFavoriteProjects) withObject:nil afterDelay:0.12];
+    } else {
+        [self performSelector:@selector(runDebouncedSearch) withObject:nil afterDelay:0.45];
+    }
+}
+
+- (void)runDebouncedSearch {
+    if (!self.showingInstalledContent && !self.showingFavorites) [self loadSearchResultsWithPreviousPage:NO];
+}
+
+- (void)toggleFavorites:(id)sender {
+    self.showingFavorites = !self.showingFavorites;
+    self.showingInstalledContent = NO;
+    self.searchGeneration += 1;
+    self.favoritesButtonItem.tintColor = self.showingFavorites ? self.view.tintColor : nil;
+    self.installedContentButtonItem.tintColor = nil;
+    [self updateCatalogHeaderForCurrentMode];
+
+    if (self.showingFavorites) {
+        self.navigationItem.prompt = @"Favorite Modrinth projects";
+        self.searchController.searchBar.placeholder = @"Search saved favorites";
+        [self reloadFavoriteProjects];
+        [self refreshFavoriteProjectMetadataIfNeeded];
+    } else {
+        self.navigationItem.prompt = nil;
+        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search %@ on Modrinth",
+            [self.projectType isEqualToString:@"resourcepack"] ? @"resource packs" :
+            [self.projectType isEqualToString:@"shader"] ? @"shaders" : @"mods"];
+        [self loadSearchResultsWithPreviousPage:NO];
+    }
+}
+
+- (void)toggleInstalledContent:(id)sender {
+    self.showingInstalledContent = !self.showingInstalledContent;
+    self.showingFavorites = NO;
+    self.searchGeneration += 1;
+    self.favoritesButtonItem.tintColor = nil;
+    self.installedContentButtonItem.tintColor = self.showingInstalledContent ? self.view.tintColor : nil;
+    [self updateCatalogHeaderForCurrentMode];
+
+    if (self.showingInstalledContent) {
+        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search installed %@", self.targetFolderName];
+        self.navigationItem.prompt = [NSString stringWithFormat:@"Installed %@", self.targetFolderName];
+        [self reloadInstalledContent];
+    } else {
+        self.gameVersionFilterButton.hidden = NO;
+        self.loaderFilterButton.hidden = NO;
+        self.navigationItem.prompt = nil;
+        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search %@ on Modrinth",
+            [self.projectType isEqualToString:@"resourcepack"] ? @"resource packs" :
+            [self.projectType isEqualToString:@"shader"] ? @"shaders" : @"mods"];
+        [self.tableView reloadData];
+        [self loadSearchResultsWithPreviousPage:NO];
+    }
+}
+
+- (void)updateCatalogHeaderForCurrentMode {
+    BOOL compact = self.showingInstalledContent || self.showingFavorites;
+    self.typeSelector.hidden = compact;
+    self.gameVersionFilterButton.hidden = compact;
+    self.loaderFilterButton.hidden = compact;
+    self.sortButton.hidden = compact;
+
+    CGRect frame = self.catalogHeader.frame;
+    frame.size.height = compact ? 4.0 : 146.0;
+    self.catalogHeader.frame = frame;
+    self.tableView.tableHeaderView = self.catalogHeader;
+}
+
+- (NSMutableArray<NSMutableDictionary *> *)loadFavoriteProjects {
+    id saved = [[NSUserDefaults standardUserDefaults] objectForKey:@"ZLauncherFavoriteModrinthProjects"];
+    NSMutableArray *valid = [NSMutableArray array];
+    if (![saved isKindOfClass:NSArray.class]) return valid;
+
+    for (id entry in (NSArray *)saved) {
+        if (![entry isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *item = entry;
+        NSString *projectID = item[@"id"];
+        NSString *title = item[@"title"];
+        if (![projectID isKindOfClass:NSString.class] || projectID.length == 0 ||
+            ![title isKindOfClass:NSString.class] || title.length == 0) continue;
+        [valid addObject:item.mutableCopy];
+    }
+    return valid;
+}
+
+- (void)saveFavoriteProjects {
+    [[NSUserDefaults standardUserDefaults] setObject:self.favoriteProjects ?: @[] forKey:@"ZLauncherFavoriteModrinthProjects"];
+}
+
+- (void)refreshFavoriteProjectMetadataIfNeeded {
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    if (self.favoriteProjects.count == 0 || now - self.lastFavoriteRefreshTime < 300.0) return;
+    self.lastFavoriteRefreshTime = now;
+
+    NSArray<NSDictionary *> *snapshot = [self.favoriteProjects copy];
+    NSMutableDictionary<NSString *, NSDictionary *> *updates = [NSMutableDictionary dictionary];
+    NSLock *lock = [NSLock new];
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_semaphore_t concurrencyLimit = dispatch_semaphore_create(3);
+
+    for (NSDictionary *savedProject in snapshot) {
+        NSString *projectID = savedProject[@"id"];
+        if (![projectID isKindOfClass:NSString.class] || projectID.length == 0) continue;
+
+        dispatch_group_enter(group);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            dispatch_semaphore_wait(concurrencyLimit, DISPATCH_TIME_FOREVER);
+            ModrinthAPI *api = [ModrinthAPI new];
+            NSDictionary *remote = [api getEndpoint:[NSString stringWithFormat:@"project/%@", projectID] params:nil];
+            NSError *requestError = api.lastError;
+
+            NSMutableDictionary *updated = [savedProject mutableCopy];
+            BOOL changed = NO;
+            if ([remote isKindOfClass:NSDictionary.class]) {
+                if ([remote[@"title"] isKindOfClass:NSString.class]) updated[@"title"] = remote[@"title"];
+                if ([remote[@"description"] isKindOfClass:NSString.class]) updated[@"description"] = remote[@"description"];
+                if ([remote[@"icon_url"] isKindOfClass:NSString.class]) updated[@"imageUrl"] = remote[@"icon_url"];
+                if ([remote[@"downloads"] isKindOfClass:NSNumber.class]) updated[@"downloads"] = remote[@"downloads"];
+                if ([remote[@"project_type"] isKindOfClass:NSString.class]) updated[@"projectType"] = remote[@"project_type"];
+                updated[@"isUnavailable"] = @NO;
+                updated[@"refreshedAt"] = @((long long)NSDate.date.timeIntervalSince1970);
+                changed = YES;
+            } else if (requestError != nil) {
+                NSHTTPURLResponse *response = requestError.userInfo[AFNetworkingOperationFailingURLResponseErrorKey];
+                if ([response isKindOfClass:NSHTTPURLResponse.class] && response.statusCode == 404) {
+                    updated[@"isUnavailable"] = @YES;
+                    updated[@"refreshedAt"] = @((long long)NSDate.date.timeIntervalSince1970);
+                    changed = YES;
+                }
+            }
+
+            if (changed) {
+                [lock lock];
+                updates[projectID] = updated;
+                [lock unlock];
+            }
+            dispatch_semaphore_signal(concurrencyLimit);
+            dispatch_group_leave(group);
+        });
+    }
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        LauncherContentLibraryViewController *strongSelf = weakSelf;
+        if (!strongSelf || updates.count == 0) return;
+
+        for (NSDictionary *updated in updates.allValues) {
+            NSString *projectID = updated[@"id"];
+            NSUInteger index = [strongSelf.favoriteProjects indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger idx, BOOL *stop) {
+                return [entry[@"id"] isEqualToString:projectID];
+            }];
+            // A user may have removed a favorite while its metadata was refreshing.
+            if (index != NSNotFound) {
+                [strongSelf.favoriteProjects replaceObjectAtIndex:index withObject:updated.mutableCopy];
+            }
+        }
+        [strongSelf saveFavoriteProjects];
+        if (strongSelf.showingFavorites) [strongSelf reloadFavoriteProjects];
+    });
+}
+
+
+- (BOOL)isFavoriteProjectID:(NSString *)projectID {
+    if (projectID.length == 0) return NO;
+    return [self.favoriteProjects filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"id == %@", projectID]].count > 0;
+}
+
+- (void)toggleFavoriteProject:(NSDictionary *)item {
+    NSString *projectID = item[@"id"];
+    if (![projectID isKindOfClass:NSString.class] || projectID.length == 0) return;
+
+    NSUInteger index = [self.favoriteProjects indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger idx, BOOL *stop) {
+        return [entry[@"id"] isEqualToString:projectID];
+    }];
+    if (index != NSNotFound) {
+        [self.favoriteProjects removeObjectAtIndex:index];
+    } else {
+        NSMutableDictionary *saved = [@{
+            @"id": projectID,
+            @"title": item[@"title"] ?: @"Untitled project",
+            @"description": item[@"description"] ?: @"",
+            @"projectType": item[@"projectType"] ?: @"mod",
+            @"apiSource": item[@"apiSource"] ?: @1,
+            @"isModpack": item[@"isModpack"] ?: @NO,
+            @"savedAt": @((long long)[NSDate.date timeIntervalSince1970])
+        } mutableCopy];
+        for (NSString *key in @[@"imageUrl", @"author", @"downloads"]) {
+            if (item[key] != nil) saved[key] = item[key];
+        }
+        [self.favoriteProjects addObject:saved];
+    }
+    [self saveFavoriteProjects];
+
+    if (self.showingFavorites) {
+        [self reloadFavoriteProjects];
+    } else {
+        [self.tableView reloadData];
+    }
+}
+
+- (void)reloadFavoriteProjects {
+    NSString *query = self.searchController.searchBar.text ?: @"";
+    NSString *needle = query.lowercaseString;
+    NSArray *sorted = [self.favoriteProjects sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"savedAt"] compare:a[@"savedAt"]];
+    }];
+    [self.results removeAllObjects];
+    for (NSDictionary *entry in sorted) {
+        NSString *title = [entry[@"title"] description] ?: @"";
+        NSString *description = [entry[@"description"] description] ?: @"";
+        if ([entry[@"isUnavailable"] boolValue]) description = @"This project is no longer available on Modrinth.";
+        if (needle.length > 0 &&
+            [title.lowercaseString rangeOfString:needle].location == NSNotFound &&
+            [description.lowercaseString rangeOfString:needle].location == NSNotFound) continue;
+        [self.results addObject:entry.mutableCopy];
+    }
+    self.isLoading = NO;
+    [self.tableView reloadData];
+    [self updateEmptyState];
+}
+
+- (NSString *)installedContentDirectory {
+    NSString *gameDirectory = [self gameDirectoryForSelectedProfile];
+    if (gameDirectory.length == 0) return nil;
+    return [[gameDirectory stringByAppendingPathComponent:self.targetFolderName] stringByStandardizingPath];
+}
+
+- (void)reloadInstalledContent {
+    if (!self.showingInstalledContent) return;
+    NSString *activeDirectory = [self installedContentDirectory];
+    NSString *disabledDirectory = [activeDirectory stringByAppendingString:@".disabled"];
+    [self.installedEntries removeAllObjects];
+
+    NSString *query = self.searchController.searchBar.text.lowercaseString ?: @"";
+    NSArray<NSDictionary *> *sources = @[
+        @{@"directory": activeDirectory ?: @"", @"disabled": @NO},
+        @{@"directory": disabledDirectory ?: @"", @"disabled": @YES}
+    ];
+
+    for (NSDictionary *source in sources) {
+        NSString *directory = source[@"directory"];
+        if (directory.length == 0) continue;
+        NSError *error = nil;
+        NSArray<NSString *> *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:&error];
+        if (names.count == 0) continue;
+
+        for (NSString *name in names) {
+            if (name.length == 0 || [name hasPrefix:@"."]) continue;
+            if (query.length > 0 && [name.lowercaseString rangeOfString:query].location == NSNotFound) continue;
+
+            NSString *path = [directory stringByAppendingPathComponent:name];
+            NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+            if (attributes == nil) continue;
+
+            BOOL isDirectory = [attributes[NSFileType] isEqualToString:NSFileTypeDirectory];
+            [self.installedEntries addObject:@{
+                @"name": name,
+                @"path": path,
+                @"isDirectory": @(isDirectory),
+                @"size": attributes[NSFileSize] ?: @0,
+                @"disabled": source[@"disabled"]
+            }];
+        }
+    }
+
+    [self.installedEntries sortUsingComparator:^NSComparisonResult(NSDictionary *left, NSDictionary *right) {
+        return [left[@"name"] localizedStandardCompare:right[@"name"]];
+    }];
+
+    [self.tableView reloadData];
+    [self updateEmptyState];
+}
+
+- (void)showInstalledContentActionsForEntry:(NSDictionary *)entry {
+    NSString *name = entry[@"name"];
+    NSString *path = entry[@"path"];
+    NSString *activeDirectory = [self installedContentDirectory];
+    NSString *disabledDirectory = [activeDirectory stringByAppendingString:@".disabled"];
+    BOOL disabled = [entry[@"disabled"] boolValue];
+
+    NSString *sourceDirectory = disabled ? disabledDirectory : activeDirectory;
+    NSString *targetDirectory = disabled ? activeDirectory : disabledDirectory;
+    NSString *standardSource = sourceDirectory.stringByStandardizingPath;
+    NSString *standardPath = path.stringByStandardizingPath;
+    NSString *prefix = [standardSource stringByAppendingString:@"/"];
+    if (activeDirectory.length == 0 || ![standardPath hasPrefix:prefix]) {
+        [self showError:@"The selected item is outside the current profile content folders."];
+        return;
+    }
+
+    NSString *targetPath = [targetDirectory stringByAppendingPathComponent:name];
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:name
+        message:[NSString stringWithFormat:@"%@\n%@", disabled ? @"This item is disabled." : @"This item is enabled.", sourceDirectory]
+        preferredStyle:UIAlertControllerStyleActionSheet];
+
+    if ([entry[@"isDirectory"] boolValue]) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Export folder…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self exportInstalledEntryAtPath:path];
+        }]];
+    }
+
+    NSString *toggleTitle = disabled ? @"Enable" : @"Disable";
+    [sheet addAction:[UIAlertAction actionWithTitle:toggleTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if ([NSFileManager.defaultManager fileExistsAtPath:targetPath]) {
+            [self showError:@"An item with the same name already exists in the destination folder. Nothing was changed."];
+            return;
+        }
+        NSError *directoryError = nil;
+        if (![NSFileManager.defaultManager createDirectoryAtPath:targetDirectory
+                                     withIntermediateDirectories:YES
+                                                      attributes:nil
+                                                           error:&directoryError]) {
+            [self showError:directoryError.localizedDescription ?: @"Could not prepare the destination folder."];
+            return;
+        }
+        NSError *moveError = nil;
+        if (![NSFileManager.defaultManager moveItemAtPath:path toPath:targetPath error:&moveError]) {
+            [self showError:moveError.localizedDescription ?: @"Could not change this content item's state."];
+            return;
+        }
+        [self reloadInstalledContent];
+    }]];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        UIAlertController *confirm = [UIAlertController
+            alertControllerWithTitle:@"Delete installed content?"
+            message:[NSString stringWithFormat:@"%@ will be removed from this profile.", name]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *confirmAction) {
+            NSError *deleteError = nil;
+            if (![NSFileManager.defaultManager removeItemAtPath:path error:&deleteError]) {
+                [self showError:deleteError.localizedDescription ?: @"Could not delete this item."];
+            } else {
+                [self reloadInstalledContent];
+            }
+        }]];
+        [self presentViewController:confirm animated:YES completion:nil];
+    }]];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                  self.view.bounds.size.height / 2.0, 1.0, 1.0);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)exportInstalledEntryAtPath:(NSString *)path {
+    NSURL *url = [NSURL fileURLWithPath:path];
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[url] asCopy:YES];
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)loadSearchResultsWithPreviousPage:(BOOL)previousPage {
+    if (self.showingInstalledContent || self.showingFavorites) return;
+    NSString *query = self.searchController.searchBar.text ?: @"";
+    NSUInteger generation = self.searchGeneration;
+
+    if (!previousPage) {
+        self.searchGeneration += 1;
+        generation = self.searchGeneration;
+    } else if (self.isLoading || self.modrinth.reachedLastPage || self.results.count == 0) {
+        return;
+    }
+
+    NSMutableDictionary *filters = [@{
+        @"name": query,
+        @"projectType": self.projectType ?: @"mod",
+        @"sort": self.sortMode ?: @"relevance"
+    } mutableCopy];
+    if (self.gameVersionFilter.length > 0) filters[@"mcVersion"] = self.gameVersionFilter;
+    if (self.loaderFilter.length > 0) filters[@"loader"] = self.loaderFilter;
+    NSMutableArray *previousResults = previousPage ? self.results.mutableCopy : nil;
+    self.isLoading = YES;
+    [self updateEmptyState];
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray *loaded = [self.modrinth searchModWithFilters:filters previousPageResult:previousResults];
+        NSError *requestError = self.modrinth.lastError;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != self.searchGeneration) return;
+
+            self.isLoading = NO;
+            if (loaded != nil) {
+                self.results = loaded;
+                [self.tableView reloadData];
+            } else {
+                [self updateEmptyState];
+                [self showError:requestError.localizedDescription ?: @"Modrinth could not return search results."];
+            }
+            [self updateEmptyState];
+        });
+    });
+}
+
+- (void)updateEmptyState {
+    if ((self.showingInstalledContent && self.installedEntries.count > 0) ||
+        ((self.showingFavorites || !self.showingInstalledContent) && self.results.count > 0)) {
+        self.tableView.backgroundView = nil;
+        return;
+    }
+
+    UILabel *message = [[UILabel alloc] initWithFrame:self.tableView.bounds];
+    message.textAlignment = NSTextAlignmentCenter;
+    message.numberOfLines = 0;
+    message.textColor = ZLThemeSecondaryTextColor();
+    message.font = [UIFont systemFontOfSize:15.0];
+    message.text = self.showingInstalledContent
+        ? @"No installed content was found in this profile's folder."
+        : self.showingFavorites
+            ? @"No saved favorites. Tap the star on a Modrinth project to save it here."
+            : self.isLoading ? @"Searching Modrinth…" : @"Search for a mod, resource pack or shader.";
+    self.tableView.backgroundView = message;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 1;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.showingInstalledContent ? self.installedEntries.count : self.results.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.showingInstalledContent) {
+        static NSString *installedIdentifier = @"ZInstalledContent";
+        UITableViewCell *installedCell = [tableView dequeueReusableCellWithIdentifier:installedIdentifier];
+        if (installedCell == nil) {
+            installedCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:installedIdentifier];
+            installedCell.textLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+            installedCell.backgroundColor = ZLThemeSurfaceColor();
+            installedCell.contentView.backgroundColor = ZLThemeSurfaceColor();
+            installedCell.textLabel.textColor = ZLThemeTextColor();
+            installedCell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+            installedCell.layer.cornerRadius = 14.0;
+            installedCell.layer.cornerCurve = kCACornerCurveContinuous;
+            installedCell.clipsToBounds = YES;
+            installedCell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+            installedCell.detailTextLabel.numberOfLines = 2;
+            installedCell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+        NSDictionary *entry = self.installedEntries[indexPath.row];
+        NSString *name = entry[@"name"];
+        BOOL disabled = [entry[@"disabled"] boolValue];
+        BOOL isDirectory = [entry[@"isDirectory"] boolValue];
+        unsigned long long size = [entry[@"size"] unsignedLongLongValue];
+        installedCell.textLabel.text = name;
+        installedCell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@",
+            disabled ? @"Disabled" : @"Enabled",
+            isDirectory ? @"Folder" : [NSByteCountFormatter stringFromByteCount:(long long)size countStyle:NSByteCountFormatterCountStyleFile]];
+        installedCell.imageView.image = [UIImage systemImageNamed:isDirectory ? @"folder" : (disabled ? @"pause.circle" : @"shippingbox")];
+        return installedCell;
+    }
+
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZLibraryItem"];
+    if (cell == nil) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ZLibraryItem"];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.backgroundColor = ZLThemeSurfaceColor();
+        cell.contentView.backgroundColor = ZLThemeSurfaceColor();
+        cell.textLabel.textColor = ZLThemeTextColor();
+        cell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+        cell.layer.cornerRadius = 14.0;
+        cell.layer.cornerCurve = kCACornerCurveContinuous;
+        cell.clipsToBounds = YES;
+        cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
+        cell.imageView.clipsToBounds = YES;
+        cell.imageView.layer.cornerRadius = 9.0;
+        cell.detailTextLabel.numberOfLines = 2;
+        cell.textLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    }
+
+    NSDictionary *item = self.results[indexPath.row];
+    cell.textLabel.text = item[@"title"] ?: @"Untitled project";
+    NSString *description = item[@"description"] ?: @"";
+    NSNumber *downloads = item[@"downloads"] ?: @0;
+    if ([item[@"isUnavailable"] boolValue]) {
+        cell.detailTextLabel.text = @"Unavailable on Modrinth";
+    } else {
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@ downloads",
+            description, [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle]];
+    }
+
+    UIImage *placeholder = [UIImage systemImageNamed:@"shippingbox"];
+    [cell.imageView setImageWithURL:[NSURL URLWithString:item[@"imageUrl"] ?: @""]
+                   placeholderImage:placeholder];
+
+    BOOL favorited = [self isFavoriteProjectID:item[@"id"]];
+    UIButton *favoriteButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    favoriteButton.frame = CGRectMake(0, 0, 36, 38);
+    favoriteButton.tag = indexPath.row;
+    [favoriteButton setImage:[UIImage systemImageNamed:favorited ? @"star.fill" : @"star"] forState:UIControlStateNormal];
+    favoriteButton.tintColor = favorited ? UIColor.systemYellowColor : ZLThemeSecondaryTextColor();
+    favoriteButton.accessibilityLabel = favorited ? @"Remove from favorites" : @"Add to favorites";
+    [favoriteButton addTarget:self action:@selector(toggleFavoriteFromCell:) forControlEvents:UIControlEventTouchUpInside];
+
+    BOOL canQuickDownload = !self.showingFavorites &&
+        ![self.projectType isEqualToString:@"modpack"] &&
+        ![item[@"isUnavailable"] boolValue];
+    if (canQuickDownload) {
+        UIView *actions = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 78, 38)];
+        UIButton *quickButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        quickButton.frame = CGRectMake(40, 0, 36, 38);
+        quickButton.tag = indexPath.row;
+        [quickButton setImage:[UIImage systemImageNamed:@"arrow.down.circle.fill"] forState:UIControlStateNormal];
+        quickButton.tintColor = self.isQuickPreparing ? ZLThemeSecondaryTextColor() : self.view.tintColor;
+        quickButton.enabled = !self.isQuickPreparing && !self.installingDependencyPlan && self.activeDownloadTask == nil;
+        quickButton.accessibilityLabel = @"Quick download newest compatible version";
+        [quickButton addTarget:self action:@selector(quickDownloadFromCell:) forControlEvents:UIControlEventTouchUpInside];
+        [actions addSubview:favoriteButton];
+        [actions addSubview:quickButton];
+        cell.accessoryView = actions;
+    } else {
+        cell.accessoryView = favoriteButton;
+    }
+
+    if (!self.showingFavorites && self.results.count >= 3 && indexPath.row >= self.results.count - 3 &&
+        !self.modrinth.reachedLastPage && !self.isLoading) {
+        [self loadSearchResultsWithPreviousPage:YES];
+    }
+    return cell;
+}
+
+- (void)toggleFavoriteFromCell:(UIButton *)sender {
+    if (sender.tag < 0 || sender.tag >= self.results.count) return;
+    NSDictionary *item = self.results[sender.tag];
+    [self toggleFavoriteProject:item];
+}
+
+- (void)quickDownloadFromCell:(UIButton *)sender {
+    if (sender.tag < 0 || sender.tag >= self.results.count) return;
+    if (self.isQuickPreparing || self.isLoading || self.installingDependencyPlan ||
+        self.activeDownloadTask != nil || self.downloadAlert != nil) {
+        [self showError:@"Finish the current search or download before starting another quick install."];
+        return;
+    }
+
+    NSString *gameVersion = self.gameVersionFilter;
+    NSString *loader = self.loaderFilter;
+    NSString *projectType = self.projectType ?: @"mod";
+    NSUInteger quickSearchGeneration = self.searchGeneration;
+    if (gameVersion.length == 0) {
+        [self showError:@"Choose a Minecraft version filter first. Quick Download only installs a version explicitly compatible with that game version."];
+        return;
+    }
+    if ([projectType isEqualToString:@"mod"] && loader.length == 0) {
+        [self showError:@"Choose a mod loader filter first so Quick Download cannot pick a mod for the wrong loader."];
+        return;
+    }
+
+    NSMutableDictionary *sourceProject = [self.results[sender.tag] mutableCopy];
+    if ([sourceProject[@"isUnavailable"] boolValue]) return;
+    NSString *projectID = [sourceProject[@"id"] isKindOfClass:NSString.class] ? sourceProject[@"id"] : @"";
+    if (projectID.length == 0) {
+        [self showError:@"This Modrinth result has no valid project ID."];
+        return;
+    }
+
+    self.isQuickPreparing = YES;
+    self.navigationItem.prompt = @"Finding the newest compatible version…";
+    [self.tableView reloadData];
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        LauncherContentLibraryViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        ModrinthAPI *api = [ModrinthAPI new];
+        NSMutableDictionary *project = [sourceProject mutableCopy];
+        NSDictionary *remoteDetails = [api getEndpoint:[NSString stringWithFormat:@"project/%@", projectID] params:nil];
+        NSError *detailsError = api.lastError;
+        [api loadDetailsOfMod:project];
+        NSError *versionsError = api.lastError;
+        NSArray<NSDictionary *> *versions = [project[@"versionDetails"] isKindOfClass:NSArray.class]
+            ? project[@"versionDetails"] : @[];
+
+        NSDictionary *selectedVersion = nil;
+        NSDictionary *selectedFile = nil;
+        NSString *requiredExtension = [projectType isEqualToString:@"mod"] ? @"jar" : @"zip";
+        NSArray<NSString *> *requiredLoaders = loader.length > 0 ? @[loader] : @[];
+        for (NSDictionary *candidate in versions) {
+            if (![strongSelf isModrinthVersion:candidate
+                     compatibleWithGameVersions:@[gameVersion]
+                                         loaders:requiredLoaders]) {
+                continue;
+            }
+            NSDictionary *file = [strongSelf primaryFileForModrinthVersion:candidate];
+            if (![file isKindOfClass:NSDictionary.class]) continue;
+            NSString *filename = [file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"";
+            if (![filename.pathExtension.lowercaseString isEqualToString:requiredExtension]) continue;
+
+            if (!selectedVersion) {
+                selectedVersion = candidate;
+                selectedFile = file;
+                continue;
+            }
+            NSString *candidateDate = [candidate[@"date_published"] isKindOfClass:NSString.class] ? candidate[@"date_published"] : @"";
+            NSString *selectedDate = [selectedVersion[@"date_published"] isKindOfClass:NSString.class] ? selectedVersion[@"date_published"] : @"";
+            if ([candidateDate compare:selectedDate options:NSLiteralSearch] == NSOrderedDescending) {
+                selectedVersion = candidate;
+                selectedFile = file;
+            }
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherContentLibraryViewController *owner = weakSelf;
+            if (!owner) return;
+            owner.isQuickPreparing = NO;
+            owner.navigationItem.prompt = nil;
+            [owner.tableView reloadData];
+            if (owner.viewIfLoaded.window == nil) return;
+            if (owner.searchGeneration != quickSearchGeneration ||
+                ![owner.projectType isEqualToString:projectType] ||
+                ![owner.gameVersionFilter isEqualToString:gameVersion] ||
+                ![owner.loaderFilter isEqualToString:loader]) {
+                [owner showError:@"The catalog filters changed while Quick Download was checking versions. Run it again with the current filters."];
+                return;
+            }
+
+            if (!selectedVersion || !selectedFile) {
+                NSString *message = versionsError.localizedDescription ?: detailsError.localizedDescription;
+                [owner showError:message.length > 0 ? message :
+                    [NSString stringWithFormat:@"No %@ version matched Minecraft %@%@. Change the version or loader filter and try again.",
+                        requiredExtension.uppercaseString, gameVersion,
+                        loader.length > 0 ? [@" / " stringByAppendingString:loader] : @""]];
+                return;
+            }
+
+            if ([remoteDetails isKindOfClass:NSDictionary.class]) {
+                project[@"projectDetails"] = remoteDetails;
+                project[@"projectDetailsLoaded"] = @YES;
+            }
+            project[@"versionDetailsLoaded"] = @YES;
+            [owner confirmInstallFile:selectedFile project:project version:selectedVersion];
+        });
+    });
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (self.showingInstalledContent) {
+        [self showInstalledContentActionsForEntry:self.installedEntries[indexPath.row]];
+        return;
+    }
+    if (indexPath.row >= self.results.count) return;
+    NSMutableDictionary *item = self.results[indexPath.row];
+    if ([item[@"isUnavailable"] boolValue]) {
+        [self showError:@"This saved project is no longer available on Modrinth. Remove it with the star button or keep it as a reminder."];
+        return;
+    }
+    if ([item[@"versionDetailsLoaded"] boolValue] && [item[@"projectDetailsLoaded"] boolValue]) {
+        [self presentProjectDetails:item];
+        return;
+    }
+
+    self.navigationItem.prompt = @"Loading project details…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *details = [self.modrinth getEndpoint:[NSString stringWithFormat:@"project/%@", item[@"id"]] params:nil];
+        NSError *detailError = self.modrinth.lastError;
+        if (![item[@"versionDetailsLoaded"] boolValue]) {
+            [self.modrinth loadDetailsOfMod:item];
+        }
+        NSError *versionError = self.modrinth.lastError;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.navigationItem.prompt = nil;
+            if (self.viewIfLoaded.window == nil) return;
+            if ([details isKindOfClass:NSDictionary.class]) {
+                item[@"projectDetails"] = details;
+                item[@"projectDetailsLoaded"] = @YES;
+            } else {
+                item[@"projectDetailsLoaded"] = @NO;
+            }
+            if (![item[@"versionDetailsLoaded"] boolValue] && versionError != nil) {
+                [self showError:versionError.localizedDescription ?: detailError.localizedDescription ?: @"Project information could not be loaded."];
+                return;
+            }
+            [self presentProjectDetails:item];
+        });
+    });
+}
+
+- (void)presentProjectDetails:(NSMutableDictionary *)item {
+    LauncherModrinthProjectViewController *detail = [[LauncherModrinthProjectViewController alloc] initWithProject:item];
+    detail.isFavorite = [self isFavoriteProjectID:item[@"id"]];
+    __weak typeof(self) weakSelf = self;
+    detail.onFavoriteToggle = ^(NSDictionary *project) {
+        [weakSelf toggleFavoriteProject:project];
+    };
+    detail.onChooseVersions = ^(NSDictionary *project) {
+        if ([project[@"versionDetailsLoaded"] boolValue]) {
+            [weakSelf showVersionChoicesForProject:project];
+        } else {
+            [weakSelf showError:@"No downloadable versions were found for this project."];
+        }
+    };
+    [self.navigationController pushViewController:detail animated:YES];
+}
+
+- (void)showVersionChoicesForProject:(NSDictionary *)project {
+    [self showVersionChoicesForProject:project startingAtIndex:0];
+}
+
+- (void)showVersionChoicesForProject:(NSDictionary *)project startingAtIndex:(NSUInteger)startIndex {
+    NSArray<NSDictionary *> *versions = project[@"versionDetails"];
+    if (versions.count == 0) {
+        [self showError:@"This project does not have a downloadable version yet."];
+        return;
+    }
+    if (startIndex >= versions.count) startIndex = 0;
+
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:project[@"title"] ?: @"Project versions"
+        message:[NSString stringWithFormat:@"Versions %lu–%lu of %lu. Choose a Minecraft version and loader that match your installation.",
+            (unsigned long)(startIndex + 1),
+            (unsigned long)MIN(startIndex + 8, versions.count),
+            (unsigned long)versions.count]
+        preferredStyle:UIAlertControllerStyleActionSheet];
+
+    NSUInteger endIndex = MIN(startIndex + 8, versions.count);
+    for (NSUInteger index = startIndex; index < endIndex; index++) {
+        NSDictionary *version = versions[index];
+        NSArray *gameVersions = version[@"game_versions"];
+        NSArray *loaders = version[@"loaders"];
+        NSString *versionName = version[@"version_number"] ?: version[@"name"] ?: @"Version";
+        NSString *gameVersion = gameVersions.count > 0 ? [gameVersions componentsJoinedByString:@", "] : @"Game version not listed";
+        NSString *loaderName = loaders.count > 0 ? [loaders componentsJoinedByString:@", "] : @"Loader not listed";
+        NSString *title = [NSString stringWithFormat:@"%@ · %@ · %@", versionName, gameVersion, loaderName];
+
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NSDictionary *file = version[@"primaryFile"];
+            if (![file isKindOfClass:NSDictionary.class]) {
+                [self showError:@"The selected version has no downloadable file."];
+                return;
+            }
+            [self confirmInstallFile:file project:project version:version];
+        }]];
+    }
+
+    if (startIndex > 0) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Previous 8 versions…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self showVersionChoicesForProject:project startingAtIndex:startIndex > 8 ? startIndex - 8 : 0];
+        }]];
+    }
+    if (endIndex < versions.count) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Next 8 versions…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self showVersionChoicesForProject:project startingAtIndex:endIndex];
+        }]];
+    }
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1.0, 1.0);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (NSString *)gameDirectoryForSelectedProfile {
+    NSError *error = nil;
+    NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
+    NSString *directory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&error];
+    if (directory.length == 0 && error != nil) {
+        NSLog(@"[ZLauncher] Failed to resolve selected installation game-data path: %@", error.localizedDescription);
+    }
+    return directory;
+}
+
+- (NSString *)targetFolderName {
+    if ([self.projectType isEqualToString:@"resourcepack"]) return @"resourcepacks";
+    if ([self.projectType isEqualToString:@"shader"]) return @"shaderpacks";
+    return @"mods";
+}
+
+- (BOOL)isModrinthVersion:(NSDictionary *)candidate
+       compatibleWithGameVersions:(NSArray<NSString *> *)gameVersions
+                           loaders:(NSArray<NSString *> *)loaders {
+    NSArray *candidateGameVersions = [candidate[@"game_versions"] isKindOfClass:NSArray.class] ? candidate[@"game_versions"] : @[];
+    NSArray *candidateLoaders = [candidate[@"loaders"] isKindOfClass:NSArray.class] ? candidate[@"loaders"] : @[];
+
+    BOOL gameMatches = gameVersions.count == 0;
+    for (NSString *gameVersion in gameVersions) {
+        if ([candidateGameVersions containsObject:gameVersion]) {
+            gameMatches = YES;
+            break;
+        }
+    }
+    if (!gameMatches) return NO;
+
+    if (loaders.count == 0 || candidateLoaders.count == 0) return YES;
+    for (NSString *loader in loaders) {
+        if ([candidateLoaders containsObject:loader]) return YES;
+    }
+    return NO;
+}
+
+- (NSDictionary *)primaryFileForModrinthVersion:(NSDictionary *)version {
+    NSArray *files = [version[@"files"] isKindOfClass:NSArray.class] ? version[@"files"] : @[];
+    NSDictionary *fallback = nil;
+    for (id candidate in files) {
+        if (![candidate isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *file = (NSDictionary *)candidate;
+        if (!fallback) fallback = file;
+        id primary = file[@"primary"];
+        if ([primary respondsToSelector:@selector(boolValue)] && [primary boolValue]) return file;
+    }
+    return fallback;
+}
+
+- (BOOL)appendModrinthVersionToInstallPlan:(NSDictionary *)version
+                                     title:(NSString *)title
+                              gameVersions:(NSArray<NSString *> *)gameVersions
+                                   loaders:(NSArray<NSString *> *)loaders
+                           targetDirectory:(NSString *)targetDirectory
+                                   visited:(NSMutableSet<NSString *> *)visited
+                                  plan:(NSMutableArray<NSDictionary *> *)plan
+                             errorMessage:(NSString **)errorMessage {
+    NSString *versionID = [version[@"id"] isKindOfClass:NSString.class] ? version[@"id"] : @"";
+    NSString *projectID = [version[@"project_id"] isKindOfClass:NSString.class] ? version[@"project_id"] : @"";
+    NSString *visitKey = versionID.length > 0 ? versionID : projectID;
+    if (visitKey.length == 0) {
+        if (errorMessage) *errorMessage = @"A required dependency did not include a Modrinth project or version ID.";
+        return NO;
+    }
+    if ([visited containsObject:visitKey]) return YES;
+    if (visited.count >= 128) {
+        if (errorMessage) *errorMessage = @"This dependency graph is too large to install safely (limit: 128 projects).";
+        return NO;
+    }
+    [visited addObject:visitKey];
+
+    NSArray *dependencies = [version[@"dependencies"] isKindOfClass:NSArray.class] ? version[@"dependencies"] : @[];
+    for (NSDictionary *dependency in dependencies) {
+        NSString *dependencyType = dependency[@"dependency_type"];
+        if (![dependencyType isEqualToString:@"required"]) continue;
+
+        NSString *dependencyVersionID = [dependency[@"version_id"] isKindOfClass:NSString.class] ? dependency[@"version_id"] : @"";
+        NSString *dependencyProjectID = [dependency[@"project_id"] isKindOfClass:NSString.class] ? dependency[@"project_id"] : @"";
+        NSDictionary *resolvedVersion = nil;
+        self.modrinth.lastError = nil;
+
+        if (dependencyVersionID.length > 0) {
+            resolvedVersion = [self.modrinth getEndpoint:[NSString stringWithFormat:@"version/%@", dependencyVersionID] params:nil];
+            if (![resolvedVersion isKindOfClass:NSDictionary.class]) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Could not fetch required dependency version %@.", dependencyVersionID];
+                return NO;
+            }
+            if (![self isModrinthVersion:resolvedVersion compatibleWithGameVersions:gameVersions loaders:loaders]) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Required dependency %@ does not match the selected Minecraft version or loader.", dependencyVersionID];
+                return NO;
+            }
+        } else if (dependencyProjectID.length > 0) {
+            NSArray *candidateVersions = [self.modrinth getEndpoint:[NSString stringWithFormat:@"project/%@/version", dependencyProjectID] params:nil];
+            if (![candidateVersions isKindOfClass:NSArray.class]) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Could not fetch versions for required dependency %@.", dependencyProjectID];
+                return NO;
+            }
+            for (NSDictionary *candidate in candidateVersions) {
+                if ([self isModrinthVersion:candidate compatibleWithGameVersions:gameVersions loaders:loaders] &&
+                    [self primaryFileForModrinthVersion:candidate] != nil) {
+                    resolvedVersion = candidate;
+                    break;
+                }
+            }
+            if (resolvedVersion == nil) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"No compatible version was found for required dependency %@.", dependencyProjectID];
+                return NO;
+            }
+        } else {
+            if (errorMessage) *errorMessage = @"A required dependency has no project ID or pinned version ID, so it cannot be installed automatically.";
+            return NO;
+        }
+
+        NSDictionary *dependencyProject = nil;
+        if (dependencyProjectID.length > 0) {
+            self.modrinth.lastError = nil;
+            dependencyProject = [self.modrinth getEndpoint:[NSString stringWithFormat:@"project/%@", dependencyProjectID] params:nil];
+        }
+        NSString *dependencyTitle = [dependencyProject[@"title"] isKindOfClass:NSString.class]
+            ? dependencyProject[@"title"] : (dependencyProjectID.length > 0 ? dependencyProjectID : dependencyVersionID);
+
+        if (![self appendModrinthVersionToInstallPlan:resolvedVersion
+                                                title:dependencyTitle
+                                         gameVersions:gameVersions
+                                              loaders:loaders
+                                      targetDirectory:targetDirectory
+                                              visited:visited
+                                                 plan:plan
+                                          errorMessage:errorMessage]) {
+            return NO;
+        }
+    }
+
+    NSDictionary *file = [self primaryFileForModrinthVersion:version];
+    if (![file isKindOfClass:NSDictionary.class]) {
+        if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ has no downloadable file.", title ?: @"A dependency"];
+        return NO;
+    }
+    NSString *rawFilename = [file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"";
+    NSString *filename = rawFilename.lastPathComponent;
+    if (filename.length == 0 || [filename isEqualToString:@"."] || [filename isEqualToString:@".."] ||
+        [filename rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        ![filename.pathExtension.lowercaseString isEqualToString:@"jar"]) {
+        if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ is not a downloadable JAR mod.", title ?: filename];
+        return NO;
+    }
+
+    NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
+    NSString *gameDirectory = targetDirectory.stringByDeletingLastPathComponent;
+    if (![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory) ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory)) {
+        if (errorMessage) *errorMessage = @"The mod installation path is outside the selected profile or crosses a symbolic link.";
+        return NO;
+    }
+    NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
+
+    for (NSDictionary *plannedEntry in plan) {
+        if ([plannedEntry[@"targetPath"] isEqualToString:targetPath]) {
+            NSDictionary *plannedFile = plannedEntry[@"file"];
+            NSDictionary *plannedHashes = [plannedFile[@"hashes"] isKindOfClass:NSDictionary.class] ? plannedFile[@"hashes"] : @{};
+            BOOL sameContent = NO;
+            for (NSString *algorithm in @[@"sha512", @"sha256", @"sha1"]) {
+                NSString *incomingDigest = hashes[algorithm];
+                NSString *plannedDigest = plannedHashes[algorithm];
+                if ([incomingDigest isKindOfClass:NSString.class] && [plannedDigest isKindOfClass:NSString.class]) {
+                    if ([incomingDigest caseInsensitiveCompare:plannedDigest] != NSOrderedSame) {
+                        if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Two required dependencies use the same filename (%@) but publish different contents.", filename];
+                        return NO;
+                    }
+                    sameContent = YES;
+                    break;
+                }
+            }
+            if (sameContent) return YES;
+            if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Two required dependencies use the same filename (%@), but their contents cannot be safely identified as identical.", filename];
+            return NO;
+        }
+    }
+
+    if ([NSFileManager.defaultManager fileExistsAtPath:targetPath] &&
+        [self verifyDownloadedFileAtPath:targetPath hashes:hashes error:nil]) {
+        return YES;
+    }
+
+    [plan addObject:@{
+        @"file": file,
+        @"title": title ?: filename,
+        @"targetPath": targetPath
+    }];
+    return YES;
+}
+
+- (void)prepareInstallPlanForFile:(NSDictionary *)file
+                          project:(NSDictionary *)project
+                          version:(NSDictionary *)version {
+    (void)file;
+    NSString *gameDirectory = [self gameDirectoryForSelectedProfile];
+    if (gameDirectory.length == 0) {
+        [self showError:@"The selected Minecraft profile has no valid game directory."];
+        return;
+    }
+    NSString *targetDirectory = [[gameDirectory stringByAppendingPathComponent:@"mods"] stringByStandardizingPath];
+    NSMutableArray<NSDictionary *> *plan = [NSMutableArray new];
+    NSMutableSet<NSString *> *visited = [NSMutableSet new];
+    NSArray<NSString *> *gameVersions = [version[@"game_versions"] isKindOfClass:NSArray.class] ? version[@"game_versions"] : @[];
+    NSArray<NSString *> *loaders = [version[@"loaders"] isKindOfClass:NSArray.class] ? version[@"loaders"] : @[];
+    self.navigationItem.prompt = @"Checking required dependencies…";
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *dependencyError = nil;
+        BOOL resolved = [self appendModrinthVersionToInstallPlan:version
+                                                            title:project[@"title"] ?: @"Selected mod"
+                                                     gameVersions:gameVersions
+                                                          loaders:loaders
+                                                  targetDirectory:targetDirectory
+                                                          visited:visited
+                                                             plan:plan
+                                                      errorMessage:&dependencyError];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.navigationItem.prompt = nil;
+            if (!resolved) {
+                [self showError:dependencyError ?: @"Could not resolve this mod's required dependencies."];
+                return;
+            }
+            if (plan.count == 0) {
+                [self showMessage:@"Already installed" message:@"The selected mod and all required dependencies are already installed and passed checksum verification."];
+                return;
+            }
+            [self presentInstallPlan:plan targetDirectory:targetDirectory];
+        });
+    });
+}
+
+- (void)presentInstallPlan:(NSArray<NSDictionary *> *)plan targetDirectory:(NSString *)targetDirectory {
+    NSMutableArray<NSString *> *lines = [NSMutableArray new];
+    for (NSDictionary *item in plan) {
+        NSDictionary *file = item[@"file"];
+        [lines addObject:[NSString stringWithFormat:@"• %@", item[@"title"] ?: file[@"filename"] ?: @"Mod"]];
+    }
+    NSString *message = [NSString stringWithFormat:@"Z Launcher will install %lu required file(s), in dependency order:\n\n%@\n\nMinecraft version and loader compatibility were checked before downloading.",
+        (unsigned long)plan.count, [lines componentsJoinedByString:@"\n"]];
+    UIAlertController *confirmation = [UIAlertController
+        alertControllerWithTitle:@"Install mod and dependencies?"
+        message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Install" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        self.pendingInstallPlan = plan;
+        self.pendingInstallDirectory = targetDirectory;
+        self.pendingInstallPlanIndex = 0;
+        self.pendingInstallIdentifier = NSUUID.UUID.UUIDString;
+        self.cancelledByUser = NO;
+        self.installingDependencyPlan = YES;
+        if (![self persistPendingInstallPlan]) {
+            [self clearPendingInstallPlan];
+            [self showError:@"Could not save the installation queue. No downloads were started."];
+            return;
+        }
+
+        self.downloadAlert = [UIAlertController
+            alertControllerWithTitle:@"Installing mods"
+            message:@"Preparing downloads…"
+            preferredStyle:UIAlertControllerStyleAlert];
+        __weak typeof(self) weakSelf = self;
+        [self.downloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *cancelAction) {
+            weakSelf.cancelledByUser = YES;
+            NSString *activeIdentifier = [weakSelf.activeDownloadIdentifier copy];
+            if (activeIdentifier.length > 0) {
+                [[ZLauncherBackgroundDownloadManager sharedManager]
+                    cancelDownloadWithIdentifier:activeIdentifier];
+            } else {
+                [weakSelf.activeDownloadTask cancel];
+            }
+            [weakSelf clearPendingInstallPlan];
+            [weakSelf finishDownloadWithTitle:nil message:nil];
+        }]];
+        [self presentViewController:self.downloadAlert animated:YES completion:^{
+            [self downloadNextInstallPlanItem];
+        }];
+    }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
+}
+
+- (BOOL)persistPendingInstallPlan {
+    if (self.pendingInstallPlan.count == 0 ||
+        self.pendingInstallDirectory.length == 0 ||
+        self.pendingInstallIdentifier.length == 0) return NO;
+
+    NSDictionary *state = @{
+        @"formatVersion": @1,
+        @"identifier": self.pendingInstallIdentifier,
+        @"plan": self.pendingInstallPlan,
+        @"targetDirectory": self.pendingInstallDirectory,
+        @"index": @(self.pendingInstallPlanIndex)
+    };
+    NSError *serializationError = nil;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:state options:0 error:&serializationError];
+    if (!data) {
+        NSLog(@"[ZLauncher] Could not persist the mod installation queue: %@", serializationError.localizedDescription);
+        return NO;
+    }
+    [[NSUserDefaults standardUserDefaults] setObject:data forKey:@"zlauncher.pending-modrinth-install"];
+    return YES;
+}
+
+- (void)clearPendingInstallPlan {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
+    self.pendingInstallPlan = nil;
+    self.pendingInstallDirectory = nil;
+    self.pendingInstallIdentifier = nil;
+    self.pendingInstallPlanIndex = 0;
+    self.activeDownloadIdentifier = nil;
+    self.installingDependencyPlan = NO;
+}
+
+- (void)downloadNextInstallPlanItem {
+    if (!self.installingDependencyPlan || self.cancelledByUser) {
+        [self finishDownloadWithTitle:nil message:nil];
+        [self clearPendingInstallPlan];
+        return;
+    }
+
+    if (self.pendingInstallPlanIndex >= self.pendingInstallPlan.count) {
+        NSUInteger installedCount = self.pendingInstallPlan.count;
+        [self clearPendingInstallPlan];
+        [self finishDownloadWithTitle:@"Installation complete"
+                               message:[NSString stringWithFormat:@"Installed and verified %lu mod file(s), including required dependencies.", (unsigned long)installedCount]];
+        return;
+    }
+
+    NSDictionary *entry = self.pendingInstallPlan[self.pendingInstallPlanIndex];
+    NSDictionary *file = [entry[@"file"] isKindOfClass:NSDictionary.class] ? entry[@"file"] : nil;
+    NSString *targetPath = [entry[@"targetPath"] isKindOfClass:NSString.class] ? entry[@"targetPath"] : nil;
+    NSString *filename = targetPath.lastPathComponent;
+    NSString *gameDirectory = self.pendingInstallDirectory.stringByDeletingLastPathComponent;
+    NSURL *downloadURL = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+
+    if (!file || targetPath.length == 0 ||
+        downloadURL == nil || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory)) {
+        [self finishDownloadWithTitle:@"Install stopped"
+                               message:[NSString stringWithFormat:@"%@ has an invalid URL or destination path.", filename ?: @"The selected file"]];
+        [self clearPendingInstallPlan];
+        return;
+    }
+
+    NSString *status = [NSString stringWithFormat:@"Downloading %lu of %lu: %@",
+        (unsigned long)(self.pendingInstallPlanIndex + 1),
+        (unsigned long)self.pendingInstallPlan.count,
+        filename];
+    self.downloadAlert.message = status;
+
+    NSString *taskIdentifier = [NSString stringWithFormat:@"%@-%lu",
+        self.pendingInstallIdentifier, (unsigned long)self.pendingInstallPlanIndex];
+    self.activeDownloadIdentifier = taskIdentifier;
+    NSDictionary *taskMetadata = @{
+        @"kind": @"modrinth-install-plan",
+        @"planIdentifier": self.pendingInstallIdentifier,
+        @"planIndex": @(self.pendingInstallPlanIndex),
+        @"targetPath": targetPath,
+        @"gameDirectory": gameDirectory
+    };
+
+    __weak typeof(self) weakSelf = self;
+    [[ZLauncherBackgroundDownloadManager sharedManager]
+        downloadURL:downloadURL
+        identifier:taskIdentifier
+        metadata:taskMetadata
+        completion:^(NSURL *location, NSHTTPURLResponse *response, NSError *error) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        ZLauncherBackgroundDownloadManager *downloadManager = [ZLauncherBackgroundDownloadManager sharedManager];
+        if (strongSelf.cancelledByUser || error.code == NSURLErrorCancelled) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+                strongSelf.activeDownloadIdentifier = nil;
+                [strongSelf finishDownloadWithTitle:nil message:nil];
+                [strongSelf clearPendingInstallPlan];
+            });
+            return;
+        }
+
+        if (error != nil || response == nil ||
+            ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
+            response.statusCode < 200 || response.statusCode >= 300 ||
+            location == nil) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+                strongSelf.activeDownloadIdentifier = nil;
+                [strongSelf finishDownloadWithTitle:@"Install stopped"
+                                             message:[NSString stringWithFormat:@"Could not download %@: %@",
+                                                filename,
+                                                error.localizedDescription ?: @"The server returned an invalid response."]];
+                [strongSelf clearPendingInstallPlan];
+            });
+            return;
+        }
+
+        NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
+        NSString *verificationError = nil;
+        if (![strongSelf verifyDownloadedFileAtPath:location.path hashes:hashes error:&verificationError]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+                strongSelf.activeDownloadIdentifier = nil;
+                [strongSelf finishDownloadWithTitle:@"Checksum verification failed"
+                                             message:[NSString stringWithFormat:@"%@ was not installed. %@",
+                                                filename, verificationError ?: @"The provider did not supply a valid supported checksum."]];
+                [strongSelf clearPendingInstallPlan];
+            });
+            return;
+        }
+
+        NSError *installError = nil;
+        if (![strongSelf installDownloadedFileAtURL:location
+                                             toPath:targetPath
+                              withinGameDirectory:gameDirectory
+                                             error:&installError]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+                strongSelf.activeDownloadIdentifier = nil;
+                [strongSelf finishDownloadWithTitle:@"Install stopped"
+                                             message:[NSString stringWithFormat:@"Could not safely install %@: %@",
+                                                filename, installError.localizedDescription ?: @"File operation failed."]];
+                [strongSelf clearPendingInstallPlan];
+            });
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
+            strongSelf.activeDownloadIdentifier = nil;
+            strongSelf.pendingInstallPlanIndex += 1;
+            if (![strongSelf persistPendingInstallPlan]) {
+                [strongSelf finishDownloadWithTitle:@"Installation paused"
+                                             message:@"The file was installed, but the remaining queue could not be saved. Re-open Content Library to continue manually."];
+                [strongSelf clearPendingInstallPlan];
+                return;
+            }
+            [strongSelf downloadNextInstallPlanItem];
+        });
+    }];
+}
+
+- (void)restorePendingInstallPlanIfNeeded {
+    if (self.installingDependencyPlan || self.viewIfLoaded.window == nil) return;
+
+    NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"zlauncher.pending-modrinth-install"];
+    if (data.length == 0) return;
+
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![object isKindOfClass:NSDictionary.class]) {
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
+        return;
+    }
+    NSDictionary *state = object;
+    NSArray *plan = [state[@"plan"] isKindOfClass:NSArray.class] ? state[@"plan"] : nil;
+    NSString *identifier = [state[@"identifier"] isKindOfClass:NSString.class] ? state[@"identifier"] : nil;
+    NSString *targetDirectory = [state[@"targetDirectory"] isKindOfClass:NSString.class] ? state[@"targetDirectory"] : nil;
+    NSUInteger index = [state[@"index"] respondsToSelector:@selector(unsignedIntegerValue)]
+        ? [state[@"index"] unsignedIntegerValue] : NSUIntegerMax;
+    NSString *gameDirectory = targetDirectory.stringByDeletingLastPathComponent;
+
+    if (plan.count == 0 || identifier.length == 0 ||
+        ![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory) ||
+        index > plan.count) {
+        if (identifier.length > 0 && index < plan.count) {
+            NSString *staleTaskIdentifier = [NSString stringWithFormat:@"%@-%lu", identifier, (unsigned long)index];
+            [[ZLauncherBackgroundDownloadManager sharedManager] cancelDownloadWithIdentifier:staleTaskIdentifier];
+            [[ZLauncherBackgroundDownloadManager sharedManager] removeDownloadRecordForIdentifier:staleTaskIdentifier];
+        }
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
+        return;
+    }
+
+    self.pendingInstallPlan = plan;
+    self.pendingInstallDirectory = targetDirectory;
+    self.pendingInstallIdentifier = identifier;
+    self.pendingInstallPlanIndex = index;
+    self.cancelledByUser = NO;
+    self.installingDependencyPlan = YES;
+
+    self.downloadAlert = [UIAlertController
+        alertControllerWithTitle:@"Resuming mod installation"
+        message:@"Reconnecting to the background download queue…"
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [self.downloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        weakSelf.cancelledByUser = YES;
+        if (weakSelf.activeDownloadIdentifier.length > 0) {
+            [[ZLauncherBackgroundDownloadManager sharedManager]
+                cancelDownloadWithIdentifier:weakSelf.activeDownloadIdentifier];
+        } else {
+            [weakSelf downloadNextInstallPlanItem];
+        }
+    }]];
+    [self presentViewController:self.downloadAlert animated:YES completion:^{
+        [self downloadNextInstallPlanItem];
+    }];
+}
+
+- (void)confirmInstallFile:(NSDictionary *)file
+                   project:(NSDictionary *)project
+                   version:(NSDictionary *)version {
+    if ([self.projectType isEqualToString:@"mod"]) {
+        [self prepareInstallPlanForFile:file project:project version:version];
+        return;
+    }
+
+    NSString *rawFilename = [file[@"filename"] isKindOfClass:NSString.class] ? file[@"filename"] : @"";
+    NSString *filename = rawFilename.lastPathComponent;
+    if (filename.length == 0 || [filename isEqualToString:@"."] || [filename isEqualToString:@".."] ||
+        [filename rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+        [self showError:@"The provider returned an unsafe filename. The file was not installed."];
+        return;
+    }
+    NSString *extension = filename.pathExtension.lowercaseString;
+    BOOL validFile = [self.projectType isEqualToString:@"resourcepack"]
+        ? [extension isEqualToString:@"zip"]
+        : [self.projectType isEqualToString:@"shader"] ? [extension isEqualToString:@"zip"] : NO;
+
+    if (!validFile) {
+        [self showError:[NSString stringWithFormat:@"The provider file is %@, but %@ projects need a ZIP file.",
+            extension.length ? extension : @"unknown type", self.projectType]];
+        return;
+    }
+
+    NSString *baseDirectory = [self gameDirectoryForSelectedProfile];
+    if (baseDirectory.length == 0) {
+        [self showError:@"The selected installation game-data directory is unavailable."];
+        return;
+    }
+    NSString *targetDirectory = [baseDirectory stringByAppendingPathComponent:[self targetFolderName]];
+    NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
+    if (![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:baseDirectory] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:baseDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetDirectory, baseDirectory) ||
+        ZLauncherContentPathContainsSymlink(targetPath, baseDirectory)) {
+        [self showError:@"The content destination is outside the selected installation or crosses a symbolic link."];
+        return;
+    }
+
+    BOOL fileAlreadyExists = [NSFileManager.defaultManager fileExistsAtPath:targetPath];
+    NSString *confirmationTitle = fileAlreadyExists ? @"Replace existing file?" : @"Install this file?";
+    NSString *confirmationMessage = [NSString stringWithFormat:@"%@\n\nDestination: %@", filename, targetDirectory];
+    UIAlertController *confirmation = [UIAlertController
+        alertControllerWithTitle:confirmationTitle
+        message:confirmationMessage
+        preferredStyle:UIAlertControllerStyleAlert];
+
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [confirmation addAction:[UIAlertAction actionWithTitle:fileAlreadyExists ? @"Replace" : @"Install" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self beginDownloadFile:file toPath:targetPath project:project gameDirectory:baseDirectory];
+    }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
+}
+
+- (NSString *)sha512ForFileAtPath:(NSString *)path {
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return nil;
+
+    CC_SHA512_CTX context;
+    CC_SHA512_Init(&context);
+    while (YES) {
+        @autoreleasepool {
+            NSData *chunk = [handle readDataOfLength:1024 * 1024];
+            if (chunk.length == 0) break;
+            CC_SHA512_Update(&context, chunk.bytes, (CC_LONG)chunk.length);
+        }
+    }
+    [handle closeFile];
+
+    unsigned char digest[CC_SHA512_DIGEST_LENGTH];
+    CC_SHA512_Final(digest, &context);
+    NSMutableString *result = [NSMutableString stringWithCapacity:CC_SHA512_DIGEST_LENGTH * 2];
+    for (NSUInteger index = 0; index < CC_SHA512_DIGEST_LENGTH; index++) {
+        [result appendFormat:@"%02x", digest[index]];
+    }
+    return result;
+}
+
+- (NSString *)sha256ForFileAtPath:(NSString *)path {
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return nil;
+
+    CC_SHA256_CTX context;
+    CC_SHA256_Init(&context);
+    while (YES) {
+        @autoreleasepool {
+            NSData *chunk = [handle readDataOfLength:1024 * 1024];
+            if (chunk.length == 0) break;
+            CC_SHA256_Update(&context, chunk.bytes, (CC_LONG)chunk.length);
+        }
+    }
+    [handle closeFile];
+
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(digest, &context);
+    NSMutableString *result = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (NSUInteger index = 0; index < CC_SHA256_DIGEST_LENGTH; index++) {
+        [result appendFormat:@"%02x", digest[index]];
+    }
+    return result;
+}
+
+- (NSString *)sha1ForFileAtPath:(NSString *)path {
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return nil;
+
+    CC_SHA1_CTX context;
+    CC_SHA1_Init(&context);
+    while (YES) {
+        @autoreleasepool {
+            NSData *chunk = [handle readDataOfLength:1024 * 1024];
+            if (chunk.length == 0) break;
+            CC_SHA1_Update(&context, chunk.bytes, (CC_LONG)chunk.length);
+        }
+    }
+    [handle closeFile];
+
+    unsigned char digest[CC_SHA1_DIGEST_LENGTH];
+    CC_SHA1_Final(digest, &context);
+    NSMutableString *result = [NSMutableString stringWithCapacity:CC_SHA1_DIGEST_LENGTH * 2];
+    for (NSUInteger index = 0; index < CC_SHA1_DIGEST_LENGTH; index++) {
+        [result appendFormat:@"%02x", digest[index]];
+    }
+    return result;
+}
+
+// Verify every publisher-supplied digest we know how to check. Prefer modern
+// digests when available, but retain SHA-1 support for Mojang/legacy metadata.
+- (BOOL)verifyDownloadedFileAtPath:(NSString *)path
+                            hashes:(NSDictionary *)hashes
+                             error:(NSString **)errorMessage {
+    NSArray<NSString *> *algorithms = @[@"sha512", @"sha256", @"sha1"];
+    BOOL foundKnownDigest = NO;
+
+    for (NSString *algorithm in algorithms) {
+        id expectedValue = hashes[algorithm];
+        if (![expectedValue isKindOfClass:NSString.class] || [expectedValue length] == 0) continue;
+        foundKnownDigest = YES;
+
+        NSString *actual = nil;
+        if ([algorithm isEqualToString:@"sha512"]) actual = [self sha512ForFileAtPath:path];
+        else if ([algorithm isEqualToString:@"sha256"]) actual = [self sha256ForFileAtPath:path];
+        else actual = [self sha1ForFileAtPath:path];
+
+        if (actual.length == 0 || ![actual.lowercaseString isEqualToString:[expectedValue lowercaseString]]) {
+            if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ checksum did not match.", algorithm.uppercaseString];
+            return NO;
+        }
+    }
+
+    if (!foundKnownDigest && errorMessage) {
+        *errorMessage = @"The provider did not publish a supported SHA-512, SHA-256 or SHA-1 checksum.";
+    }
+    return foundKnownDigest;
+}
+
+- (BOOL)installDownloadedFileAtURL:(NSURL *)downloadURL
+                            toPath:(NSString *)targetPath
+                withinGameDirectory:(NSString *)gameDirectory
+                             error:(NSError **)error {
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    NSString *parentDirectory = targetPath.stringByDeletingLastPathComponent;
+    if (gameDirectory.length == 0 ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:parentDirectory insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory) ||
+        ZLauncherContentPathContainsSymlink(parentDirectory, gameDirectory)) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherContentLibrary" code:20
+            userInfo:@{NSLocalizedDescriptionKey:@"The content destination escaped the selected installation or crossed a symbolic link."}];
+        return NO;
+    }
+    NSError *directoryError = nil;
+    if (![fileManager createDirectoryAtPath:parentDirectory withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+        if (error) *error = directoryError;
+        return NO;
+    }
+    if (![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory) ||
+        ZLauncherContentPathContainsSymlink(parentDirectory, gameDirectory)) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherContentLibrary" code:21
+            userInfo:@{NSLocalizedDescriptionKey:@"The content destination changed during installation and is no longer safe."}];
+        return NO;
+    }
+
+    NSString *backupPath = [targetPath stringByAppendingFormat:@".zlauncher-backup-%@", NSUUID.UUID.UUIDString];
+    BOOL hasExistingFile = [fileManager fileExistsAtPath:targetPath];
+
+    if (hasExistingFile && ![fileManager moveItemAtPath:targetPath toPath:backupPath error:error]) {
+        return NO;
+    }
+
+    if (![fileManager moveItemAtURL:downloadURL toURL:[NSURL fileURLWithPath:targetPath] error:error]) {
+        if (hasExistingFile) {
+            NSError *restoreError = nil;
+            [fileManager moveItemAtPath:backupPath toPath:targetPath error:&restoreError];
+            if (restoreError) {
+                NSLog(@"[ZLauncher] Failed to restore previous content file: %@", restoreError.localizedDescription);
+            }
+        }
+        return NO;
+    }
+
+    if (hasExistingFile) {
+        [fileManager removeItemAtPath:backupPath error:nil];
+    }
+    return YES;
+}
+
+- (void)finishDownloadWithTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *progressAlert = self.downloadAlert;
+    self.downloadAlert = nil;
+    self.activeDownloadTask = nil;
+
+    void (^presentResult)(void) = ^{
+        if (title.length > 0 && self.viewIfLoaded.window != nil) {
+            [self showMessage:title message:message ?: @""];
+        }
+    };
+
+    if (progressAlert.presentingViewController != nil) {
+        [progressAlert dismissViewControllerAnimated:YES completion:presentResult];
+    } else {
+        presentResult();
+    }
+}
+
+- (BOOL)persistPendingSingleDownloadState:(NSDictionary *)state {
+    if (![state isKindOfClass:NSDictionary.class] ||
+        ![NSJSONSerialization isValidJSONObject:state]) return NO;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
+    if (!data) return NO;
+    [[NSUserDefaults standardUserDefaults] setObject:data forKey:@"zlauncher.pending-content-download"];
+    return YES;
+}
+
+- (void)clearPendingSingleDownloadState {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-content-download"];
+    self.activeDownloadIdentifier = nil;
+}
+
+- (void)restorePendingSingleDownloadIfNeeded {
+    if (self.installingDependencyPlan || self.activeDownloadIdentifier.length > 0 ||
+        self.viewIfLoaded.window == nil) return;
+
+    NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"zlauncher.pending-content-download"];
+    if (data.length == 0) return;
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![object isKindOfClass:NSDictionary.class]) {
+        [self clearPendingSingleDownloadState];
+        return;
+    }
+
+    NSDictionary *state = object;
+    NSDictionary *file = [state[@"file"] isKindOfClass:NSDictionary.class] ? state[@"file"] : nil;
+    NSDictionary *project = [state[@"project"] isKindOfClass:NSDictionary.class] ? state[@"project"] : @{};
+    NSString *identifier = [state[@"identifier"] isKindOfClass:NSString.class] ? state[@"identifier"] : nil;
+    NSString *targetPath = [state[@"targetPath"] isKindOfClass:NSString.class] ? state[@"targetPath"] : nil;
+    NSString *gameDirectory = [state[@"gameDirectory"] isKindOfClass:NSString.class] ? state[@"gameDirectory"] : nil;
+    NSURL *url = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+
+    if (!file || identifier.length == 0 || targetPath.length == 0 ||
+        gameDirectory.length == 0 || ![url.scheme.lowercaseString isEqualToString:@"https"] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory)) {
+        if (identifier.length > 0) {
+            [[ZLauncherBackgroundDownloadManager sharedManager] cancelDownloadWithIdentifier:identifier];
+            [[ZLauncherBackgroundDownloadManager sharedManager] removeDownloadRecordForIdentifier:identifier];
+        }
+        [self clearPendingSingleDownloadState];
+        return;
+    }
+
+    [self startSingleContentDownload:file
+                            project:project
+                          targetPath:targetPath
+                       gameDirectory:gameDirectory
+                          identifier:identifier
+                            resuming:YES];
+}
+
+- (void)startSingleContentDownload:(NSDictionary *)file
+                           project:(NSDictionary *)project
+                         targetPath:(NSString *)targetPath
+                      gameDirectory:(NSString *)gameDirectory
+                         identifier:(NSString *)identifier
+                           resuming:(BOOL)resuming {
+    NSURL *downloadURL = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+    if (!downloadURL || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
+        [[ZLauncherBackgroundDownloadManager sharedManager] removeDownloadRecordForIdentifier:identifier];
+        [self clearPendingSingleDownloadState];
+        [self showError:@"The provider returned an invalid HTTPS download URL."];
+        return;
+    }
+
+    self.cancelledByUser = NO;
+    self.activeDownloadIdentifier = identifier;
+    self.downloadAlert = [UIAlertController
+        alertControllerWithTitle:(resuming ? @"Resuming download" : @"Downloading")
+        message:file[@"filename"] ?: @"Content file"
+        preferredStyle:UIAlertControllerStyleAlert];
+
+    __weak typeof(self) weakSelf = self;
+    [self.downloadAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        weakSelf.cancelledByUser = YES;
+        [[ZLauncherBackgroundDownloadManager sharedManager] cancelDownloadWithIdentifier:identifier];
+        [weakSelf clearPendingSingleDownloadState];
+        [weakSelf finishDownloadWithTitle:nil message:nil];
+    }]];
+    [self presentViewController:self.downloadAlert animated:YES completion:nil];
+
+    [[ZLauncherBackgroundDownloadManager sharedManager]
+        downloadURL:downloadURL
+        identifier:identifier
+        metadata:@{@"kind":@"content-library-file",
+                   @"targetPath":targetPath,
+                   @"gameDirectory":gameDirectory,
+                   @"filename":file[@"filename"] ?: targetPath.lastPathComponent}
+        completion:^(NSURL *location, NSHTTPURLResponse *response, NSError *error) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        ZLauncherBackgroundDownloadManager *downloadManager = [ZLauncherBackgroundDownloadManager sharedManager];
+
+        if (strongSelf.cancelledByUser || error.code == NSURLErrorCancelled) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
+                [strongSelf finishDownloadWithTitle:nil message:nil];
+            });
+            return;
+        }
+
+        if (error || !location || !response ||
+            ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
+            response.statusCode < 200 || response.statusCode >= 300) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
+                [strongSelf finishDownloadWithTitle:@"Download failed"
+                                             message:error.localizedDescription ?: @"The provider returned an invalid HTTPS response."];
+            });
+            return;
+        }
+
+        NSNumber *expectedSize = file[@"size"];
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:location.path error:nil];
+        unsigned long long actualSize = [attributes[NSFileSize] unsignedLongLongValue];
+        if (expectedSize.unsignedLongLongValue > 0 &&
+            actualSize != expectedSize.unsignedLongLongValue) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
+                [strongSelf finishDownloadWithTitle:@"Verification failed"
+                                             message:@"The downloaded file size did not match the provider metadata."];
+            });
+            return;
+        }
+
+        NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
+        NSString *verificationError = nil;
+        if (![strongSelf verifyDownloadedFileAtPath:location.path hashes:hashes error:&verificationError]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
+                [strongSelf finishDownloadWithTitle:@"Verification failed"
+                                             message:verificationError ?: @"The downloaded file could not be verified. It was not installed."];
+            });
+            return;
+        }
+
+        NSError *moveError = nil;
+        if (![strongSelf installDownloadedFileAtURL:location
+                                             toPath:targetPath
+                              withinGameDirectory:gameDirectory
+                                             error:&moveError]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [downloadManager removeDownloadRecordForIdentifier:identifier];
+                [strongSelf clearPendingSingleDownloadState];
+                [strongSelf finishDownloadWithTitle:@"Install failed"
+                                             message:moveError.localizedDescription ?: @"Could not move the downloaded file into the game folder."];
+            });
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSString *projectName = project[@"title"] ?: @"Content";
+            [downloadManager removeDownloadRecordForIdentifier:identifier];
+            [strongSelf clearPendingSingleDownloadState];
+            [strongSelf finishDownloadWithTitle:@"Installed"
+                                         message:[NSString stringWithFormat:@"%@ was installed into %@.",
+                                                  projectName, targetPath.stringByDeletingLastPathComponent]];
+        });
+    }];
+}
+
+- (void)beginDownloadFile:(NSDictionary *)file
+                   toPath:(NSString *)targetPath
+                  project:(NSDictionary *)project
+            gameDirectory:(NSString *)gameDirectory {
+    NSURL *downloadURL = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+    if (downloadURL == nil || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"]) {
+        [self showError:@"The provider returned an invalid download URL."];
+        return;
+    }
+
+    NSError *directoryError = nil;
+    NSString *directory = targetPath.stringByDeletingLastPathComponent;
+    if (![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory) ||
+        ![NSFileManager.defaultManager createDirectoryAtPath:directory
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:&directoryError]) {
+        [self showError:directoryError.localizedDescription ?: @"The content destination is invalid or could not be created."];
+        return;
+    }
+
+    NSString *identifier = NSUUID.UUID.UUIDString;
+    NSDictionary *state = @{
+        @"formatVersion":@1,
+        @"identifier":identifier,
+        @"file":file,
+        @"project":project ?: @{},
+        @"targetPath":targetPath,
+        @"gameDirectory":gameDirectory
+    };
+    if (![self persistPendingSingleDownloadState:state]) {
+        [self showError:@"Could not save the download task. No file was installed."];
+        return;
+    }
+
+    [self startSingleContentDownload:file
+                            project:project ?: @{}
+                          targetPath:targetPath
+                       gameDirectory:gameDirectory
+                          identifier:identifier
+                            resuming:NO];
+}
+
+- (void)showError:(NSString *)message {
+    [self showMessage:@"Content Library" message:message];
+}
+
+- (void)showMessage:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:title
+        message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    if (self.viewIfLoaded.window != nil) {
+        [self presentViewController:alert animated:YES completion:nil];
+    }
+}
+
+@end

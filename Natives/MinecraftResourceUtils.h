@@ -10,6 +10,7 @@
 
 + (void)processVersion:(NSMutableDictionary *)json inheritsFrom:(NSMutableDictionary *)inheritsFrom;
 + (void)tweakVersionJson:(NSMutableDictionary *)json;
++ (void)tweakVersionJson:(NSMutableDictionary *)json gameDirectory:(NSString *)gameDirectory;
 
 + (NSObject *)findVersion:(NSString *)version inList:(NSArray *)list;
 + (NSObject *)findNearestVersion:(NSObject *)version expectedType:(int)type;

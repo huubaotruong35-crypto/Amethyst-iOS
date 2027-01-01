@@ -17,6 +17,8 @@
 #import "MinecraftResourceUtils.h"
 #import "PLProfiles.h"
 #import "SurfaceViewController.h"
+#import "ZLauncherSDL3Bridge.h"
+#import "ZLauncherGameDataUtils.h"
 #import "TrackedTextField.h"
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
@@ -25,9 +27,223 @@
 #include "utils.h"
 
 #include <dlfcn.h>
+#include <errno.h>
+#include <limits.h>
+#include <sys/stat.h>
 
 int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *buffer, size_t buffersize);
 #define MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT        6
+
+
+static BOOL ZLMeasureWorldTreeAtPath(NSString *path,
+                                     unsigned long long *totalBytes,
+                                     NSError **error) {
+    struct stat fileInfo;
+    if (lstat(path.fileSystemRepresentation, &fileInfo) != 0) {
+        if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain
+                                                 code:errno
+                                             userInfo:@{NSFilePathErrorKey:path,
+                                                        NSLocalizedDescriptionKey:@"Could not inspect a world save file."}];
+        return NO;
+    }
+
+    // Never follow symbolic links while preparing an automatic backup.
+    if (S_ISLNK(fileInfo.st_mode)) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldBackup"
+                                                 code:ELOOP
+                                             userInfo:@{NSFilePathErrorKey:path,
+                                                        NSLocalizedDescriptionKey:@"A symbolic link was found inside the saves folder. Backup was skipped to avoid copying data outside the installation."}];
+        return NO;
+    }
+
+    if (S_ISDIR(fileInfo.st_mode)) {
+        NSArray<NSString *> *children = [[NSFileManager defaultManager]
+            contentsOfDirectoryAtPath:path error:error];
+        if (!children) return NO;
+        for (NSString *child in children) {
+            if (!ZLMeasureWorldTreeAtPath([path stringByAppendingPathComponent:child],
+                                          totalBytes, error)) return NO;
+        }
+        return YES;
+    }
+
+    if (!S_ISREG(fileInfo.st_mode)) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldBackup"
+                                                 code:EINVAL
+                                             userInfo:@{NSFilePathErrorKey:path,
+                                                        NSLocalizedDescriptionKey:@"The saves folder contains an unsupported file type. Backup was skipped."}];
+        return NO;
+    }
+
+    unsigned long long fileBytes = (unsigned long long)fileInfo.st_size;
+    if (ULLONG_MAX - *totalBytes < fileBytes) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldBackup"
+                                                 code:EOVERFLOW
+                                             userInfo:@{NSLocalizedDescriptionKey:@"The saves folder is too large to measure safely."}];
+        return NO;
+    }
+    *totalBytes += fileBytes;
+    return YES;
+}
+
+static BOOL ZLEnsurePlainDirectory(NSString *path, NSError **error) {
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    if (![fileManager fileExistsAtPath:path]) {
+        if (![fileManager createDirectoryAtPath:path
+                    withIntermediateDirectories:YES
+                                     attributes:nil
+                                          error:error]) return NO;
+    }
+
+    struct stat fileInfo;
+    if (lstat(path.fileSystemRepresentation, &fileInfo) != 0 ||
+        S_ISLNK(fileInfo.st_mode) || !S_ISDIR(fileInfo.st_mode)) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldBackup"
+                                                 code:EINVAL
+                                             userInfo:@{NSFilePathErrorKey:path,
+                                                        NSLocalizedDescriptionKey:@"The backup destination is not a regular directory."}];
+        return NO;
+    }
+    return YES;
+}
+
+static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
+                                         NSString *profileName,
+                                         NSString *versionIdentifier) {
+    if (gameDirectory.length == 0) return;
+
+    NSString *savesPath = [gameDirectory stringByAppendingPathComponent:@"saves"];
+    struct stat savesInfo;
+    if (lstat(savesPath.fileSystemRepresentation, &savesInfo) != 0) {
+        if (errno != ENOENT) NSLog(@"[WorldBackup] Could not inspect saves folder: %s", strerror(errno));
+        return; // No worlds installed yet.
+    }
+    if (S_ISLNK(savesInfo.st_mode) || !S_ISDIR(savesInfo.st_mode) ||
+        ![ZLauncherGameDataUtils isPath:savesPath insideDirectory:gameDirectory]) {
+        NSLog(@"[WorldBackup] Skipped an unsafe or invalid saves directory.");
+        return;
+    }
+
+    NSError *backupError = nil;
+    unsigned long long worldBytes = 0;
+    if (!ZLMeasureWorldTreeAtPath(savesPath, &worldBytes, &backupError)) {
+        NSLog(@"[WorldBackup] Backup preflight failed: %@", backupError.localizedDescription);
+        return;
+    }
+    if (worldBytes == 0) return;
+
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    NSURL *documentsURL = [fileManager URLForDirectory:NSDocumentDirectory
+                                             inDomain:NSUserDomainMask
+                                    appropriateForURL:nil
+                                               create:YES
+                                                error:&backupError];
+    if (!documentsURL) {
+        NSLog(@"[WorldBackup] Documents directory unavailable: %@", backupError.localizedDescription);
+        return;
+    }
+
+    NSString *documentsPath = documentsURL.path.stringByStandardizingPath;
+    NSString *backupRoot = [documentsPath stringByAppendingPathComponent:@"ZLauncherBackups"];
+    NSMutableCharacterSet *allowed = [NSMutableCharacterSet alphanumericCharacterSet];
+    [allowed addCharactersInString:@"._-"];
+    NSString *rawProfileName = [profileName isKindOfClass:NSString.class] ? profileName : @"default";
+    NSMutableString *safeProfileName = [NSMutableString string];
+    for (NSUInteger index = 0; index < rawProfileName.length && safeProfileName.length < 64; index++) {
+        unichar character = [rawProfileName characterAtIndex:index];
+        [safeProfileName appendFormat:@"%C", [allowed characterIsMember:character] ? character : '_'];
+    }
+    if (safeProfileName.length == 0 || [safeProfileName isEqualToString:@"."] ||
+        [safeProfileName isEqualToString:@".."]) safeProfileName = [@"default" mutableCopy];
+
+    NSString *profileBackupRoot = [backupRoot stringByAppendingPathComponent:safeProfileName];
+    if (!ZLEnsurePlainDirectory(backupRoot, &backupError) ||
+        !ZLEnsurePlainDirectory(profileBackupRoot, &backupError)) {
+        NSLog(@"[WorldBackup] Could not prepare backup directory: %@", backupError.localizedDescription);
+        return;
+    }
+
+    NSDictionary *filesystem = [fileManager attributesOfFileSystemForPath:documentsPath error:nil];
+    unsigned long long availableBytes = [filesystem[NSFileSystemFreeSize] unsignedLongLongValue];
+    const unsigned long long safetyReserve = 64ULL * 1024ULL * 1024ULL;
+    unsigned long long requiredBytes = worldBytes > ULLONG_MAX - safetyReserve
+        ? ULLONG_MAX : worldBytes + safetyReserve;
+    if (availableBytes > 0 && availableBytes < requiredBytes) {
+        NSLog(@"[WorldBackup] Skipped: insufficient free storage (need approximately %llu MB).",
+              requiredBytes / (1024ULL * 1024ULL));
+        return;
+    }
+
+    NSString *identifier = NSUUID.UUID.UUIDString;
+    NSString *pendingPath = [profileBackupRoot stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".pending-%@", identifier]];
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    formatter.dateFormat = @"yyyyMMdd-HHmmss";
+    NSString *snapshotName = [NSString stringWithFormat:@"snapshot-%@-%@",
+                              [formatter stringFromDate:NSDate.date],
+                              [identifier substringToIndex:8]];
+    NSString *snapshotPath = [profileBackupRoot stringByAppendingPathComponent:snapshotName];
+
+    if (![fileManager createDirectoryAtPath:pendingPath
+                withIntermediateDirectories:NO
+                                 attributes:nil
+                                      error:&backupError]) {
+        NSLog(@"[WorldBackup] Could not create temporary snapshot: %@", backupError.localizedDescription);
+        return;
+    }
+
+    NSString *worldsDestination = [pendingPath stringByAppendingPathComponent:@"worlds"];
+    if (![fileManager copyItemAtPath:savesPath toPath:worldsDestination error:&backupError]) {
+        [fileManager removeItemAtPath:pendingPath error:nil];
+        NSLog(@"[WorldBackup] Copy failed; source saves remain untouched: %@", backupError.localizedDescription);
+        return;
+    }
+
+    NSDictionary *manifest = @{
+        @"formatVersion": @1,
+        @"createdAt": [[NSISO8601DateFormatter new] stringFromDate:[NSDate date]],
+        @"profile": rawProfileName,
+        @"minecraftVersion": versionIdentifier ?: @"unknown",
+        @"worldBytes": @(worldBytes),
+        @"worldsDirectory": @"worlds"
+    };
+    NSData *manifestData = [NSJSONSerialization dataWithJSONObject:manifest
+                                                           options:NSJSONWritingPrettyPrinted
+                                                             error:&backupError];
+    NSString *manifestPath = [pendingPath stringByAppendingPathComponent:@"backup-info.json"];
+    if (!manifestData || ![manifestData writeToFile:manifestPath
+                                             options:NSDataWritingAtomic
+                                               error:&backupError] ||
+        ![fileManager moveItemAtPath:pendingPath toPath:snapshotPath error:&backupError]) {
+        [fileManager removeItemAtPath:pendingPath error:nil];
+        NSLog(@"[WorldBackup] Could not finalize snapshot: %@", backupError.localizedDescription);
+        return;
+    }
+
+    // Keep only the three newest completed snapshots per installation.
+    NSArray<NSString *> *entries = [fileManager contentsOfDirectoryAtPath:profileBackupRoot error:nil] ?: @[];
+    NSMutableArray<NSDictionary *> *snapshots = [NSMutableArray array];
+    for (NSString *entry in entries) {
+        if (![entry hasPrefix:@"snapshot-"]) continue;
+        NSString *entryPath = [profileBackupRoot stringByAppendingPathComponent:entry];
+        NSDictionary *attributes = [fileManager attributesOfItemAtPath:entryPath error:nil];
+        if ([attributes[NSFileType] isEqualToString:NSFileTypeDirectory]) {
+            [snapshots addObject:@{@"path":entryPath,
+                                   @"date":attributes[NSFileCreationDate] ?: NSDate.distantPast}];
+        }
+    }
+    [snapshots sortUsingComparator:^NSComparisonResult(NSDictionary *left, NSDictionary *right) {
+        return [right[@"date"] compare:left[@"date"]];
+    }];
+    for (NSUInteger index = 3; index < snapshots.count; index++) {
+        [fileManager removeItemAtPath:snapshots[index][@"path"] error:nil];
+    }
+
+    NSLog(@"[WorldBackup] Completed snapshot %@ (%llu MB).",
+          snapshotName, worldBytes / (1024ULL * 1024ULL));
+}
 
 static int currentHotbarSlot = -1;
 static GameSurfaceView* pojavWindow;
@@ -63,6 +279,14 @@ static GameSurfaceView* pojavWindow;
 
 @implementation SurfaceViewController
 
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskLandscape;
+}
+
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
 - (instancetype)initWithMetadata:(NSDictionary *)metadata {
     self = [super init];
     self.metadata = metadata;
@@ -90,9 +314,14 @@ static GameSurfaceView* pojavWindow;
     }
 
     // Perform Gamepad joystick ticking, while also controlling frame rate?
+    __weak typeof(self) weakSelf = self;
     id tickInput = ^{
         [GyroInput tick];
         [ControllerInput tick];
+        SurfaceViewController *strongSelf = weakSelf;
+        if (strongSelf && ZLSDL3IsActive()) {
+            ZLSDL3AdoptUIKitWindowIntoView(strongSelf.surfaceView);
+        }
     };
     CADisplayLink *displayLink = [CADisplayLink displayLinkWithTarget:tickInput selector:@selector(invoke)];
     if (@available(iOS 15.0, tvOS 15.0, *)) {
@@ -109,9 +338,13 @@ static GameSurfaceView* pojavWindow;
     [self updateSavedResolution];
 
     self.rootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width + 30.0, self.view.frame.size.height)];
+    self.rootView.backgroundColor = UIColor.clearColor;
+    self.rootView.opaque = NO;
     [self.view addSubview:self.rootView];
 
     self.ctrlView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.frame)];
+    self.ctrlView.backgroundColor = UIColor.clearColor;
+    self.ctrlView.opaque = NO;
 
     [self performSelector:@selector(initCategory_Navigation)];
     
@@ -426,17 +659,30 @@ static GameSurfaceView* pojavWindow;
 }
 
 - (void)launchMinecraft {
+    NSDictionary *selectedProfile = [PLProfiles.current.selectedProfile copy] ?: @{};
+    NSString *selectedProfileName = [PLProfiles.current.selectedProfileName copy] ?: @"default";
+    NSError *gameDirectoryError = nil;
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile
+                                                                              error:&gameDirectoryError];
+    NSString *versionIdentifier = [self.metadata[@"id"] isKindOfClass:NSString.class]
+        ? self.metadata[@"id"] : selectedProfile[@"lastVersionId"];
+    NSString *username = BaseAuthenticator.current.authData[@"username"];
+    NSDictionary *launchMetadata = [self.metadata copy] ?: @{};
+
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        int minVersion = [self.metadata[@"javaVersion"][@"majorVersion"] intValue];
+        int minVersion = [launchMetadata[@"javaVersion"][@"majorVersion"] intValue];
         if (minVersion == 0) {
-            minVersion = [self.metadata[@"javaVersion"][@"version"] intValue];
+            minVersion = [launchMetadata[@"javaVersion"][@"version"] intValue];
         }
-        launchJVM(
-            BaseAuthenticator.current.authData[@"username"],
-            self.metadata,
-            windowWidth, windowHeight,
-            minVersion
-        );
+        int exitCode = launchJVM(username, launchMetadata, windowWidth, windowHeight, minVersion);
+
+        // launchJVM returns only after the JVM has exited, so world files are no
+        // longer being written. Never depend on applicationWillTerminate here.
+        if (exitCode == 0 && gameDirectory.length > 0) {
+            ZLCreateWorldBackupAfterGame(gameDirectory, selectedProfileName, versionIdentifier);
+        } else if (gameDirectory.length == 0) {
+            NSLog(@"[WorldBackup] Skipped: %@", gameDirectoryError.localizedDescription ?: @"invalid installation path");
+        }
     });
 }
 
@@ -521,7 +767,8 @@ static GameSurfaceView* pojavWindow;
 - (void)sendTouchPoint:(CGPoint)location withEvent:(int)event
 {
     CGFloat screenScale = self.screenScale;
-    if (!isGrabbing) {
+    BOOL inputGrabbing = ZLSDL3IsActive() ? ZLSDL3IsGrabbing() : isGrabbing;
+    if (!inputGrabbing) {
         screenScale *= resolutionScale;
         if (virtualMouseEnabled) {
             if (event == ACTION_MOVE) {

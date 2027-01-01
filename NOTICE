@@ -1,0 +1,39 @@
+Z LAUNCHER - COPYRIGHT AND THIRD-PARTY NOTICES
+=============================================
+
+Project license
+---------------
+The Z Launcher source tree retains the GNU General Public License, version 3
+(GPL-3.0), as provided in the LICENSE file. This notice is supplemental and
+does not replace, modify, or narrow the terms of LICENSE.
+
+Upstream project attribution
+----------------------------
+Z Launcher is developed from an iOS launcher codebase derived from
+Amethyst-iOS / PojavLauncher. Original copyright notices and license headers
+in inherited source files must remain intact.
+
+The upstream PojavLauncher notice supplied with this codebase identifies:
+
+    PojavLauncher
+    Copyright (C) 2021 Tran Hoang Khanh Duy
+
+Z Launcher is not an official PojavLauncher or Amethyst release. The names
+and copyrights of upstream authors apply to their respective original work;
+they are not transferred to the Z Launcher project.
+
+Third-party components
+----------------------
+This repository includes or references third-party libraries and components.
+Each component remains subject to its own license and copyright notices.
+Consult the relevant component's upstream LICENSE/COPYING files and preserve
+those notices when redistributing the component.
+
+Z Launcher contributions
+------------------------
+New contributions remain attributed to their respective authors and
+contributors. No blanket copyright assignment is made by this notice.
+Do not replace upstream copyright headers with a Z Launcher-only header.
+
+For the complete license terms governing GPL-covered portions of this
+repository, see LICENSE and https://www.gnu.org/licenses/gpl-3.0.html.

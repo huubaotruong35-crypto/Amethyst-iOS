@@ -1,4 +1,5 @@
 #import "ControlButton.h"
+#import <math.h>
 #import "ControlLayout.h"
 #import "CustomControlsUtils.h"
 #import "NSPredicateUtilitiesExternal.h"
@@ -11,6 +12,53 @@
 
 #define INSERT_VALUE(KEY, VALUE) \
   string = [string stringByReplacingOccurrencesOfString:[NSString stringWithFormat:@"${%@}", @(KEY)] withString:VALUE];
+
+static BOOL ZLIsSafeControlPositionExpression(NSString *expression) {
+    if (![expression isKindOfClass:NSString.class] || expression.length == 0 ||
+        expression.length > 4096) {
+        return NO;
+    }
+
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+        @"0123456789.+-*/() \t\r\npi"];
+    if ([expression rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) {
+        return NO;
+    }
+
+    // Only the numeric constant "pi" is exposed to the expression context.
+    NSUInteger index = 0;
+    while (index < expression.length) {
+        unichar character = [expression characterAtIndex:index];
+        BOOL isLetter = (character >= 'A' && character <= 'Z') ||
+                        (character >= 'a' && character <= 'z') || character == '_';
+        if (!isLetter) {
+            index++;
+            continue;
+        }
+        if (index + 1 >= expression.length ||
+            [expression characterAtIndex:index] != 'p' ||
+            [expression characterAtIndex:index + 1] != 'i') {
+            return NO;
+        }
+
+        BOOL leftBoundary = index == 0;
+        if (!leftBoundary) {
+            unichar previous = [expression characterAtIndex:index - 1];
+            leftBoundary = !((previous >= 'A' && previous <= 'Z') ||
+                             (previous >= 'a' && previous <= 'z') || previous == '_');
+        }
+        NSUInteger after = index + 2;
+        BOOL rightBoundary = after == expression.length;
+        if (!rightBoundary) {
+            unichar next = [expression characterAtIndex:after];
+            rightBoundary = !((next >= 'A' && next <= 'Z') ||
+                              (next >= 'a' && next <= 'z') || next == '_');
+        }
+        if (!leftBoundary || !rightBoundary) return NO;
+        index += 2;
+    }
+    return YES;
+}
 
 @implementation ControlButton
 
@@ -27,17 +75,48 @@
 
 + (id)buttonWithProperties:(NSMutableDictionary *)propArray {
     //NSLog(@"DBG button prop = %@", propArray);
-    ControlButton *instance = [self buttonWithType:UIButtonTypeSystem];
+    ControlButton *instance = [self buttonWithType:UIButtonTypeCustom];
     instance.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     instance.clipsToBounds = YES;
-    instance.tintColor = [UIColor whiteColor];
+    instance.tintColor = UIColor.whiteColor;
+    instance.adjustsImageWhenHighlighted = NO;
+    instance.showsTouchWhenHighlighted = NO;
     instance.titleLabel.adjustsFontSizeToFitWidth = YES;
-    instance.titleLabel.lineBreakMode = NSLineBreakByCharWrapping;
-    instance.titleLabel.numberOfLines = 0;
+    instance.titleLabel.minimumScaleFactor = 0.72;
+    instance.titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
+    instance.titleLabel.numberOfLines = 2;
     instance.titleLabel.textAlignment = NSTextAlignmentCenter;
+    instance.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    [instance setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.96] forState:UIControlStateNormal];
+    instance.contentEdgeInsets = UIEdgeInsetsMake(3.0, 4.0, 3.0, 4.0);
     instance.properties = propArray;
 
     return instance;
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    if (!self.properties || isControlModifiable) {
+        self.transform = CGAffineTransformIdentity;
+        return;
+    }
+
+    CGFloat baseStrokeWidth = [self.properties[@"strokeWidth"] respondsToSelector:@selector(doubleValue)]
+        ? [self.properties[@"strokeWidth"] doubleValue] : 0.0;
+    UIColor *baseStrokeColor = convertARGB2UIColor([self.properties[@"strokeColor"] intValue]);
+    UIColor *pressedStrokeColor = [UIColor colorWithWhite:1.0 alpha:0.96];
+
+    [UIView animateWithDuration:0.075
+                          delay:0.0
+                        options:UIViewAnimationOptionBeginFromCurrentState |
+                                UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        CGFloat scale = highlighted ? 0.96 : 1.0;
+        self.transform = CGAffineTransformMakeScale(scale, scale);
+        self.layer.borderWidth = MIN(baseStrokeWidth + (highlighted ? 0.55 : 0.0), 2.5);
+        self.layer.borderColor = (highlighted ? pressedStrokeColor : baseStrokeColor).CGColor;
+        self.titleLabel.alpha = highlighted ? 0.88 : 1.0;
+    } completion:nil];
 }
 
 /*
@@ -90,6 +169,8 @@
 - (void)preProcessProperties {
     CGFloat currentScale = [((ControlLayout *)self.superview).layoutDictionary[@"scaledAt"] floatValue];
     CGFloat savedScale = getPrefFloat(@"control.button_scale");
+    if (!isfinite(currentScale) || currentScale <= 0) currentScale = 100;
+    if (!isfinite(savedScale) || savedScale <= 0) savedScale = currentScale;
     if (currentScale != savedScale) {
         self.properties[@"width"] = @([self.properties[@"width"] floatValue] * savedScale / currentScale);
         self.properties[@"height"] = @([self.properties[@"height"] floatValue] * savedScale / currentScale);
@@ -97,32 +178,35 @@
 }
 
 - (NSString *)processFunctions:(NSString *)string {
-    NSString *tmpStr;
+    if (![string isKindOfClass:NSString.class]) return @"";
     CGFloat screenScale = UIScreen.mainScreen.scale;
+    if (!isfinite(screenScale) || screenScale <= 0) return @"";
 
-    // FIXME: on certain iOS versions, we cannot invoke dp: and px: in _NSPredicateUtilities
-    // we gotta do direct replaces here
-
-    // float dp(float px) => px / screenScale
-    tmpStr = [string stringByReplacingOccurrencesOfString:@"dp(" withString:[NSString stringWithFormat:@"(1.0 / %f * ", screenScale]];
-
-    // float px(float dp) => screenScale * dp
-    tmpStr = [tmpStr stringByReplacingOccurrencesOfString:@"px(" withString:[NSString stringWithFormat:@"(%f * ", screenScale]];
+    // FIXME: on certain iOS versions, we cannot invoke dp: and px: in _NSPredicateUtilities.
+    // Keep these as numeric substitutions rather than exposing expression functions.
+    NSString *tmpStr = [string stringByReplacingOccurrencesOfString:@"dp("
+                                                         withString:[NSString stringWithFormat:@"(1.0 / %f * ", screenScale]];
+    tmpStr = [tmpStr stringByReplacingOccurrencesOfString:@"px("
+                                               withString:[NSString stringWithFormat:@"(%f * ", screenScale]];
     return tmpStr;
 }
 
 - (CGFloat)calculateDynamicPos:(NSString *)string {
+    if (![string isKindOfClass:NSString.class] || string.length == 0 || string.length > 4096) {
+        return 0;
+    }
+    if (!self.superview) return 0;
+
     CGRect screenBounds = self.superview.bounds;
-    NSAssert(self.superview, @"Why is it null");
-    CGFloat screenScale = [[UIScreen mainScreen] scale];
+    CGFloat screenScale = UIScreen.mainScreen.scale;
+    if (!isfinite(screenScale) || screenScale <= 0) return 0;
 
     CGFloat screenWidth = dpToPx(screenBounds.size.width);
     CGFloat screenHeight = dpToPx(screenBounds.size.height);
-    
     CGFloat width = [self.properties[@"width"] floatValue];
     CGFloat height = [self.properties[@"height"] floatValue];
 
-    // Insert value to ${variable}
+    // Substitute only the known numeric layout variables.
     INSERT_VALUE("top", @"0");
     INSERT_VALUE("left", @"0");
     INSERT_VALUE("right", ([NSString stringWithFormat:@"%f", screenWidth - dpToPx(width)]));
@@ -135,12 +219,23 @@
     INSERT_VALUE("preferred_scale", ([NSString stringWithFormat:@"%f", getPrefFloat(@"control.button_scale")]));
 
     string = [self processFunctions:string];
-    // NSLog(@"After insert: %@", string);
+    if (!ZLIsSafeControlPositionExpression(string)) {
+        NSLog(@"[Controls] Rejected unsafe or malformed position expression");
+        return 0;
+    }
 
-    // Calculate, since the dynamic position contains some math equations
-    NSExpression *expression = [NSExpression expressionWithFormat:string];
-    NSDictionary<NSString*, NSNumber*> *variables = @{@"pi": @(M_PI)};
-    return [[expression expressionValueWithObject:variables context:nil] floatValue] / screenScale;
+    @try {
+        NSExpression *expression = [NSExpression expressionWithFormat:string];
+        NSDictionary<NSString *, NSNumber *> *variables = @{@"pi": @(M_PI)};
+        id result = [expression expressionValueWithObject:variables context:nil];
+        if (![result respondsToSelector:@selector(doubleValue)]) return 0;
+        double value = [result doubleValue] / (double)screenScale;
+        if (!isfinite(value)) return 0;
+        return (CGFloat)value;
+    } @catch (NSException *exception) {
+        NSLog(@"[Controls] Position expression evaluation failed: %@", exception.reason);
+        return 0;
+    }
 }
 
 // NOTE: Unlike Android's impl, this method uses dp instead of px (no call to dpToPx)
@@ -199,7 +294,12 @@
 
     self.layer.borderColor = [convertARGB2UIColor(propStrokeColor) CGColor];
     self.layer.cornerRadius = MIN(self.frame.size.width, self.frame.size.height) / 200.0 * propCornerRadius;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.borderWidth = propStrokeWidth;
+    CGFloat titleFontSize = MIN(15.0, MAX(10.0, MIN(propW, propH) * 0.19));
+    self.titleLabel.font = [UIFont systemFontOfSize:titleFontSize weight:UIFontWeightSemibold];
+    self.titleLabel.minimumScaleFactor = 0.72;
+    self.transform = CGAffineTransformIdentity;
 
     [UIView performWithoutAnimation:^{
         [self setTitle:self.properties[@"name"] forState:UIControlStateNormal];

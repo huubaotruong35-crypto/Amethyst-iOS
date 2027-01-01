@@ -4,8 +4,11 @@
 #import "ALTServerConnection.h"
 #import "LauncherNavigationController.h"
 #import "LauncherMenuViewController.h"
+#import "LauncherContentLibraryViewController.h"
+#import "LauncherDiagnosticsViewController.h"
 #import "LauncherNewsViewController.h"
 #import "LauncherPreferences.h"
+#import "ZLauncherTheme.h"
 #import "LauncherPreferencesViewController.h"
 #import "LauncherProfilesViewController.h"
 #import "PLProfiles.h"
@@ -14,8 +17,6 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
-
-#include <dlfcn.h>
 
 @implementation LauncherMenuCustomItem
 
@@ -39,6 +40,64 @@
 
 @end
 
+@interface ZLauncherMenuCell : UITableViewCell
+@property(nonatomic, strong) UIImageView *zIconView;
+@property(nonatomic, strong) UILabel *zTitleLabel;
+- (void)configureWithTitle:(NSString *)title image:(UIImage *)image active:(BOOL)active;
+@end
+
+@implementation ZLauncherMenuCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (!self) return nil;
+    self.backgroundColor = UIColor.clearColor;
+    self.contentView.backgroundColor = UIColor.clearColor;
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+    self.selectedBackgroundView = [UIView new];
+    self.selectedBackgroundView.backgroundColor = ZLThemePrimaryContainerColor();
+    self.selectedBackgroundView.layer.cornerCurve = kCACornerCurveContinuous;
+    self.selectedBackgroundView.layer.cornerRadius = 17.0;
+
+    self.zIconView = [UIImageView new];
+    self.zIconView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.zIconView.contentMode = UIViewContentModeScaleAspectFit;
+    [self.contentView addSubview:self.zIconView];
+
+    self.zTitleLabel = [UILabel new];
+    self.zTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.zTitleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+    self.zTitleLabel.numberOfLines = 1;
+    [self.contentView addSubview:self.zTitleLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [self.zIconView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:17.0],
+        [self.zIconView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+        [self.zIconView.widthAnchor constraintEqualToConstant:21.0],
+        [self.zIconView.heightAnchor constraintEqualToConstant:21.0],
+        [self.zTitleLabel.leadingAnchor constraintEqualToAnchor:self.zIconView.trailingAnchor constant:13.0],
+        [self.zTitleLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-14.0],
+        [self.zTitleLabel.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor]
+    ]];
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.selectedBackgroundView.frame = CGRectInset(self.bounds, 8.0, 3.0);
+}
+
+- (void)configureWithTitle:(NSString *)title image:(UIImage *)image active:(BOOL)active {
+    self.zTitleLabel.text = title;
+    self.zTitleLabel.textColor = active ? ZLThemePrimaryColor() : ZLThemeTextColor();
+    self.zTitleLabel.font = [UIFont systemFontOfSize:14.5 weight:active ? UIFontWeightBold : UIFontWeightMedium];
+    self.zIconView.image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    self.zIconView.tintColor = active ? ZLThemePrimaryColor() : ZLThemeSecondaryTextColor();
+    self.selectedBackgroundView.backgroundColor = ZLThemePrimaryContainerColor();
+    self.accessibilityLabel = title;
+    self.isAccessibilityElement = YES;
+}
+@end
+
 @interface LauncherMenuViewController()
 @property(nonatomic) NSMutableArray<LauncherMenuCustomItem*> *options;
 @property(nonatomic) UILabel *statusLabel;
@@ -53,67 +112,62 @@
     [super viewDidLoad];
     
     self.isInitialVc = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshZLauncherAppearance) name:ZLauncherThemeDidChangeNotification object:nil];
     
-    UIImageView *titleView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"AppLogo"]];
-    [titleView setContentMode:UIViewContentModeScaleAspectFit];
+    UIImageView *brandIcon = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"AppLogo"]];
+    brandIcon.translatesAutoresizingMaskIntoConstraints = NO;
+    brandIcon.contentMode = UIViewContentModeScaleAspectFit;
+    brandIcon.layer.cornerRadius = 8.0;
+    brandIcon.layer.cornerCurve = kCACornerCurveContinuous;
+    brandIcon.clipsToBounds = YES;
+    [NSLayoutConstraint activateConstraints:@[
+        [brandIcon.widthAnchor constraintEqualToConstant:30.0],
+        [brandIcon.heightAnchor constraintEqualToConstant:30.0]
+    ]];
+    UILabel *brandTitle = [UILabel new];
+    brandTitle.text = @"Z Launcher";
+    brandTitle.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold];
+    brandTitle.textColor = ZLThemeTextColor();
+    UIStackView *titleView = [[UIStackView alloc] initWithArrangedSubviews:@[brandIcon, brandTitle]];
+    titleView.axis = UILayoutConstraintAxisHorizontal;
+    titleView.alignment = UIStackViewAlignmentCenter;
+    titleView.spacing = 9.0;
     self.navigationItem.titleView = titleView;
-    [titleView sizeToFit];
     
     self.options = @[
         [LauncherMenuCustomItem vcClass:LauncherNewsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherProfilesViewController.class],
+        [LauncherMenuCustomItem vcClass:LauncherContentLibraryViewController.class],
+        [LauncherMenuCustomItem
+            title:localize(@"Files", nil)
+            imageName:@"folder.fill"
+            action:^{
+                [contentNavigationController performSelector:@selector(enterFileManager)];
+            }],
+        [LauncherMenuCustomItem vcClass:LauncherDiagnosticsViewController.class],
         [LauncherMenuCustomItem vcClass:LauncherPreferencesViewController.class],
     ].mutableCopy;
     if (realUIIdiom != UIUserInterfaceIdiomTV) {
         [self.options addObject:(id)[LauncherMenuCustomItem
                                      title:localize(@"launcher.menu.custom_controls", nil)
-                                     imageName:@"MenuCustomControls" action:^{
+                                     imageName:@"slider.horizontal.3" action:^{
             [contentNavigationController performSelector:@selector(enterCustomControls)];
         }]];
     }
     [self.options addObject:
      (id)[LauncherMenuCustomItem
           title:localize(@"launcher.menu.execute_jar", nil)
-          imageName:@"MenuInstallJar" action:^{
+          imageName:@"terminal" action:^{
         [contentNavigationController performSelector:@selector(enterModInstaller)];
     }]];
+
     
-    // TODO: Finish log-uploading service integration
-    [self.options addObject:
-     (id)[LauncherMenuCustomItem
-          title:localize(@"login.menu.sendlogs", nil)
-          imageName:@"square.and.arrow.up" action:^{
-        NSString *latestlogPath = [NSString stringWithFormat:@"file://%s/latestlog.old.txt", getenv("AME_HOME")];
-        NSLog(@"Path is %@", latestlogPath);
-        UIActivityViewController *activityVC;
-        if (realUIIdiom != UIUserInterfaceIdiomTV) {
-            activityVC = [[UIActivityViewController alloc]
-                          initWithActivityItems:@[[NSURL URLWithString:latestlogPath]]
-                          applicationActivities:nil];
-        } else {
-            dlopen("/System/Library/PrivateFrameworks/SharingUI.framework/SharingUI", RTLD_GLOBAL);
-            activityVC =
-            [[NSClassFromString(@"SFAirDropSharingViewControllerTV") alloc]
-             performSelector:@selector(initWithSharingItems:)
-             withObject:@[[NSURL URLWithString:latestlogPath]]];
-        }
-        activityVC.popoverPresentationController.sourceView = titleView;
-        activityVC.popoverPresentationController.sourceRect = titleView.bounds;
-        [self presentViewController:activityVC animated:YES completion:nil];
-    }]];
-    
-    NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
-    dateFormatter.dateFormat = @"MM-dd";
-    NSString* date = [dateFormatter stringFromDate:NSDate.date];
-    if([date isEqualToString:@"06-29"] || [date isEqualToString:@"06-30"] || [date isEqualToString:@"07-01"]) {
-        [self.options addObject:(id)[LauncherMenuCustomItem
-                                     title:@"Technoblade never dies!"
-                                     imageName:@"" action:^{
-            openLink(self, [NSURL URLWithString:@"https://youtu.be/DPMluEVUqS0"]);
-        }]];
-    }
-    
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.tableView.rowHeight = 56.0;
+    self.tableView.contentInset = UIEdgeInsetsMake(12.0, 0.0, 18.0, 0.0);
+    self.tableView.scrollIndicatorInsets = UIEdgeInsetsMake(10.0, 0.0, 10.0, 0.0);
+    self.tableView.tableFooterView = [UIView new];
     
     self.navigationController.toolbarHidden = NO;
     UIActivityIndicatorViewStyle indicatorStyle = UIActivityIndicatorViewStyleMedium;
@@ -123,45 +177,39 @@
         [[UIBarButtonItem alloc] initWithCustomView:toolbarIndicator],
         [[UIBarButtonItem alloc] init]
     ];
-    self.toolbarItems[1].tintColor = UIColor.labelColor;
+    self.toolbarItems[1].tintColor = ZLThemePrimaryColor();
     
     // Setup the account button
     self.accountBtnItem = [self drawAccountButton];
     
     [self updateAccountInfo];
     
-    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:1 inSection:0];
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:0 inSection:0];
     [self.tableView selectRowAtIndexPath:indexPath animated:YES scrollPosition:UITableViewScrollPositionNone];
     [self tableView:self.tableView didSelectRowAtIndexPath:indexPath];
-    self.lastSelectedIndex = 1;
+    self.lastSelectedIndex = 0;
     
-    if (getEntitlementValue(@"get-task-allow")) {
-        [self displayProgress:localize(@"login.jit.checking", nil)];
-        if (isJITEnabled(false)) {
-            [self displayProgress:localize(@"login.jit.enabled", nil)];
-            [self displayProgress:nil];
-        } else if (@available(iOS 17.0, *)) {
-            // enabling JIT for 17.0+ is done when we actually launch the game
-        } else {
-            [self enableJITWithAltKit];
-        }
-    } else if (!NSProcessInfo.processInfo.macCatalystApp && !getenv("SIMULATOR_DEVICE_NAME")) {
-        [self displayProgress:localize(@"login.jit.fail", nil)];
-        [self displayProgress:nil];
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:localize(@"login.jit.fail.title", nil)
-            message:localize(@"login.jit.fail.description_unsupported", nil)
-            preferredStyle:UIAlertControllerStyleAlert];
-        UIAlertAction* okAction = [UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:^(id action){
-            exit(-1);
-        }];
-        [alert addAction:okAction];
-        [self presentViewController:alert animated:YES completion:nil];
-    }
+
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    ZLApplyThemeToViewController(self);
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    [self.tableView reloadData];
     [self restoreHighlightedSelection];
+}
+
+- (void)refreshZLauncherAppearance {
+    ZLApplyThemeToViewController(self);
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.toolbarItems[1].tintColor = ZLThemePrimaryColor();
+    [self.tableView reloadData];
+    [self updateAccountInfo];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:ZLauncherThemeDidChangeNotification object:nil];
 }
 
 - (UIBarButtonItem *)drawAccountButton {
@@ -169,10 +217,19 @@
         self.accountButton = [UIButton buttonWithType:UIButtonTypeCustom];
         [self.accountButton addTarget:self action:@selector(selectAccount:) forControlEvents:UIControlEventPrimaryActionTriggered];
         self.accountButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-
-        self.accountButton.titleEdgeInsets = UIEdgeInsetsMake(0, 4, 0, -4);
+        self.accountButton.contentEdgeInsets = UIEdgeInsetsMake(6.0, 10.0, 6.0, 12.0);
+        self.accountButton.titleEdgeInsets = UIEdgeInsetsMake(0, 8, 0, -4);
         self.accountButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        self.accountButton.imageView.layer.cornerRadius = 15.0;
+        self.accountButton.imageView.clipsToBounds = YES;
+        self.accountButton.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
         self.accountButton.titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
+        self.accountButton.backgroundColor = ZLThemeSurfaceColor();
+        self.accountButton.layer.cornerRadius = 17.0;
+        self.accountButton.layer.cornerCurve = kCACornerCurveContinuous;
+        self.accountButton.layer.borderWidth = 1.0;
+        self.accountButton.layer.borderColor = ZLThemeOutlineColor().CGColor;
+        self.accountButton.tintColor = ZLThemePrimaryColor();
         self.accountBtnItem = [[UIBarButtonItem alloc] initWithCustomView:self.accountButton];
     }
 
@@ -187,38 +244,31 @@
     [self.tableView selectRowAtIndexPath:indexPath animated:NO scrollPosition:UITableViewScrollPositionNone];
 }
 
+- (void)selectMenuItemAtIndex:(NSUInteger)index {
+    if (index >= self.options.count) {
+        return;
+    }
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:(NSInteger)index inSection:0];
+    [self.tableView selectRowAtIndexPath:indexPath animated:YES scrollPosition:UITableViewScrollPositionNone];
+    [self tableView:self.tableView didSelectRowAtIndexPath:indexPath];
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
     return self.options.count;
 }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
-{
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cell"];
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    ZLauncherMenuCell *cell = [tableView dequeueReusableCellWithIdentifier:@"zlauncher.menu"];
     if (cell == nil) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"cell"];
+        cell = [[ZLauncherMenuCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"zlauncher.menu"];
     }
 
-    cell.textLabel.text = [self.options[indexPath.row] title];
-    
-    UIImage *origImage = [UIImage systemImageNamed:[self.options[indexPath.row]
-        performSelector:@selector(imageName)]];
-    if (origImage) {
-        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(40, 40)];
-        UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext*_Nonnull myContext) {
-            CGFloat scaleFactor = 40/origImage.size.height;
-            [origImage drawInRect:CGRectMake(20 - origImage.size.width*scaleFactor/2, 0, origImage.size.width*scaleFactor, 40)];
-        }];
-        cell.imageView.image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    }
-    
-    if (cell.imageView.image == nil) {
-        cell.imageView.layer.magnificationFilter = kCAFilterNearest;
-        cell.imageView.layer.minificationFilter = kCAFilterNearest;
-        cell.imageView.image = [UIImage imageNamed:[self.options[indexPath.row]
-            performSelector:@selector(imageName)]];
-        cell.imageView.image = [cell.imageView.image _imageWithSize:CGSizeMake(40, 40)];
-    }
+    LauncherMenuCustomItem *item = self.options[indexPath.row];
+    NSString *imageName = [item imageName];
+    UIImage *image = [UIImage systemImageNamed:imageName];
+    if (!image) image = [UIImage imageNamed:imageName];
+    [cell configureWithTitle:item.title image:image active:(indexPath.row == self.lastSelectedIndex)];
     return cell;
 }
 
@@ -236,6 +286,7 @@
             self.options[self.lastSelectedIndex].vcArray = contentNavigationController.viewControllers;
             [contentNavigationController setViewControllers:selected.vcArray animated:NO];
             self.lastSelectedIndex = indexPath.row;
+            [tableView reloadData];
         }
         selected.vcArray[0].navigationItem.rightBarButtonItem = self.accountBtnItem;
         selected.vcArray[0].navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;

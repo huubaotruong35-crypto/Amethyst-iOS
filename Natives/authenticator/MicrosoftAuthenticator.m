@@ -215,15 +215,22 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
 }
 
 - (void)refreshTokenWithCallback:(Callback)callback {
-    // Move tokens to keychain if we haven't
-    if (!self.tokenData) {
-        showDialog(localize(@"Error", nil), @"Failed to load account tokens from keychain");
-        callback(nil, YES);
+    // A missing or incomplete Keychain entry is an authentication failure, not
+    // an offline-success signal. The caller can then restore the UI and let the
+    // user retry or switch to an existing local/offline profile.
+    NSDictionary *tokens = self.tokenData;
+    NSString *refreshToken = tokens[@"refreshToken"];
+    if (![refreshToken isKindOfClass:NSString.class] || refreshToken.length == 0) {
+        NSError *error = [NSError errorWithDomain:@"ZLauncherAuthenticationError"
+                                             code:-25300
+                                         userInfo:@{NSLocalizedDescriptionKey:
+                                             @"The saved Microsoft refresh token is missing from this device. Sign in again while online."}];
+        callback(error, NO);
         return;
     }
 
     if ([NSDate.date timeIntervalSince1970] > [self.authData[@"expiresAt"] longValue]) {
-        [self acquireAccessToken:self.tokenData[@"refreshToken"] refresh:YES callback:callback];
+        [self acquireAccessToken:refreshToken refresh:YES callback:callback];
     } else {
         callback(nil, YES);
     }
@@ -260,16 +267,32 @@ typedef void(^XSTSCallback)(NSString *xsts, NSString *uhs);
     }];
     CFTypeRef resultData = nil;
     OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)dict, &resultData);
-    if (status == errSecSuccess) {
-        NSError *error = nil;
-        NSDictionary *result = [NSKeyedUnarchiver unarchivedObjectOfClasses:@[NSDictionary.class, NSString.class] fromData:(__bridge NSData *)resultData error:nil];
-        if (error) {
-            NSDebugLog(@"[MicrosoftAuthenticator] Failed to unarchive token data: %@", error);
-        }
-        return result;
-    } else {
+    if (status != errSecSuccess || resultData == nil) {
         return nil;
     }
+
+    NSError *error = nil;
+    NSData *archiveData = CFBridgingRelease(resultData);
+    NSSet<Class> *allowedClasses = [NSSet setWithObjects:NSDictionary.class, NSString.class, nil];
+    id decoded = [NSKeyedUnarchiver unarchivedObjectOfClasses:allowedClasses
+                                                     fromData:archiveData
+                                                        error:&error];
+    if (![decoded isKindOfClass:NSDictionary.class]) {
+        if (error) {
+            NSDebugLog(@"[MicrosoftAuthenticator] Failed to unarchive token data: %@", error);
+        } else {
+            NSDebugLog(@"[MicrosoftAuthenticator] Keychain token payload has an unexpected type.");
+        }
+        return nil;
+    }
+
+    NSDictionary *tokens = (NSDictionary *)decoded;
+    if (![tokens[@"accessToken"] isKindOfClass:NSString.class] ||
+        ![tokens[@"refreshToken"] isKindOfClass:NSString.class]) {
+        NSDebugLog(@"[MicrosoftAuthenticator] Keychain token payload is missing a valid access or refresh token.");
+        return nil;
+    }
+    return tokens;
 }
 
 + (void)clearTokenDataOfProfile:(NSString *)profile {

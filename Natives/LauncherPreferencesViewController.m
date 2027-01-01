@@ -5,7 +5,9 @@
 #import "LauncherNavigationController.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherPreferences.h"
+#import "ZLauncherTheme.h"
 #import "LauncherPreferencesViewController.h"
+#import "LauncherRendererSettingsViewController.h"
 #import "LauncherPrefContCfgViewController.h"
 #import "LauncherPrefManageJREViewController.h"
 #import "UIKit+hook.h"
@@ -76,6 +78,53 @@
                   debugLogEnabled = enabled;
                   NSLog(@"[Debugging] Debug log enabled: %@", enabled ? @"YES" : @"NO");
               }
+            },
+            @{@"key": @"theme",
+              @"title": localize(@"zlauncher.preference.theme.title", nil),
+              @"hasDetail": @YES,
+              @"icon": @"paintpalette",
+              @"type": self.typePickField,
+              @"enableCondition": whenNotInGame,
+              @"pickKeys": @[@"embermire", @"velvet_rose", @"mistwave", @"glacier", @"verdant_field", @"urban_ash"],
+              @"pickList": @[
+                  localize(@"zlauncher.theme.embermire", nil),
+                  localize(@"zlauncher.theme.velvet_rose", nil),
+                  localize(@"zlauncher.theme.mistwave", nil),
+                  localize(@"zlauncher.theme.glacier", nil),
+                  localize(@"zlauncher.theme.verdant_field", nil),
+                  localize(@"zlauncher.theme.urban_ash", nil)
+              ],
+              @"action": ^void(NSString *value) { ZLNotifyThemeChanged(); }
+            },
+            @{@"key": @"appearance",
+              @"title": localize(@"zlauncher.preference.appearance.title", nil),
+              @"hasDetail": @YES,
+              @"icon": @"circle.lefthalf.filled",
+              @"type": self.typePickField,
+              @"enableCondition": whenNotInGame,
+              @"pickKeys": @[@"system", @"light", @"dark"],
+              @"pickList": @[
+                  localize(@"zlauncher.appearance.system", nil),
+                  localize(@"zlauncher.appearance.light", nil),
+                  localize(@"zlauncher.appearance.dark", nil)
+              ],
+              @"action": ^void(NSString *value) { ZLNotifyThemeChanged(); }
+            },
+            @{@"key": @"language",
+              @"title": localize(@"zlauncher.preference.language.title", nil),
+              @"hasDetail": @YES,
+              @"icon": @"character.bubble",
+              @"type": self.typePickField,
+              @"enableCondition": whenNotInGame,
+              @"pickKeys": @[@"system", @"en", @"vi", @"zh-Hans", @"zh-Hant"],
+              @"pickList": @[
+                  localize(@"zlauncher.language.system", nil),
+                  localize(@"zlauncher.language.english", nil),
+                  localize(@"zlauncher.language.vietnamese", nil),
+                  localize(@"zlauncher.language.chinese_simplified", nil),
+                  localize(@"zlauncher.language.chinese_traditional", nil)
+              ],
+              @"action": ^void(NSString *value) { ZLNotifyThemeChanged(); }
             },
             @{@"key": @"appicon",
               @"hasDetail": @YES,
@@ -157,6 +206,7 @@
             // Video and renderer settings
             @{@"icon": @"video"},
             @{@"key": @"renderer",
+              @"settingsClass": LauncherRendererSettingsViewController.class,
               @"hasDetail": @YES,
               @"icon": @"cpu",
               @"type": self.typePickField,
@@ -431,7 +481,7 @@
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) { // Add to general section
-        return [NSString stringWithFormat:@"Angel Aura Amethyst %@-%s (%s/%s)\n%@ on %@ (%s)\nPID: %d",
+        return [NSString stringWithFormat:@"Z Launcher (Amethyst-based) %@-%s (%s/%s)\n%@ on %@ (%s)\nPID: %d",
             NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"],
             CONFIG_TYPE, CONFIG_BRANCH, CONFIG_COMMIT,
             UIDevice.currentDevice.completeOSVersion, [HostManager GetModelName], getenv("AME_DETECTEDINST"), getpid()];

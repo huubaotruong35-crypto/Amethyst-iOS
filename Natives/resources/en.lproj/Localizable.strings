@@ -332,3 +332,31 @@
 "controller_configurator.section.footer.menu_mappings" = "Bindings when the mouse is not locked, such as on the title screen or in the pause menu.";
 "controller_configurator.section.controller_style" = "Controller type";
 "controller_configurator.section.footer.controller_style" = "Show different controller button names in this configurator.";
+
+"jit.required.title" = "JIT is required to launch Minecraft";
+"jit.required.game_launch" = "Enable JIT for Z Launcher in your sideloading tool, then tap Play again. You can still browse the launcher and change settings without JIT.";
+
+
+"zlauncher.preference.theme.title" = "Color theme";
+"zlauncher.preference.theme.detail" = "Choose the launcher accent palette.";
+"zlauncher.preference.appearance.title" = "Appearance";
+"zlauncher.preference.language.title" = "Language";
+"zlauncher.theme.embermire" = "Embermire";
+"zlauncher.theme.velvet_rose" = "Velvet Rose";
+"zlauncher.theme.mistwave" = "Mistwave";
+"zlauncher.theme.glacier" = "Glacier";
+"zlauncher.theme.verdant_field" = "Verdant Field";
+"zlauncher.theme.urban_ash" = "Urban Ash";
+"zlauncher.appearance.system" = "Follow system";
+"zlauncher.appearance.light" = "Light";
+"zlauncher.appearance.dark" = "Dark";
+"zlauncher.language.system" = "Follow system";
+"zlauncher.language.english" = "English";
+"zlauncher.language.vietnamese" = "Tiếng Việt";
+"zlauncher.language.chinese_simplified" = "简体中文";
+"zlauncher.language.chinese_traditional" = "繁體中文";
+
+"renderer.safe_preset" = "iOS Safe Preset";
+"renderer.safe_preset.confirm" = "Apply an iOS GLES 3.0 compatibility profile? This sets reported OpenGL to 3.3, disables Direct State Access and compute-shader extensions, puts unrolled MultiDraw first, and clears per-entry MultiDraw overrides. Other MobileGlues settings are preserved.";
+"renderer.safe_preset.applied" = "iOS compatibility preset applied";
+"renderer.safe_preset.applied.detail" = "The settings are saved for the selected installation. Fully close and relaunch Minecraft for the new renderer settings to take effect.";

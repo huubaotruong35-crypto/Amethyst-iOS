@@ -4,6 +4,7 @@
 #import "WFWorkflowProgressView.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "UnzipKit.h"
 #include <dlfcn.h>
 
 @interface ForgeVersionCell : UITableViewCell
@@ -790,7 +791,20 @@
         self.forgeList[indexPath.section][indexPath.row];
     
     versionString = [versionString copy];
-    
+
+    // Versions become path components in the official Maven URL.
+    NSCharacterSet *allowedVersionCharacters =
+        [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-"];
+    if (versionString.length == 0 ||
+        [versionString rangeOfCharacterFromSet:allowedVersionCharacters.invertedSet].location != NSNotFound ||
+        [versionString isEqualToString:@"."] || [versionString isEqualToString:@".."]) {
+        [self.dataLock unlock];
+        tableView.allowsSelection = YES;
+        [self switchToReadyState];
+        showDialog(localize(@"Error", nil), @"The selected Forge/NeoForge version identifier is invalid.");
+        return;
+    }
+
     [self.dataLock unlock];
     
     self.currentDownloadIndexPath = indexPath;
@@ -804,7 +818,21 @@
     cell.accessoryType = UITableViewCellAccessoryNone;
 
     NSString *jarURL = [NSString stringWithFormat:self.endpoints[self.currentVendor][@"installer"], versionString];
-    NSString *outPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"tmp.jar"];
+    NSString *installerDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ZLauncherInstallers"];
+    NSError *directoryError = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:installerDirectory
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:&directoryError]) {
+        tableView.allowsSelection = YES;
+        [self resetCellAppearance:indexPath];
+        self.currentDownloadIndexPath = nil;
+        [self switchToReadyState];
+        showDialog(localize(@"Error", nil), directoryError.localizedDescription ?: @"Could not prepare the installer download folder.");
+        return;
+    }
+    NSString *outPath = [installerDirectory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"%@-%@.jar", self.currentVendor.lowercaseString, NSUUID.UUID.UUIDString]];
     NSDebugLog(@"[%@ Installer] Downloading %@", self.currentVendor, jarURL);
 
     self.afManager = [AFURLSessionManager new];
@@ -822,10 +850,24 @@
             [self resetCellAppearance:indexPath];
             self.currentDownloadIndexPath = nil;
             
-            if (error) {
+            NSHTTPURLResponse *httpResponse = [response isKindOfClass:NSHTTPURLResponse.class]
+                ? (NSHTTPURLResponse *)response : nil;
+            NSDictionary *downloadAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:outPath error:nil];
+            unsigned long long installerSize = [downloadAttributes[NSFileSize] unsignedLongLongValue];
+            NSError *archiveError = nil;
+            UZKArchive *installerArchive = (installerSize > 0 && installerSize <= 256ULL * 1024ULL * 1024ULL)
+                ? [[UZKArchive alloc] initWithPath:outPath error:&archiveError] : nil;
+            BOOL validResponse = httpResponse != nil &&
+                [response.URL.scheme.lowercaseString isEqualToString:@"https"] &&
+                httpResponse.statusCode >= 200 && httpResponse.statusCode < 300;
+            if (error || !validResponse || installerArchive == nil) {
+                [NSFileManager.defaultManager removeItemAtPath:outPath error:nil];
                 if (error.code != NSURLErrorCancelled) {
-                    NSDebugLog(@"Error: %@", error);
-                    showDialog(localize(@"Error", nil), error.localizedDescription);
+                    NSString *reason = error.localizedDescription ?:
+                        (!validResponse ? [NSString stringWithFormat:@"The Maven server returned an invalid HTTP response (%ld).", (long)httpResponse.statusCode] :
+                         (archiveError.localizedDescription ?: @"The downloaded installer is not a valid JAR archive."));
+                    NSDebugLog(@"[%@ Installer] Download rejected: %@", self.currentVendor, reason);
+                    showDialog(localize(@"Error", nil), reason);
                 }
                 [self switchToReadyState];
                 return;

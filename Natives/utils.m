@@ -8,19 +8,30 @@
 #include <dirent.h>
 
 #include "utils.h"
+#import "LauncherPreferences.h"
 
 CFTypeRef SecTaskCopyValueForEntitlement(void* task, NSString* entitlement, CFErrorRef  _Nullable *error);
 void* SecTaskCreateFromSelf(CFAllocatorRef allocator);
 
 BOOL getEntitlementValue(NSString *key) {
+    if (key.length == 0) return NO;
+
     void *secTask = SecTaskCreateFromSelf(NULL);
-    CFTypeRef value = SecTaskCopyValueForEntitlement(SecTaskCreateFromSelf(NULL), key, nil);
+    if (secTask == NULL) return NO;
+
+    CFTypeRef value = SecTaskCopyValueForEntitlement(secTask, key, NULL);
     CFRelease(secTask);
-    if (value == nil) {
-        return NO;
+    if (value == NULL) return NO;
+
+    BOOL enabled = YES;
+    CFTypeID typeID = CFGetTypeID(value);
+    if (typeID == CFBooleanGetTypeID()) {
+        enabled = CFBooleanGetValue((CFBooleanRef)value);
+    } else if (typeID == CFNumberGetTypeID()) {
+        enabled = [(__bridge NSNumber *)value boolValue];
     }
     CFRelease(value);
-    return ![(__bridge id)value isKindOfClass:NSNumber.class] || [(__bridge id)value boolValue];
+    return enabled;
 }
 
 BOOL isJITEnabled(BOOL checkCSFlags) {
@@ -28,16 +39,18 @@ BOOL isJITEnabled(BOOL checkCSFlags) {
         return YES;
     }
 
-    int flags;
-    csops(getpid(), 0, &flags, sizeof(flags));
+    int flags = 0;
+    if (csops(getpid(), 0, &flags, sizeof(flags)) != 0) {
+        return NO;
+    }
     if ((flags & CS_DEBUGGED) == 0) {
         return NO;
     }
-    if (!DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM)) {
-        // Device below iOS 26 or without TXM is sufficient at this point
+    if (!DeviceHasJITFlags(JIT_FLAG_HAS_TXM)) {
+        // Without TXM/SPTM restrictions, CS_DEBUGGED is sufficient.
         return YES;
     }
-    // Device with iOS 26+ and TXM requires a debugger attached for JIT script to bypass TXM restrictions
+    // Devices with TXM/SPTM require the JIT script's breakpoint protocol to finish.
     return JIT26IsLikelyDebuggerKeepAttached();
 }
 
@@ -104,18 +117,49 @@ NSError* saveJSONToFile(NSDictionary *dict, NSString *path) {
 }
 
 NSString* localize(NSString* key, NSString* comment) {
-    NSString *value = NSLocalizedString(key, nil);
-    if (![NSLocale.preferredLanguages[0] isEqualToString:@"en"] && [value isEqualToString:key]) {
-        NSString* path = [NSBundle.mainBundle pathForResource:@"en" ofType:@"lproj"];
-        NSBundle* languageBundle = [NSBundle bundleWithPath:path];
-        value = [languageBundle localizedStringForKey:key value:nil table:nil];
+    if (key.length == 0) return key ?: @"";
 
-        if ([value isEqualToString:key]) {
-            value = [[NSBundle bundleWithIdentifier:@"com.apple.UIKit"] localizedStringForKey:key value:nil table:nil];
+    NSString *requestedLanguage = [getPrefObject(@"general.language") isKindOfClass:NSString.class]
+        ? getPrefObject(@"general.language") : @"system";
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+
+    if (![requestedLanguage isEqualToString:@"system"] && requestedLanguage.length > 0) {
+        [candidates addObject:requestedLanguage];
+        NSString *baseLanguage = [[requestedLanguage componentsSeparatedByString:@"-"] firstObject];
+        if (baseLanguage.length > 0 && ![candidates containsObject:baseLanguage]) {
+            [candidates addObject:baseLanguage];
+        }
+    } else {
+        NSString *preferredLanguage = NSLocale.preferredLanguages.firstObject;
+        if (preferredLanguage.length > 0) {
+            [candidates addObject:preferredLanguage];
+            NSString *baseLanguage = [[preferredLanguage componentsSeparatedByString:@"-"] firstObject];
+            if (baseLanguage.length > 0 && ![candidates containsObject:baseLanguage]) {
+                [candidates addObject:baseLanguage];
+            }
         }
     }
 
-    return value;
+    for (NSString *candidate in candidates) {
+        NSString *path = [NSBundle.mainBundle pathForResource:candidate ofType:@"lproj"];
+        if (path.length == 0) continue;
+        NSBundle *languageBundle = [NSBundle bundleWithPath:path];
+        NSString *value = [languageBundle localizedStringForKey:key value:nil table:nil];
+        if (value.length > 0 && ![value isEqualToString:key]) return value;
+    }
+
+    NSString *systemValue = NSLocalizedString(key, nil);
+    if (systemValue.length > 0 && ![systemValue isEqualToString:key]) return systemValue;
+
+    NSString *englishPath = [NSBundle.mainBundle pathForResource:@"en" ofType:@"lproj"];
+    if (englishPath.length > 0) {
+        NSBundle *englishBundle = [NSBundle bundleWithPath:englishPath];
+        NSString *englishValue = [englishBundle localizedStringForKey:key value:nil table:nil];
+        if (englishValue.length > 0 && ![englishValue isEqualToString:key]) return englishValue;
+    }
+
+    NSString *systemFallback = [[NSBundle bundleWithIdentifier:@"com.apple.UIKit"] localizedStringForKey:key value:nil table:nil];
+    return systemFallback ?: key;
 }
 
 void customNSLog(const char *file, int lineNumber, const char *functionName, NSString *format, ...)
@@ -201,9 +245,9 @@ BOOL JIT26IsLikelyDebuggerKeepAttached(void) {
 BOOL DeviceCanCreateRXMap(void) {
     // This is only guaranteed to be accurate when JIT is already enabled. Obviously this is only useful for vphone and similar internal environments where JIT is always enabled.
     uint32_t *map = mmap(NULL, getpagesize(), PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_SHARED, -1, 0);
-    assert(map != MAP_FAILED);
+    if (map == MAP_FAILED) return NO;
     *map = 0xFFFFFFFF;
-    int ret = mprotect(map, getpagesize(), PROT_READ | PROT_EXEC) | mprotect(map, getpagesize(), PROT_READ | PROT_EXEC);
+    int ret = mprotect(map, getpagesize(), PROT_READ | PROT_EXEC);
     munmap(map, getpagesize());
     return ret == 0;
 }
@@ -228,14 +272,15 @@ BOOL DeviceHasTXMReal(void) {
     }
     // deterministically detect TXM for 17.0-26.5?
     struct dirent *dir;
-    char txmPath[PATH_MAX];
+    char txmPath[PATH_MAX] = {0};
     while ((dir = readdir(d)) != NULL) {
-        if(strlen(dir->d_name) == 96) {
+        if (strlen(dir->d_name) == 96) {
             snprintf(txmPath, sizeof(txmPath), "/private/preboot/%s/usr/standalone/firmware/FUD/Ap,TrustedExecutionMonitor.img4", dir->d_name);
             break;
         }
     }
     closedir(d);
+    if (txmPath[0] == 0) return NO;
     return access(txmPath, F_OK) == 0;
 }
 // Thin wrapper of DeviceHasJITFlags to respect overriden flag

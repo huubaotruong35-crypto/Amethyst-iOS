@@ -24,6 +24,7 @@
 #include "utils.h"
 
 #include "JavaLauncher.h"
+#import "ZLauncherSDL3Bridge.h"
 
 jint (*orig_ProcessImpl_forkAndExec)(JNIEnv *env, jobject process, jint mode, jbyteArray helperpath, jbyteArray prog, jbyteArray argBlock, jint argc, jbyteArray envBlock, jint envc, jbyteArray dir, jintArray std_fds, jboolean redirectErrorStream);
 jlong (*orig_ProcessHandleImpl_isAlive0)(JNIEnv *env, jclass clazz, jlong jpid);
@@ -435,6 +436,7 @@ void CallbackBridge_nativeSetInputReady(BOOL inputReady) {
 }
 
 BOOL CallbackBridge_nativeSendChar(jchar codepoint /* jint codepoint */) {
+    if (ZLSDL3IsActive() && isInputReady) return ZLSDL3PushCharCodeUnit((uint16_t)codepoint);
     if (GLFW_invoke_Char && isInputReady) {
         if (isUseStackQueueCall) {
             sendData(EVENT_TYPE_CHAR, codepoint, 0, 0, 0);
@@ -448,6 +450,7 @@ BOOL CallbackBridge_nativeSendChar(jchar codepoint /* jint codepoint */) {
 }
 
 BOOL CallbackBridge_nativeSendCharMods(jchar codepoint, int mods) {
+    if (ZLSDL3IsActive() && isInputReady) return YES; // SDL receives one text event from nativeSendChar.
     if (GLFW_invoke_CharMods && isInputReady) {
         if (isUseStackQueueCall) {
             sendData(EVENT_TYPE_CHAR_MODS, (unsigned int) codepoint, mods, 0, 0);
@@ -466,19 +469,22 @@ JNIEXPORT void JNICALL Java_org_lwjgl_glfw_CallbackBridge_nativeSendCursorEnter(
 }
 */
 void CallbackBridge_nativeSendCursorPos(char event, CGFloat x, CGFloat y) {
-    if (!GLFW_invoke_CursorPos || !isInputReady) return;
+    if (!isInputReady) return;
+    CGFloat previousX = cursorX;
+    CGFloat previousY = cursorY;
+    BOOL grabbing = ZLSDL3IsActive() ? ZLSDL3IsGrabbing() : isGrabbing;
 
     switch (event) {
         case ACTION_DOWN:
         case ACTION_UP:
-            if (!isGrabbing) {
+            if (!grabbing) {
                 cursorX = x;
                 cursorY = y;
             }
             break;
 
         case ACTION_MOVE:
-            if (isGrabbing) {
+            if (grabbing) {
                 cursorX += x - cLastX;
                 cursorY += y - cLastY;
             } else {
@@ -493,6 +499,11 @@ void CallbackBridge_nativeSendCursorPos(char event, CGFloat x, CGFloat y) {
             break;
     }
 
+    if (ZLSDL3IsActive()) {
+        ZLSDL3PushMouseMotion(cursorX, cursorY, cursorX - previousX, cursorY - previousY);
+        return;
+    }
+    if (!GLFW_invoke_CursorPos) return;
     if (!isUseStackQueueCall) {
         GLFW_invoke_CursorPos((void*) showingWindow, (double) cursorX, (double) cursorY);
     }
@@ -529,7 +540,11 @@ char getKeyModifiers(int key, int action) {
 }
 
 void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
-    if (GLFW_invoke_Key && isInputReady) {
+    if (ZLSDL3IsActive() && isInputReady) {
+        keyDownBuffer[MAX(0, key-31)] = (jbyte)action;
+        if (mods == 0) mods = getKeyModifiers(key, action);
+        ZLSDL3PushKey(key, action, mods);
+    } else if (GLFW_invoke_Key && isInputReady) {
         keyDownBuffer[MAX(0, key-31)]=(jbyte)action;
         if (mods == 0) {
             mods = getKeyModifiers(key, action);
@@ -551,6 +566,10 @@ void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
 }
 
 void CallbackBridge_nativeSendMouseButton(int button, int action, int mods) {
+    if (isInputReady && ZLSDL3IsActive()) {
+        if (button != -1) ZLSDL3PushMouseButton(button, action);
+        return;
+    }
     if (isInputReady) {
         if (button == -1) {
         } else if (GLFW_invoke_MouseButton) {
@@ -571,6 +590,8 @@ void CallbackBridge_nativeSendScreenSize(int width, int height) {
     windowWidth = width;
     windowHeight = height;
     
+    ZLSDL3SetFramebufferSize(width, height);
+    if (isInputReady && ZLSDL3IsActive()) return;
     if (isInputReady) {
         if (GLFW_invoke_FramebufferSize) {
             if (isUseStackQueueCall) {
@@ -592,6 +613,10 @@ void CallbackBridge_nativeSendScreenSize(int width, int height) {
 }
 
 void CallbackBridge_nativeSendScroll(CGFloat xoffset, CGFloat yoffset) {
+    if (ZLSDL3IsActive() && isInputReady) {
+        ZLSDL3PushScroll(xoffset, yoffset);
+        return;
+    }
     if (GLFW_invoke_Scroll && isInputReady) {
         if (isUseStackQueueCall) {
             sendDataFloat(EVENT_TYPE_SCROLL, xoffset, yoffset, 0, 0);
@@ -606,7 +631,7 @@ JNIEXPORT void JNICALL Java_org_lwjgl_glfw_GLFW_nglfwSetShowingWindow(JNIEnv* en
 }
 
 void CallbackBridge_pauseGameIfNeed() {
-    if (isGrabbing) {
+    if (ZLSDL3IsActive() ? ZLSDL3IsGrabbing() : isGrabbing) {
         CallbackBridge_nativeSendKey(GLFW_KEY_ESCAPE, 0, 1, 0);
         CallbackBridge_nativeSendKey(GLFW_KEY_ESCAPE, 0, 0, 0);
     }

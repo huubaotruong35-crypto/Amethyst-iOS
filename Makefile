@@ -75,7 +75,7 @@ IOS         := 0
 BOOTJDK     ?= /usr/bin
 $(warning Building on Linux. Note that all targets may not compile or require external components.)
 else
-$(error This platform is not currently supported for building Angel Aura Amethyst.)
+$(error This platform is not currently supported for building Z Launcher.)
 endif
 
 # Define PLATFORM_NAME from PLATFORM
@@ -149,10 +149,10 @@ METHOD_PACKAGE = \
 		IPA_SUFFIX=".ipa"; \
 	fi; \
 	if [ '$(SLIMMED_ONLY)' = '0' ]; then \
-		zip --symlinks -r $(OUTPUTDIR)/org.angelauramc.amethyst-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX Payload; \
+		zip --symlinks -r $(OUTPUTDIR)/ZLauncher-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX Payload; \
 	fi; \
 	if [ '$(SLIMMED)' = '1' ] || [ '$(SLIMMED_ONLY)' = '1' ]; then \
-		zip --symlinks -r $(OUTPUTDIR)/org.angelauramc.amethyst.slimmed-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX Payload --exclude='Payload/AngelAuraAmethyst.app/java_runtimes/*'; \
+		zip --symlinks -r $(OUTPUTDIR)/ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX Payload --exclude='Payload/AngelAuraAmethyst.app/java_runtimes/*'; \
 	fi
 
 # Function to download and unpack Java runtimes.
@@ -160,8 +160,9 @@ METHOD_JAVA_UNPACK = \
 	cd $(SOURCEDIR)/depends; \
 	if [ ! -f "java-$(1)-openjdk/release" ] && [ ! -f "$(ls jre$(1)-*.tar.xz)" ]; then \
 		if [ "$(RUNNER)" != "1" ]; then \
-			curl -OJfSL '$(2)'; \
-			unzip jre*-ios-aarch64.zip && rm jre*-ios-aarch64.zip; \
+			curl --retry 5 --retry-all-errors --retry-delay 5 --retry-max-time 300 --connect-timeout 20 --max-time 600 -fLsS -o "jre$(1)-ios-aarch64.zip" '$(2)' || exit $?; \
+			unzip -o "jre$(1)-ios-aarch64.zip" || exit $?; \
+			rm -f "jre$(1)-ios-aarch64.zip"; \
 		fi; \
 		mkdir -p java-$(1)-openjdk; \
 		tar xvf jre$(1)-*.tar.xz -C java-$(1)-openjdk; \
@@ -232,7 +233,7 @@ endif
 all: clean native java jre assets payload package dsym
 
 help:
-	echo 'Makefile to compile Angel Aura Amethyst'
+	echo 'Makefile to compile Z Launcher'
 	echo ''
 	echo 'Usage:'
 	echo '    make                                Makes everything under all'
@@ -243,7 +244,7 @@ help:
 	echo '    make jre                            Downloads/unpacks the iOS JREs'
 	echo '    make assets                         Compiles Assets.xcassets'
 	echo '    make payload                        Makes Payload/AngelAuraAmethyst.app'
-	echo '    make package                        Builds ipa of Angel Aura Amethyst'
+	echo '    make package                        Builds ipa of Z Launcher'
 	echo '    make deploy                         Copies files to local iDevice'
 	echo '    make dsym                           Generate debug symbol files'
 	echo '    make clean                          Cleans build directories'
@@ -256,8 +257,8 @@ check:
 		$(info $(shell printf "%-20s" "$(v)") = $(value $(v)))) \
 	)
 
-native: dep_mg
-	echo '[Amethyst v$(VERSION)] native - start'
+native: dep_mg dep_gl4es
+	echo '[Z Launcher v$(VERSION)] native - start'
 	mkdir -p $(WORKINGDIR)
 	cd $(WORKINGDIR) && cmake \
 		-DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) \
@@ -276,15 +277,15 @@ native: dep_mg
 	cmake --build $(WORKINGDIR) --config $(CMAKE_BUILD_TYPE) -j$(JOBS)
 	#	--target awt_headless awt_xawt libOSMesaOverride.dylib tinygl4angle AngelAuraAmethyst
 	rm $(WORKINGDIR)/libawt_headless.dylib
-	echo '[Amethyst v$(VERSION)] native - end'
+	echo '[Z Launcher v$(VERSION)] native - end'
 
 java:
-	echo '[Amethyst v$(VERSION)] java - start'
+	echo '[Z Launcher v$(VERSION)] java - start'
 	$(MAKE) -C JavaApp -j$(JOBS) BOOTJDK=$(BOOTJDK)
-	echo '[Amethyst v$(VERSION)] java - end'
+	echo '[Z Launcher v$(VERSION)] java - end'
 
 jre: native
-	echo '[Amethyst v$(VERSION)] jre - start'
+	echo '[Z Launcher v$(VERSION)] jre - start'
 	mkdir -p $(SOURCEDIR)/depends
 	cd $(SOURCEDIR)/depends; \
 	$(call METHOD_JAVA_UNPACK,8,'https://assets.angelauramc.dev/openjdk/ios-arm64/jre8-ios-aarch64.zip'); \
@@ -303,11 +304,12 @@ jre: native
 	cp $(WORKINGDIR)/libawt_xawt.dylib $(OUTPUTDIR)/java_runtimes/java-17-openjdk/lib;
 	cp $(WORKINGDIR)/libawt_xawt.dylib $(OUTPUTDIR)/java_runtimes/java-21-openjdk/lib;
 	cp $(WORKINGDIR)/libawt_xawt.dylib $(OUTPUTDIR)/java_runtimes/java-25-openjdk/lib
-	echo '[Amethyst v$(VERSION)] jre - end'
+	echo '[Z Launcher v$(VERSION)] jre - end'
 
 dep_mg:
-	echo '[Amethyst v$(VERSION)] dep_mg - start'
+	echo '[Z Launcher v$(VERSION)] dep_mg - start'
 	mkdir -p $(WORKINGDIR)/mobileglues
+	python3 "$(SOURCEDIR)/Natives/scripts/patch_mobileglues_ios_config.py" "$(SOURCEDIR)/Natives/external/MobileGlues/MobileGlues-cpp/config/settings.cpp"
 	cd $(WORKINGDIR)/mobileglues && cmake \
 		-DMACOS="1" \
 		-DCMAKE_CROSSCOMPILING=true \
@@ -317,16 +319,28 @@ dep_mg:
 		-DCMAKE_OSX_ARCHITECTURES=arm64 \
 		-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
 		-DCMAKE_C_FLAGS="-arch arm64" \
-		$(SOURCEDIR)/Natives/external/MobileGlues/src/main/cpp/
+		$(SOURCEDIR)/Natives/external/MobileGlues/MobileGlues-cpp/
 
 	cmake --build $(WORKINGDIR)/mobileglues --config RelWithDebInfo -j$(JOBS) --target mobileglues
 	cp $(WORKINGDIR)/mobileglues/libmobileglues.dylib $(WORKINGDIR)/libmobileglues.dylib
-	cp $(SOURCEDIR)/Natives/external/MobileGlues/src/main/cpp/libraries/ios/libspirv-cross-c-shared.0.dylib $(WORKINGDIR)/libspirv-cross-c-shared.0.dylib
-	echo '[Amethyst v$(VERSION)] dep_mg - end'
+	echo '[Z Launcher v$(VERSION)] dep_mg - end'
+
+dep_gl4es:
+	echo '[Z Launcher v$(VERSION)] dep_gl4es - start'
+	bash "$(SOURCEDIR)/Natives/scripts/build_gl4es_ios.sh" "$(SDKPATH)" "$(WORKINGDIR)/gl4es-ios" "$(JOBS)"
+	cp "$(WORKINGDIR)/gl4es-ios/libgl4es_117.dylib" "$(WORKINGDIR)/libgl4es_117.dylib"
+	echo '[Z Launcher v$(VERSION)] dep_gl4es - end'
+
+dep_lwjgl34: java
+	echo '[Z Launcher v$(VERSION)] dep_lwjgl34 - start'
+	bash "$(SOURCEDIR)/Natives/scripts/build_lwjgl34_ios.sh" "$(SOURCEDIR)" "$(WORKINGDIR)/lwjgl34" "$(BOOTJDK)" "$(JOBS)"
+	echo '[Z Launcher v$(VERSION)] dep_lwjgl34 - end'
 
 assets:
-	echo '[Amethyst v$(VERSION)] assets - start'
+	echo '[Z Launcher v$(VERSION)] assets - start'
 	if [ '$(IOS)' = '0' ] && [ '$(DETECTPLAT)' = 'Darwin' ]; then \
+		swift "$(SOURCEDIR)/Natives/scripts/generate_zlauncher_icon.swift" "$(SOURCEDIR)/Natives/Assets.xcassets/AppIcon-Light.appiconset/ZLauncher-1024.png"; \
+		test -s "$(SOURCEDIR)/Natives/Assets.xcassets/AppIcon-Light.appiconset/ZLauncher-1024.png"; \
 		mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/Base.lproj; \
 		xcrun actool $(SOURCEDIR)/Natives/Assets.xcassets \
 			--compile $(SOURCEDIR)/Natives/resources \
@@ -335,20 +349,27 @@ assets:
 			--app-icon AppIcon-Light \
 			--output-partial-info-plist /dev/null || exit 1; \
 	else \
-		echo 'Due to the required tools not being available, you cannot compile the extras for Angel Aura Amethyst with an iOS device.'; \
+		echo 'Due to the required tools not being available, you cannot compile the extras for Z Launcher with an iOS device.'; \
 	fi
-	echo '[Amethyst v$(VERSION)] assets - end'
+	echo '[Z Launcher v$(VERSION)] assets - end'
 
-payload: native dep_mg java jre assets
-	echo '[Amethyst v$(VERSION)] payload - start'
+payload: native dep_mg java jre assets dep_lwjgl34
+	echo '[Z Launcher v$(VERSION)] payload - start'
+	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks341)
+	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs341)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo17)
 	cp -R $(SOURCEDIR)/Natives/resources/en.lproj/LaunchScreen.storyboardc $(WORKINGDIR)/AngelAuraAmethyst.app/Base.lproj/ || exit 1
 	cp -R $(SOURCEDIR)/Natives/resources/* $(WORKINGDIR)/AngelAuraAmethyst.app/ || exit 1
 	cp $(WORKINGDIR)/*.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	rm -f $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/libgl4es_114.dylib
 	cp -R $(SOURCEDIR)/JavaApp/libs/others/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	cp $(SOURCEDIR)/JavaApp/build/*.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
+	cp -R $(WORKINGDIR)/lwjgl34/Frameworks341/* $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks341/ || exit 1
+	cp -R $(WORKINGDIR)/lwjgl34/Frameworks/MoltenVK.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	cp $(WORKINGDIR)/lwjgl34/libs341/lwjgl.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs341/lwjgl.jar || exit 1
+	cp $(WORKINGDIR)/lwjgl34/manifest.json $(WORKINGDIR)/AngelAuraAmethyst.app/libs341/manifest.json || exit 1
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo || exit 1
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo17/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo17 || exit 1
 	$(call METHOD_DIRCHECK,$(OUTPUTDIR)/Payload)
@@ -356,6 +377,10 @@ payload: native dep_mg java jre assets
 	if [ '$(SLIMMED_ONLY)' != '1' ]; then \
 		cp -R $(OUTPUTDIR)/java_runtimes $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app; \
 	fi
+	# Sign the embedded MoltenVK framework binary before signing the containing app.
+	if [ -f "$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/Frameworks/MoltenVK.framework/MoltenVK" ]; then \
+		ldid -S "$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/Frameworks/MoltenVK.framework/MoltenVK" || exit 1; \
+	fi; \
 	ldid -S $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app; \
 	if [ '$(TROLLSTORE_JIT_ENT)' == '1' ]; then \
 		ldid -S$(SOURCEDIR)/entitlements.trollstore.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst; \
@@ -369,10 +394,10 @@ payload: native dep_mg java jre assets
 		$(call METHOD_MACHO,$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 		$(call METHOD_MACHO,$(OUTPUTDIR)/java_runtimes,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 	fi
-	echo '[Amethyst v$(VERSION)] payload - end'
+	echo '[Z Launcher v$(VERSION)] payload - end'
 
 deploy:
-	echo '[Amethyst v$(VERSION)] deploy - start'
+	echo '[Z Launcher v$(VERSION)] deploy - start'
 	cd $(OUTPUTDIR); \
 	if [ '$(IOS)' = '1' ]; then \
 		ldid -S $(WORKINGDIR)/AngelAuraAmethyst.app || exit 1; \
@@ -388,18 +413,18 @@ deploy:
 		else \
 			$(call METHOD_PACKAGE); \
 			if [ '$(SLIMMED_ONLY)' = '0' ]; then \
-				open $(OUTPUTDIR)/net.kdt.pojavlauncher-$(VERSION)-$(PLATFORM_NAME).ipa; \
+				open $(OUTPUTDIR)/ZLauncher-$(VERSION)-$(PLATFORM_NAME).ipa; \
 			else \
-				open $(OUTPUTDIR)/net.kdt.pojavlauncher.slimmed-$(VERSION)-$(PLATFORM_NAME).ipa; \
+				open $(OUTPUTDIR)/ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME).ipa; \
 			fi; \
 		fi; \
 	else \
 		echo 'Device not supported for deploy recipe.'; \
 	fi
-	echo '[Amethyst v$(VERSION)] deploy - end'
+	echo '[Z Launcher v$(VERSION)] deploy - end'
 
-package: payload
-	echo '[Amethyst v$(VERSION)] package - start'
+package: dsym
+	echo '[Z Launcher v$(VERSION)] package - start'
 	if [ '$(TEAMID)' != '-1' ] && [ '$(SIGNING_TEAMID)' != '-1' ] && [ -f '$(PROVISIONING)' ] && [ '$(DETECTPLAT)' = 'Darwin' ]; then \
 		printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n	<key>application-identifier</key>\n	<string>$(TEAMID).org.angelauramc.amethyst</string>\n	<key>com.apple.developer.team-identifier</key>\n	<string>$(TEAMID)</string>\n	<key>get-task-allow</key>\n	<true/>\n	<key>keychain-access-groups</key>\n	<array>\n	<string>$(TEAMID).*</string>\n	<string>com.apple.token</string>\n	</array>\n</dict>\n</plist>' > entitlements.codesign.xml; \
 		$(MAKE) codesign; \
@@ -410,29 +435,41 @@ package: payload
 	cd $(OUTPUTDIR); \
 	$(call METHOD_PACKAGE); \
 	zip --symlinks -r $(OUTPUTDIR)/java_runtimes.zip java_runtimes; \
-	echo '[Amethyst v$(VERSION)] package - end'
+	echo '[Z Launcher v$(VERSION)] package - end'
+
+# Create the TrollStore variant from the already-built payload. Keeping this
+# dependent on package prevents parallel signing from racing the regular IPA.
+package-trollstore: package
+	echo '[Z Launcher v$(VERSION)] package-trollstore - start'
+	ldid -S$(SOURCEDIR)/entitlements.trollstore.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst
+	cd $(OUTPUTDIR); \
+	zip --symlinks -r ZLauncher-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa Payload; \
+	if [ '$(SLIMMED)' = '1' ] || [ '$(SLIMMED_ONLY)' = '1' ]; then \
+		zip --symlinks -r ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa Payload --exclude='Payload/AngelAuraAmethyst.app/java_runtimes/*'; \
+	fi
+	echo '[Z Launcher v$(VERSION)] package-trollstore - end'
 	
 dsym: payload
-	echo '[Amethyst v$(VERSION)] dsym - start'
+	echo '[Z Launcher v$(VERSION)] dsym - start'
 	dsymutil --arch arm64 $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst; \
 	rm -rf $(OUTPUTDIR)/AngelAuraAmethyst.dSYM; \
 	mv $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst.dSYM $(OUTPUTDIR)/AngelAuraAmethyst.dSYM
-	echo '[Amethyst v$(VERSION)] dsym - end'
+	echo '[Z Launcher v$(VERSION)] dsym - end'
 	
 codesign:
-	echo '[Amethyst v$(VERSION)] codesign - start'
+	echo '[Z Launcher v$(VERSION)] codesign - start'
 	cp '$(PROVISIONING)' $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/embedded.mobileprovision
 	$(call METHOD_MACHO,$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app,$(call METHOD_CODESIGN,$(SIGNING_TEAMID),$$file))
 	$(call METHOD_MACHO,$(OUTPUTDIR)/java_runtimes,$(call METHOD_CODESIGN,$(SIGNING_TEAMID),$$file))
-	echo '[Amethyst v$(VERSION)] codesign - end'
+	echo '[Z Launcher v$(VERSION)] codesign - end'
 
 clean:
-	echo '[Amethyst v$(VERSION)] clean - start'
+	echo '[Z Launcher v$(VERSION)] clean - start'
 	rm -rf $(WORKINGDIR)
 	rm -rf JavaApp/build
 	rm -rf $(OUTPUTDIR)
-	echo '[Amethyst v$(VERSION)] clean - end'
+	echo '[Z Launcher v$(VERSION)] clean - end'
 
 		
 
-.PHONY: all clean check native java jre package dsym deploy help
+.PHONY: all clean check native dep_gl4es java jre package package-trollstore dsym deploy help

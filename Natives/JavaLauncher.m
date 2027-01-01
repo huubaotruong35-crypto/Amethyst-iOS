@@ -2,7 +2,10 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <libgen.h>
+#include <mach/mach.h>
+#include <mach/task.h>
 #include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +20,10 @@
 #import "MinecraftOptionUtils.h"
 #import "PLLogOutputView.h"
 #import "PLProfiles.h"
+#import "ZLauncherGameDataUtils.h"
+#import "ZLauncherSDL3Bridge.h"
+#include "ZLauncherRendererPolicy.h"
+#import "external/UnzipKit/UZKArchive.h"
 
 #define fm NSFileManager.defaultManager
 
@@ -46,8 +53,10 @@ void init_loadDefaultEnv() {
     // Fix white color on banner and sheep, since GL4ES 1.1.5
     setenv("LIBGL_NORMALIZE", "1", 1);
 
-    // Override OpenGL version to 4.1 for Zink
-    setenv("MESA_GL_VERSION_OVERRIDE", "4.1", 1);
+    // Renderer-specific variables are resolved after the selected installation is known.
+    unsetenv("MESA_GL_VERSION_OVERRIDE");
+    unsetenv("MG_DIR_PATH");
+    unsetenv("RENDERER");
 
     // Runs JVM in a separate thread
     setenv("HACK_IGNORE_START_ON_FIRST_THREAD", "1", 1);
@@ -99,8 +108,490 @@ void init_loadCustomJvmFlags(int* argc, const char** argv) {
     }
 }
 
+
+static NSString *ZLRendererName(const char *name) {
+    return name ? [NSString stringWithUTF8String:name] : nil;
+}
+
+static ZLRendererKind ZLRendererKindForName(NSString *renderer) {
+    if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_GL4ES)]) return ZLRendererKindGL4ES;
+    if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_MTL_ANGLE)]) return ZLRendererKindANGLE;
+    if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_MOBILEGLUES)]) return ZLRendererKindMobileGlues;
+    return ZLRendererKindOther;
+}
+
+static BOOL ZLParseMinecraftVersion(NSString *version, NSInteger *majorOut, NSInteger *minorOut, NSInteger *patchOut) {
+    if (![version isKindOfClass:NSString.class]) return NO;
+    NSArray<NSString *> *parts = [version componentsSeparatedByString:@"."];
+    if (parts.count < 2) return NO;
+
+    NSInteger major = [parts[0] integerValue];
+    NSInteger minor = [parts[1] integerValue];
+    NSInteger patch = parts.count > 2 ? [parts[2] integerValue] : 0;
+    if (major <= 0 || minor < 0 || patch < 0) return NO;
+
+    if (majorOut) *majorOut = major;
+    if (minorOut) *minorOut = minor;
+    if (patchOut) *patchOut = patch;
+    return YES;
+}
+
+static NSArray<NSDictionary *> *ZLRendererModRecordsFromJAR(NSString *jarPath) {
+    NSError *archiveError = nil;
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:jarPath error:&archiveError];
+    if (!archive) return @[];
+
+    NSArray<UZKFileInfo *> *entries = [archive listFileInfo:&archiveError];
+    if (![entries isKindOfClass:NSArray.class]) return @[];
+
+    NSMutableDictionary<NSString *, UZKFileInfo *> *metadataEntries = [NSMutableDictionary dictionary];
+    NSSet<NSString *> *metadataPaths = [NSSet setWithArray:@[
+        @"fabric.mod.json",
+        @"quilt.mod.json",
+        @"META-INF/mods.toml",
+        @"META-INF/neoforge.mods.toml"
+    ]];
+
+    for (UZKFileInfo *entry in entries) {
+        NSString *name = [entry.filename isKindOfClass:NSString.class] ? entry.filename : @"";
+        if (![metadataPaths containsObject:name]) continue;
+        if (entry.uncompressedSize == 0 || entry.uncompressedSize > 128 * 1024) continue;
+        metadataEntries[name] = entry;
+    }
+
+    NSMutableArray<NSDictionary *> *records = [NSMutableArray array];
+    NSSet<NSString *> *supportedRendererModIDs = [NSSet setWithArray:@[@"sodium", @"embeddium", @"iris", @"optifine", @"indium", @"distanthorizons", @"distant_horizons"]];
+
+    UZKFileInfo *fabricEntry = metadataEntries[@"fabric.mod.json"];
+    if (fabricEntry) {
+        NSError *readError = nil;
+        NSData *data = [archive extractDataFromFile:fabricEntry.filename error:&readError];
+        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&readError] : nil;
+        if ([parsed isKindOfClass:NSDictionary.class]) {
+            NSDictionary *json = parsed;
+            NSString *modID = [json[@"id"] isKindOfClass:NSString.class]
+                ? [json[@"id"] lowercaseString] : nil;
+            NSString *version = [json[@"version"] isKindOfClass:NSString.class]
+                ? json[@"version"] : @"unknown";
+            if (modID.length > 0 && [supportedRendererModIDs containsObject:modID]) {
+                [records addObject:@{@"id": modID, @"version": version, @"loader": @"fabric"}];
+            }
+        }
+    }
+
+    UZKFileInfo *quiltEntry = metadataEntries[@"quilt.mod.json"];
+    if (quiltEntry) {
+        NSError *readError = nil;
+        NSData *data = [archive extractDataFromFile:quiltEntry.filename error:&readError];
+        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&readError] : nil;
+        NSDictionary *root = [parsed isKindOfClass:NSDictionary.class] ? parsed : nil;
+        NSDictionary *loader = [root[@"quilt_loader"] isKindOfClass:NSDictionary.class]
+            ? root[@"quilt_loader"] : nil;
+        NSString *modID = [loader[@"id"] isKindOfClass:NSString.class]
+            ? [loader[@"id"] lowercaseString] : nil;
+        NSString *version = [loader[@"version"] isKindOfClass:NSString.class]
+            ? loader[@"version"] : @"unknown";
+        if (modID.length > 0 && [supportedRendererModIDs containsObject:modID]) {
+            [records addObject:@{@"id": modID, @"version": version, @"loader": @"quilt"}];
+        }
+    }
+
+    for (NSString *tomlPath in @[@"META-INF/mods.toml", @"META-INF/neoforge.mods.toml"]) {
+        UZKFileInfo *tomlEntry = metadataEntries[tomlPath];
+        if (!tomlEntry) continue;
+        NSError *readError = nil;
+        NSData *data = [archive extractDataFromFile:tomlEntry.filename error:&readError];
+        NSString *toml = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+        if (toml.length == 0) continue;
+
+        NSRegularExpression *idExpression =
+            [NSRegularExpression regularExpressionWithPattern:@"(?m)^\\s*modId\\s*=\\s*[\"']([A-Za-z0-9_.-]+)[\"']"
+                                                        options:0 error:nil];
+        NSArray<NSTextCheckingResult *> *matches =
+            [idExpression matchesInString:toml options:0 range:NSMakeRange(0, toml.length)];
+        for (NSTextCheckingResult *match in matches) {
+            if (match.numberOfRanges < 2) continue;
+            NSString *modID = [[toml substringWithRange:[match rangeAtIndex:1]] lowercaseString];
+            if (![supportedRendererModIDs containsObject:modID]) continue;
+            if ([records indexOfObjectPassingTest:^BOOL(NSDictionary *record, NSUInteger idx, BOOL *stop) {
+                return [record[@"id"] isEqualToString:modID];
+            }] != NSNotFound) continue;
+            [records addObject:@{@"id": modID, @"version": @"declared in mods.toml", @"loader": @"forge"}];
+        }
+    }
+
+    return records;
+}
+
+static NSString *ZLDetectRendererMod(NSString *gameDirectory) {
+    NSString *modsDirectory = [gameDirectory stringByAppendingPathComponent:@"mods"];
+    BOOL isDirectory = NO;
+    if (![fm fileExistsAtPath:modsDirectory isDirectory:&isDirectory] || !isDirectory) return nil;
+
+    NSArray<NSString *> *files =
+        [[fm contentsOfDirectoryAtPath:modsDirectory error:nil] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    if (![files isKindOfClass:NSArray.class]) return nil;
+
+    NSUInteger inspectedJARs = 0;
+    const unsigned long long maximumJARBytes = 256ULL * 1024ULL * 1024ULL;
+    for (NSString *file in files) {
+        if (![file.pathExtension.lowercaseString isEqualToString:@"jar"]) continue;
+        if (++inspectedJARs > 128) break;
+
+        NSString *path = [[modsDirectory stringByAppendingPathComponent:file] stringByStandardizingPath];
+        if (![ZLauncherGameDataUtils isPath:path insideDirectory:modsDirectory]) continue;
+
+        NSDictionary *attributes = [fm attributesOfItemAtPath:path error:nil];
+        if (![attributes[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
+        unsigned long long fileSize = [attributes[NSFileSize] unsignedLongLongValue];
+        if (fileSize == 0 || fileSize > maximumJARBytes) continue;
+
+        NSURL *url = [NSURL fileURLWithPath:path];
+        NSNumber *isSymbolicLink = nil;
+        [url getResourceValue:&isSymbolicLink forKey:NSURLIsSymbolicLinkKey error:nil];
+        if (isSymbolicLink.boolValue) continue;
+
+        for (NSDictionary *record in ZLRendererModRecordsFromJAR(path)) {
+            NSString *modID = record[@"id"];
+            NSString *version = record[@"version"];
+            NSString *loader = record[@"loader"];
+            return [NSString stringWithFormat:@"%@ %@ (%@, metadata)", modID, version ?: @"unknown", loader ?: @"unknown"];
+        }
+    }
+    return nil;
+}
+
+
+// The window/input backend is separate from the OpenGL renderer.
+// Minecraft 26.3 moved from GLFW to SDL3. The launcher must not combine
+// LWJGL Java classes and native libraries from different releases.
+static NSDictionary *ZLLoadVersionJSON(NSString *versionID, NSString *gameDirectory, NSUInteger depth) {
+    if (depth > 8 || versionID.length == 0 ||
+        [versionID containsString:@"/"] || [versionID containsString:@"\\"] ||
+        [versionID isEqualToString:@"."] || [versionID isEqualToString:@".."]) {
+        return nil;
+    }
+
+    NSString *versionsRoot = [gameDirectory stringByAppendingPathComponent:@"versions"];
+    NSString *jsonPath = [[versionsRoot stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"%@/%@.json", versionID, versionID]] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:jsonPath insideDirectory:versionsRoot]) return nil;
+
+    NSData *data = [NSData dataWithContentsOfFile:jsonPath options:NSDataReadingMappedIfSafe error:nil];
+    if (data.length == 0) return nil;
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![parsed isKindOfClass:NSDictionary.class]) return nil;
+
+    NSMutableDictionary *resolved = [parsed mutableCopy];
+    NSString *parentID = [resolved[@"inheritsFrom"] isKindOfClass:NSString.class]
+        ? resolved[@"inheritsFrom"] : nil;
+    if (parentID.length > 0) {
+        NSDictionary *parent = ZLLoadVersionJSON(parentID, gameDirectory, depth + 1);
+        NSArray *parentLibraries = [parent[@"libraries"] isKindOfClass:NSArray.class]
+            ? parent[@"libraries"] : @[];
+        NSArray *childLibraries = [resolved[@"libraries"] isKindOfClass:NSArray.class]
+            ? resolved[@"libraries"] : @[];
+        NSMutableArray *mergedLibraries = [parentLibraries mutableCopy];
+        for (id child in childLibraries) {
+            if (![child isKindOfClass:NSDictionary.class]) continue;
+            NSString *childName = [child[@"name"] isKindOfClass:NSString.class] ? child[@"name"] : @"";
+            if (childName.length == 0) continue;
+            BOOL replaced = NO;
+            for (NSUInteger index = 0; index < mergedLibraries.count; index++) {
+                NSDictionary *existing = [mergedLibraries[index] isKindOfClass:NSDictionary.class]
+                    ? mergedLibraries[index] : nil;
+                NSString *existingName = [existing[@"name"] isKindOfClass:NSString.class]
+                    ? existing[@"name"] : @"";
+                NSArray *a = [childName componentsSeparatedByString:@":"];
+                NSArray *b = [existingName componentsSeparatedByString:@":"];
+                if (a.count >= 2 && b.count >= 2 &&
+                    [a[0] isEqualToString:b[0]] && [a[1] isEqualToString:b[1]]) {
+                    mergedLibraries[index] = child;
+                    replaced = YES;
+                    break;
+                }
+            }
+            if (!replaced) [mergedLibraries addObject:child];
+        }
+        resolved[@"libraries"] = mergedLibraries;
+    }
+    return resolved;
+}
+
+static NSDictionary *ZLResolveWindowBackend(NSString *versionID, NSString *gameDirectory) {
+    NSDictionary *versionJSON = ZLLoadVersionJSON(versionID, gameDirectory, 0);
+    NSArray *libraries = [versionJSON[@"libraries"] isKindOfClass:NSArray.class]
+        ? versionJSON[@"libraries"] : @[];
+
+    BOOL hasSDL = NO;
+    BOOL hasGLFW = NO;
+    NSMutableSet<NSString *> *lwjglVersions = [NSMutableSet set];
+    for (id item in libraries) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        NSString *name = [item[@"name"] isKindOfClass:NSString.class] ? item[@"name"] : nil;
+        if (name.length == 0) continue;
+        NSArray<NSString *> *parts = [name componentsSeparatedByString:@":"];
+        if (parts.count < 3 || ![parts[0] isEqualToString:@"org.lwjgl"]) continue;
+
+        NSString *artifact = parts[1];
+        NSString *version = parts[2];
+        if ([artifact isEqualToString:@"lwjgl"] && version.length > 0) {
+            [lwjglVersions addObject:version];
+        } else if ([artifact isEqualToString:@"lwjgl-sdl"]) {
+            hasSDL = YES;
+            if (version.length > 0) [lwjglVersions addObject:version];
+        } else if ([artifact isEqualToString:@"lwjgl-glfw"]) {
+            hasGLFW = YES;
+            if (version.length > 0) [lwjglVersions addObject:version];
+        }
+    }
+
+    NSInteger major = 0, minor = 0, patch = 0;
+    BOOL knownVersion = ZLParseMinecraftVersion(versionID, &major, &minor, &patch);
+    BOOL requiresSDLByVersion = knownVersion &&
+        (major > 26 || (major == 26 && minor >= 3));
+    NSString *backend = nil;
+    NSString *reason = nil;
+
+    if (hasSDL || requiresSDLByVersion) {
+        backend = @"SDL3";
+        reason = hasSDL ? @"version JSON declares org.lwjgl:lwjgl-sdl"
+                        : @"Minecraft 26.3+ uses SDL3";
+    } else {
+        backend = @"GLFW";
+        reason = hasGLFW ? @"version JSON declares org.lwjgl:lwjgl-glfw"
+                         : @"legacy GLFW window backend";
+    }
+
+    NSString *requiredLWJGL = nil;
+    if (lwjglVersions.count == 1) {
+        requiredLWJGL = lwjglVersions.anyObject;
+    } else if (lwjglVersions.count > 1) {
+        requiredLWJGL = @"conflicting";
+    } else if (knownVersion && major == 26 && minor == 2) {
+        requiredLWJGL = @"3.4.1";
+        reason = [reason stringByAppendingString:@"; Minecraft 26.2 requires LWJGL 3.4.1"];
+    } else if (requiresSDLByVersion) {
+        requiredLWJGL = @"3.4.3";
+    }
+
+    return @{
+        @"backend": backend,
+        @"reason": reason ?: @"unknown",
+        @"requiredLWJGL": requiredLWJGL ?: @"",
+        @"versionJSONFound": @(versionJSON != nil),
+        @"versionID": versionID ?: @"unknown"
+    };
+}
+
+static NSString *ZLValidateBundledSDL343Runtime(void) {
+    if (@available(iOS 15.0, *)) {
+        // MoltenVK 1.4.2 requires iOS 15 or newer.
+    } else {
+        return @"Minecraft 26.3+ needs the SDL3/Vulkan runtime, which requires iOS 15 or newer. Older Minecraft versions can still use the GLFW backend.";
+    }
+
+    NSString *bundlePath = NSBundle.mainBundle.bundlePath;
+    NSString *manifestPath = [bundlePath stringByAppendingPathComponent:@"libs341/manifest.json"];
+    NSData *manifestData = [NSData dataWithContentsOfFile:manifestPath];
+    NSError *jsonError = nil;
+    id parsedManifest = manifestData
+        ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:&jsonError]
+        : nil;
+    if (![parsedManifest isKindOfClass:NSDictionary.class]) {
+        return @"The SDL3 runtime manifest is missing or invalid. Rebuild the app with the matching LWJGL 3.4.3 and MoltenVK iOS runtime.";
+    }
+
+    NSDictionary *manifest = (NSDictionary *)parsedManifest;
+    if (![manifest[@"lwjglVersion"] isEqualToString:@"3.4.3"] ||
+        ![manifest[@"sdlVersion"] isEqualToString:@"3.4.16"] ||
+        ![manifest[@"moltenVKVersion"] isEqualToString:@"1.4.2"] ||
+        ![manifest[@"vulkanLibrary"] isEqualToString:@"Frameworks/MoltenVK.framework/MoltenVK"]) {
+        return @"The bundled SDL3 runtime manifest does not match the required LWJGL 3.4.3, SDL 3.4.16, and MoltenVK 1.4.2 combination.";
+    }
+
+    NSArray<NSString *> *requiredPaths = @[
+        @"libs341/lwjgl.jar",
+        @"Frameworks341/libSDL3.dylib",
+        @"Frameworks341/liblwjgl.dylib",
+        @"Frameworks341/liblwjgl_opengl.dylib",
+        @"Frameworks341/liblwjgl_stb.dylib",
+        @"Frameworks341/liblwjgl_tinyfd.dylib",
+        @"Frameworks341/libshaderc.dylib",
+        @"Frameworks341/libspirv-cross.dylib",
+        @"Frameworks/MoltenVK.framework/MoltenVK"
+    ];
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    for (NSString *relativePath in requiredPaths) {
+        NSString *absolutePath = [bundlePath stringByAppendingPathComponent:relativePath];
+        BOOL isDirectory = NO;
+        if (![fileManager fileExistsAtPath:absolutePath isDirectory:&isDirectory] || isDirectory) {
+            return [NSString stringWithFormat:@"The SDL3 runtime is incomplete. Missing required file: %@. The game was not started.", relativePath];
+        }
+    }
+    return nil;
+}
+
+static NSString *ZLWindowBackendPreflightError(NSDictionary *selection) {
+    NSString *backend = selection[@"backend"];
+    NSString *required = selection[@"requiredLWJGL"];
+
+    if ([required isEqualToString:@"conflicting"]) {
+        return @"The selected Minecraft profile declares conflicting LWJGL versions. Review its version metadata before launching.";
+    }
+
+    if ([backend isEqualToString:@"SDL3"]) {
+        if (![required isEqualToString:@"3.4.3"]) {
+            return [NSString stringWithFormat:@"Minecraft %@ requires SDL3 with a compatible LWJGL version, but this build supports the verified LWJGL 3.4.3 iOS runtime only. The game was not started.", selection[@"versionID"] ?: @"unknown"];
+        }
+        return ZLValidateBundledSDL343Runtime();
+    }
+
+    if (required.length > 0 && ![required isEqualToString:@"3.3.3"]) {
+        return [NSString stringWithFormat:
+            @"Minecraft %@ requires LWJGL %@ with the %@ window backend, but this iOS build bundles the legacy LWJGL 3.3.3 GLFW runtime. The matching native and Java libraries are required before launch.",
+            selection[@"versionID"] ?: @"unknown", required, backend ?: @"unknown"];
+    }
+    return nil;
+}
+
+static BOOL ZLRendererLibraryExists(NSString *rendererLibrary) {
+    if (rendererLibrary.length == 0) return NO;
+    NSString *frameworkDirectory = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks"];
+    NSString *path = [frameworkDirectory stringByAppendingPathComponent:rendererLibrary];
+    return [fm fileExistsAtPath:path];
+}
+
+static NSString *ZLRendererOverrideForVersion(NSString *minecraftVersion) {
+    if (minecraftVersion.length == 0) return nil;
+    NSDictionary *profile = PLProfiles.current.selectedProfile;
+    NSDictionary *overrides = [profile[@"rendererOverrides"] isKindOfClass:NSDictionary.class]
+        ? profile[@"rendererOverrides"] : nil;
+    NSString *value = [overrides[minecraftVersion] isKindOfClass:NSString.class]
+        ? overrides[minecraftVersion] : nil;
+    if (value.length == 0) return nil;
+
+    // Only allow renderer keys that this iOS build actually exposes.
+    if (![getRendererKeys(NO) containsObject:value]) {
+        NSLog(@"[Graphics] Ignoring unavailable per-version renderer override %@ for %@.", value, minecraftVersion);
+        return nil;
+    }
+    return value;
+}
+
+static NSString *ZLResolveRenderer(NSString *requestedRenderer,
+                                   NSString *minecraftVersion,
+                                   NSString *gameDirectory,
+                                   NSString **selectionReason) {
+    NSString *requested = [requestedRenderer isKindOfClass:NSString.class] ? requestedRenderer : @"auto";
+    BOOL automatic = requested.length == 0 || [requested isEqualToString:@"auto"];
+    NSString *candidate = requested;
+    NSString *reason = automatic ? @"automatic compatibility policy" : @"profile renderer setting";
+
+    NSString *perVersionOverride = ZLRendererOverrideForVersion(minecraftVersion);
+    if (perVersionOverride.length > 0) {
+        requested = perVersionOverride;
+        candidate = perVersionOverride;
+        automatic = [perVersionOverride isEqualToString:@"auto"];
+        reason = automatic ? @"per-version automatic policy" : @"per-version renderer override";
+    }
+
+    // Older profiles can contain the Android Zink option. Do not try to load
+    // the unvalidated OSMesa/Zink path on iOS; switch to the compatibility policy.
+    if ([requested isEqualToString:ZLRendererName(RENDERER_NAME_VK_ZINK)]) {
+        requested = @"auto";
+        candidate = requested;
+        automatic = YES;
+        reason = @"legacy Zink override disabled on iOS; using automatic selection";
+    }
+
+    NSInteger major = 0, minor = 0, patch = 0;
+    BOOL knownVersion = ZLParseMinecraftVersion(minecraftVersion, &major, &minor, &patch);
+
+    if (automatic) {
+        NSString *rendererMod = ZLDetectRendererMod(gameDirectory);
+        ZLRendererAutoChoice choice = ZLChooseAutoRenderer(
+            (int)major, (int)minor, (int)patch, knownVersion, rendererMod.length > 0);
+
+        switch (choice) {
+            case ZLRendererAutoGL4ES:
+                candidate = ZLRendererName(RENDERER_NAME_GL4ES);
+                reason = rendererMod.length > 0
+                    ? @"legacy Minecraft version before 1.17; MobileGlues needs the unavailable SFPEW layer"
+                    : @"legacy Minecraft version before 1.17";
+                break;
+            case ZLRendererAutoANGLE:
+                candidate = ZLRendererName(RENDERER_NAME_MTL_ANGLE);
+                reason = @"Minecraft 1.20.2 or newer";
+                break;
+            case ZLRendererAutoMobileGlues:
+            default:
+                candidate = ZLRendererName(RENDERER_NAME_MOBILEGLUES);
+                reason = rendererMod.length > 0
+                    ? [NSString stringWithFormat:@"detected renderer mod hint: %@", rendererMod]
+                    : knownVersion ? @"MobileGlues compatibility fallback" : @"unknown version; MobileGlues fallback";
+                break;
+        }
+    }
+
+    ZLRendererKind candidateKind = ZLRendererKindForName(candidate);
+    if (!ZLRendererSupportsMinecraftVersion(candidateKind,
+                                            (int)major, (int)minor, (int)patch, knownVersion)) {
+        NSString *compatibilityError = candidateKind == ZLRendererKindANGLE
+            ? @"The iOS ANGLE renderer requires Minecraft 1.17 or newer."
+            : @"MobileGlues requires Minecraft 1.17 or newer on iOS because SFPEW is not bundled.";
+        if (selectionReason) *selectionReason = compatibilityError;
+        return nil;
+    }
+
+    if (ZLRendererLibraryExists(candidate)) {
+        if (selectionReason) *selectionReason = reason;
+        return candidate;
+    }
+
+    NSLog(@"[Graphics] Renderer %@ is not bundled; searching an available fallback.", candidate);
+    NSArray<NSString *> *fallbacks = (knownVersion && major == 1 && minor < 17)
+        ? @[
+            ZLRendererName(RENDERER_NAME_GL4ES),
+            ZLRendererName(RENDERER_NAME_MTL_ANGLE),
+            ZLRendererName(RENDERER_NAME_MOBILEGLUES)
+        ]
+        : @[
+            ZLRendererName(RENDERER_NAME_MOBILEGLUES),
+            ZLRendererName(RENDERER_NAME_MTL_ANGLE),
+            ZLRendererName(RENDERER_NAME_GL4ES)
+        ];
+    for (NSString *fallback in fallbacks) {
+        ZLRendererKind fallbackKind = ZLRendererKindForName(fallback);
+        if (!ZLRendererSupportsMinecraftVersion(fallbackKind,
+                                                (int)major, (int)minor, (int)patch, knownVersion)) {
+            continue;
+        }
+        if (ZLRendererLibraryExists(fallback)) {
+            if (selectionReason) {
+                *selectionReason = [NSString stringWithFormat:@"%@; requested library missing, fallback selected", reason];
+            }
+            return fallback;
+        }
+    }
+
+    if (selectionReason) *selectionReason = @"no bundled renderer library is compatible with this Minecraft version";
+    return nil;
+}
+
+static void *ZLMoltenVKHandle = NULL;
+
 int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {
     NSLog(@"[JavaLauncher] Beginning JVM launch");
+    // JIT is required for Minecraft's JVM, not for opening or configuring Z Launcher.
+    if (!isJITEnabled(false)) {
+        NSLog(@"[JavaLauncher] Refusing game launch because JIT is not active.");
+        UIKit_returnToSplitView();
+        showDialog(localize(@"jit.required.title", nil),
+                   localize(@"jit.required.game_launch", nil));
+        return 1;
+    }
+
 
     init_loadDefaultEnv();
     init_loadCustomEnv();
@@ -111,7 +602,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     if (requiresTXMWorkaround) {
         static void *result;
         if(!result) result = JIT26CreateRegionLegacy(getpagesize());
-        if ((uint32_t)result != 0x690000E0) {
+        if ((uintptr_t)result != (uintptr_t)0x690000E0) {
             munmap(result, getpagesize());
             // we can't continue since legacy script only allows calling breakpoint once
             NSString *inBundleScriptPath = [NSBundle.mainBundle pathForResource:@"UniversalJIT26" ofType:@"js"];
@@ -131,7 +622,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             [PLLogOutputView handleExitCode:1];
             return 1;
         }
-        JIT26SendJITScript([NSString stringWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"UniversalJIT26Extension" ofType:@"js"]]);
+        JIT26SendJITScript([NSString stringWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"UniversalJIT26Extension" ofType:@"js"] encoding:NSUTF8StringEncoding error:nil]);
         JIT26SetDetachAfterFirstBr(!jit26AlwaysAttached);
         // make sure we don't get stuck in EXC_BAD_ACCESS
         task_set_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS, 0, EXCEPTION_DEFAULT, MACHINE_THREAD_STATE);
@@ -151,6 +642,8 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     BOOL launchJar = NO;
     NSString *gameDir;
     NSString *defaultJRETag;
+    NSString *vulkanLibraryPath = nil;
+    NSString *sdlLibraryPath = nil;
     NSCAssert(launchTarget, @"Unexpected nil launchTarget");
     if ([launchTarget isKindOfClass:NSDictionary.class]) {
         // Get preferred Java version from current profile
@@ -169,15 +662,104 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             defaultJRETag = @"1_17_newer";
         }
 
-        // Setup RENDERER
-        NSString *renderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
-        NSLog(@"[JavaLauncher] RENDERER is set to %@\n", renderer);
+        // Resolve and validate the profile's game-data path before choosing the renderer.
+        NSError *gameDirectoryError = nil;
+        NSDictionary *selectedProfile = PLProfiles.current.selectedProfile;
+        gameDir = [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile
+                                                                 error:&gameDirectoryError];
+        if (gameDir.length == 0) {
+            NSLog(@"[JavaLauncher] Refusing to launch with an invalid installation path: %@",
+                  gameDirectoryError.localizedDescription ?: @"missing selected profile");
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Error", nil),
+                       gameDirectoryError.localizedDescription ?: @"The selected installation folder is invalid.");
+            return 1;
+        }
+
+        NSString *versionIdentifier = [launchTarget isKindOfClass:NSDictionary.class]
+            ? (launchTarget[@"id"] ?: selectedProfile[@"lastVersionId"]) : selectedProfile[@"lastVersionId"];
+
+        NSDictionary *windowBackend = ZLResolveWindowBackend(versionIdentifier, gameDir);
+        NSString *backendError = ZLWindowBackendPreflightError(windowBackend);
+        if ([windowBackend[@"backend"] isEqualToString:@"SDL3"] && backendError.length == 0) {
+            vulkanLibraryPath = [NSBundle.mainBundle.bundlePath
+                stringByAppendingPathComponent:@"Frameworks/MoltenVK.framework/MoltenVK"];
+            sdlLibraryPath = [NSBundle.mainBundle.bundlePath
+                stringByAppendingPathComponent:@"Frameworks341/libSDL3.dylib"];
+        }
+        NSLog(@"[Graphics] Minecraft %@ | window backend=%@ | reason=%@ | LWJGL required=%@ | version JSON=%@",
+              versionIdentifier ?: @"unknown",
+              windowBackend[@"backend"] ?: @"unknown",
+              windowBackend[@"reason"] ?: @"unknown",
+              [windowBackend[@"requiredLWJGL"] length] > 0 ? windowBackend[@"requiredLWJGL"] : @"(bundle default)",
+              [windowBackend[@"versionJSONFound"] boolValue] ? @"found" : @"not found");
+        if (backendError.length > 0) {
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Unsupported Minecraft version", nil), backendError);
+            return 1;
+        }
+
+        // Initialize the SDL3 input/window bridge before the JVM starts the
+        // LWJGL SDL backend. All native input callbacks then route to SDL3.
+        if (sdlLibraryPath.length > 0) {
+            NSError *sdlBridgeError = nil;
+            if (!ZLSDL3Prepare(sdlLibraryPath, &sdlBridgeError)) {
+                UIKit_returnToSplitView();
+                showDialog(localize(@"SDL3 initialization failed", nil),
+                           sdlBridgeError.localizedDescription ?: @"Could not initialize the SDL3 iOS bridge.");
+                return 1;
+            }
+        }
+
+        NSString *requestedRenderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
+        if (![requestedRenderer isKindOfClass:NSString.class] ||
+            requestedRenderer.length == 0 || [requestedRenderer isEqualToString:@"(default)"]) {
+            requestedRenderer = getPrefObject(@"video.renderer");
+        }
+        NSString *rendererReason = nil;
+        NSString *renderer = ZLResolveRenderer(requestedRenderer, versionIdentifier, gameDir, &rendererReason);
+        if (renderer.length == 0) {
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Renderer compatibility", nil), rendererReason.length > 0 ? rendererReason : @"No bundled renderer library is compatible with this Minecraft version.");
+            return 1;
+        }
+
+        NSLog(@"[Graphics] Minecraft %@ | requested=%@ | selected=%@ | reason=%@",
+              versionIdentifier ?: @"unknown", requestedRenderer ?: @"auto", renderer, rendererReason ?: @"unknown");
         setenv("RENDERER", renderer.UTF8String, 1);
-        // Setup gameDir
-        gameDir = [NSString stringWithFormat:@"%s/instances/%@/%@",
-            getenv("AME_HOME"), getPrefObject(@"general.game_directory"),
-            [PLProfiles resolveKeyForCurrentProfile:@"gameDir"]]
-            .stringByStandardizingPath;
+
+        if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_MOBILEGLUES)]) {
+            NSError *mobileGluesPathError = nil;
+            NSString *mobileGluesDirectory =
+                [ZLauncherGameDataUtils mobileGluesConfigurationDirectoryForProfile:selectedProfile
+                                                                    versionIdentifier:versionIdentifier
+                                                                                error:&mobileGluesPathError];
+            if (mobileGluesDirectory.length == 0 ||
+                ![fm createDirectoryAtPath:mobileGluesDirectory
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:&mobileGluesPathError]) {
+                UIKit_returnToSplitView();
+                showDialog(localize(@"Error", nil),
+                           mobileGluesPathError.localizedDescription ?: @"Could not prepare MobileGlues settings.");
+                return 1;
+            }
+            // MG_MULTIDRAW_MODE belongs to the pre-2.0 renderer UI. MobileGlues
+            // 2.x ignores it and reads per-profile MultiDraw orders from config.json.
+            if (getenv("MG_MULTIDRAW_MODE") != NULL) {
+                unsetenv("MG_MULTIDRAW_MODE");
+                NSLog(@"[Graphics] Ignoring legacy MG_MULTIDRAW_MODE; MobileGlues 2.x uses config.json MultiDraw order settings.");
+            }
+            setenv("MG_DIR_PATH", mobileGluesDirectory.UTF8String, 1);
+        } else {
+            unsetenv("MG_DIR_PATH");
+        }
+
+        if ([renderer isEqualToString:ZLRendererName(RENDERER_NAME_VK_ZINK)]) {
+            setenv("MESA_GL_VERSION_OVERRIDE", "4.1", 1);
+        } else {
+            unsetenv("MESA_GL_VERSION_OVERRIDE");
+        }
     } else {
         defaultJRETag = @"execute_jar";
         gameDir = @(getenv("GAME_DIR"));
@@ -214,6 +796,10 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     } else {
         allocmem = getPrefInt(@"java.allocated_memory");
     }
+    if (launchJar && allocmem > 768) {
+        NSLog(@"[Installer] Capping the installer JVM heap from %d MB to 768 MB to leave room for native buffers and iOS memory overhead.", allocmem);
+        allocmem = 768;
+    }
     NSLog(@"[JavaLauncher] Max RAM allocation is set to %d MB", allocmem);
     if (!validateVirtualMemorySpace(allocmem)) {
         UIKit_returnToSplitView();
@@ -238,23 +824,40 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
     margv[++margc] = "-Xms128M";
     margv[++margc] = [NSString stringWithFormat:@"-Xmx%dM", allocmem].UTF8String;
-    margv[++margc] = [NSString stringWithFormat:@"-Djava.library.path=%@/Frameworks", NSBundle.mainBundle.bundlePath].UTF8String;
+    NSString *frameworksPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks"];
+    NSString *versionedFrameworksPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks341"];
+    NSString *nativeLibrarySearchPath = vulkanLibraryPath.length > 0
+        ? [NSString stringWithFormat:@"%@:%@", versionedFrameworksPath, frameworksPath]
+        : frameworksPath;
+    margv[++margc] = [NSString stringWithFormat:@"-Djava.library.path=%@", nativeLibrarySearchPath].UTF8String;
+    margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.librarypath=%@", nativeLibrarySearchPath].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.dir=%@", gameDir].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.home=%s", getenv("AME_HOME")].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.timezone=%@", NSTimeZone.localTimeZone.name].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-DUIScreen.maximumFramesPerSecond=%d", (int)UIScreen.mainScreen.maximumFramesPerSecond].UTF8String;
     margv[++margc] = "-Dorg.lwjgl.glfw.checkThread0=false";
     margv[++margc] = "-Dorg.lwjgl.system.allocator=system";
+    if (vulkanLibraryPath.length > 0) {
+        if (ZLMoltenVKHandle == NULL) {
+            ZLMoltenVKHandle = dlopen(vulkanLibraryPath.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+        }
+        if (ZLMoltenVKHandle == NULL) {
+            const char *loadError = dlerror();
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Vulkan runtime error", nil),
+                       [NSString stringWithFormat:@"Could not load the bundled MoltenVK framework: %s",
+                        loadError ?: "unknown dynamic loader error"]);
+            return 1;
+        }
+        margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.vulkan.libname=%@", vulkanLibraryPath].UTF8String;
+        margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.sdl.libname=%@", sdlLibraryPath].UTF8String;
+    }
     //margv[++margc] = "-Dorg.lwjgl.util.NoChecks=true";
     margv[++margc] = "-Dlog4j2.formatMsgNoLookups=true";
 
-    // Preset OpenGL libname
+    // The renderer has already been selected and checked against bundled libraries.
     const char *glLibName = getenv("RENDERER");
-    if (glLibName) {
-        if (!strcmp(glLibName, "auto")) {
-            // workaround only applies to 1.20.2+
-            glLibName = RENDERER_NAME_MTL_ANGLE;
-        }
+    if (glLibName && strcmp(glLibName, "auto") != 0) {
         margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.opengl.libname=%s", glLibName].UTF8String;
     }
 
@@ -280,6 +883,24 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     NSString *libjlipath8 = [NSString stringWithFormat:@"%@/lib/jli/libjli.dylib", javaHome]; // java 8
     NSString *libjlipath11 = [NSString stringWithFormat:@"%@/lib/libjli.dylib", javaHome]; // java 11+
     BOOL isJava8 = [fm fileExistsAtPath:libjlipath8];
+
+    // Determine the actual runtime major version from its release metadata.
+    // Folder names may be user-defined for imported runtimes.
+    NSString *runtimeReleasePath = [javaHome stringByAppendingPathComponent:@"release"];
+    NSString *runtimeRelease = [NSString stringWithContentsOfFile:runtimeReleasePath
+                                                          encoding:NSUTF8StringEncoding
+                                                             error:nil];
+    NSString *runtimeVersion = nil;
+    for (NSString *line in [runtimeRelease componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if (![line hasPrefix:@"JAVA_VERSION="]) continue;
+        runtimeVersion = [line substringFromIndex:@"JAVA_VERSION=".length];
+        if (runtimeVersion.length >= 2 && [runtimeVersion hasPrefix:@"\""] && [runtimeVersion hasSuffix:@"\""]) {
+            runtimeVersion = [runtimeVersion substringWithRange:NSMakeRange(1, runtimeVersion.length - 2)];
+        }
+        break;
+    }
+    BOOL isJava25 = [runtimeVersion hasPrefix:@"25."];
+
     setenv("INTERNAL_JLI_PATH", (isJava8 ? libjlipath8 : libjlipath11).UTF8String, 1);
     void* libjli = dlopen(getenv("INTERNAL_JLI_PATH"), RTLD_GLOBAL);
 
@@ -341,11 +962,11 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
     margv[++margc] = cacio_classpath.UTF8String;
 
-    // FIXME: the JVM arg is deprecated; and it is currently broken for Java 25
-    if (!getenv("JVM_KEEP_UseCompressedClassPointers") || !getEntitlementValue(@"com.apple.developer.kernel.extended-virtual-addressing")) {
-        // In jailed environment, where extended virtual addressing entitlement isn't
-        // present (for free dev account), allocating compressed space fails.
-        // FIXME: does extended VA allow allocating compressed class space?
+    // This compatibility flag is known to break Java 25. For older runtimes,
+    // keep the existing jailed-device fallback when extended VA is unavailable.
+    if (!isJava25 &&
+        (!getenv("JVM_KEEP_UseCompressedClassPointers") ||
+         !getEntitlementValue(@"com.apple.developer.kernel.extended-virtual-addressing"))) {
         margv[++margc] = "-XX:-UseCompressedClassPointers";
     }
 

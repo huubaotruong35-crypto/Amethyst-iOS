@@ -7,6 +7,7 @@
 #import "JavaGUIViewController.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
+#import "LauncherFileManagerViewController.h"
 #import "LauncherPreferences.h"
 #import "MinecraftResourceDownloadTask.h"
 #import "MinecraftResourceUtils.h"
@@ -17,6 +18,8 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
+#import "ZLauncherGameDataUtils.h"
 
 #import <objc/runtime.h>
 #include <sys/time.h>
@@ -24,6 +27,24 @@
 #define AUTORESIZE_MASKS UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin
 
 static void *ProgressObserverContext = &ProgressObserverContext;
+
+static BOOL IsTransientOfflineNetworkError(NSError *error) {
+    if (![error.domain isEqualToString:NSURLErrorDomain]) return NO;
+
+    switch (error.code) {
+        case NSURLErrorNotConnectedToInternet:
+        case NSURLErrorTimedOut:
+        case NSURLErrorCannotFindHost:
+        case NSURLErrorCannotConnectToHost:
+        case NSURLErrorNetworkConnectionLost:
+        case NSURLErrorDNSLookupFailed:
+        case NSURLErrorDataNotAllowed:
+        case NSURLErrorInternationalRoamingOff:
+            return YES;
+        default:
+            return NO;
+    }
+}
 
 @interface LauncherNavigationController () <UIDocumentPickerDelegate, UIPickerViewDataSource, PLPickerViewDelegate, UIPopoverPresentationControllerDelegate> {
 }
@@ -41,15 +62,26 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 @implementation LauncherNavigationController
 
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskLandscape;
+}
+
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applyZLauncherAppearance) name:ZLauncherThemeDidChangeNotification object:nil];
+    [self applyZLauncherAppearance];
 
     if ([self respondsToSelector:@selector(setNeedsUpdateOfScreenEdgesDeferringSystemGestures)]) {
         [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
     }
     UIToolbar *targetToolbar = self.toolbar;
-    BOOL hasLiquidGlass = _UISolariumEnabled && _UISolariumEnabled();
+    BOOL hasLiquidGlass = ZLIsLiquidGlassEnabled();
     
     if(hasLiquidGlass) {
         self.versionTextField = [[PickTextField alloc] initWithFrame:CGRectMake(0, 0, MIN(self.view.frame.size.width,self.view.frame.size.height)*0.8 - 40, 36)];
@@ -60,7 +92,16 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
     [self.versionTextField addTarget:self.versionTextField action:@selector(resignFirstResponder) forControlEvents:UIControlEventEditingDidEndOnExit];
     self.versionTextField.autoresizingMask = AUTORESIZE_MASKS;
-    self.versionTextField.placeholder = @"Specify version...";
+    self.versionTextField.placeholder = @"Choose installation";
+    self.versionTextField.backgroundColor = ZLThemeSurfaceColor();
+    self.versionTextField.textColor = ZLThemeTextColor();
+    self.versionTextField.tintColor = ZLThemePrimaryColor();
+    self.versionTextField.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+    self.versionTextField.layer.cornerRadius = 15.0;
+    self.versionTextField.layer.cornerCurve = kCACornerCurveContinuous;
+    self.versionTextField.layer.borderWidth = 1.0;
+    self.versionTextField.layer.borderColor = ZLThemeOutlineColor().CGColor;
+    self.versionTextField.clipsToBounds = YES;
     self.versionTextField.leftView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
     self.versionTextField.rightView = [[UIImageView alloc] initWithImage:[[UIImage imageNamed:@"SpinnerArrow"] _imageWithSize:CGSizeMake(30, 30)]];
     self.versionTextField.rightView.frame = CGRectMake(0, 0, self.versionTextField.frame.size.height * 0.9, self.versionTextField.frame.size.height * 0.9);
@@ -87,7 +128,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
                                                                  action:@selector(performInstallOrShowDetails:)];
         self.buttonInstallItem.enabled = NO;
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.buttonInstallItem.buttonGlassView.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5];
+            self.buttonInstallItem.buttonGlassView.backgroundColor = [ZLThemePrimaryColor() colorWithAlphaComponent:0.24];
         });
         [textFieldContainer addSubview:self.versionTextField];
         UIBarButtonItem *textFieldItem = [[UIBarButtonItem alloc] initWithCustomView:textFieldContainer];
@@ -100,8 +141,11 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         setButtonPointerInteraction(self.buttonInstall);
         [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
         self.buttonInstall.autoresizingMask = AUTORESIZE_MASKS;
-        self.buttonInstall.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
-        self.buttonInstall.layer.cornerRadius = 5;
+        self.buttonInstall.backgroundColor = ZLThemePrimaryColor();
+        self.buttonInstall.layer.cornerRadius = 16.0;
+        self.buttonInstall.layer.cornerCurve = kCACornerCurveContinuous;
+        self.buttonInstall.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold];
+        self.buttonInstall.contentEdgeInsets = UIEdgeInsetsMake(0.0, 18.0, 0.0, 18.0);
         self.buttonInstall.frame = CGRectMake(self.toolbar.frame.size.width * 0.8, 4, self.toolbar.frame.size.width * 0.2, self.toolbar.frame.size.height - 8);
         self.buttonInstall.tintColor = UIColor.whiteColor;
         self.buttonInstall.enabled = NO;
@@ -131,18 +175,41 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         selector:@selector(receiveNotification:) 
         name:@"InstallModpack"
         object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(receiveNotification:)
+        name:@"ImportLocalModpackArchive"
+        object:nil];
 
     if ([BaseAuthenticator.current isKindOfClass:MicrosoftAuthenticator.class]) {
         // Perform token refreshment on startup
         [self setInteractionEnabled:NO forDownloading:NO];
         id callback = ^(id status, BOOL success) {
-            status = [status description];
-            self.progressText.text = status;
-            if (status == nil) {
-                [self setInteractionEnabled:YES forDownloading:NO];
-            } else if (!success) {
-                showDialog(localize(@"Error", nil), status);
-            }
+            NSError *networkError = [status isKindOfClass:NSError.class] ? (NSError *)status : nil;
+            BOOL canContinueOffline = !success && IsTransientOfflineNetworkError(networkError);
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (status == nil && success) {
+                    [self setInteractionEnabled:YES forDownloading:NO];
+                    return;
+                }
+
+                if (!success) {
+                    // A failed refresh must never leave the whole launcher permanently disabled.
+                    [self setInteractionEnabled:YES forDownloading:NO];
+
+                    if (canContinueOffline) {
+                        self.progressText.text = @"Offline mode - saved account";
+                        showDialog(@"Offline mode",
+                                   @"The saved account could not refresh because the network is unavailable. Z Launcher can still start already-installed game files. Online servers that require Microsoft authentication need an internet connection.");
+                    } else {
+                        self.progressText.text = @"Account needs attention";
+                        showDialog(localize(@"Error", nil), [status description] ?: @"The saved account could not be refreshed.");
+                    }
+                    return;
+                }
+
+                self.progressText.text = [status description];
+            });
         };
         [BaseAuthenticator.current refreshTokenWithCallback:callback];
     }
@@ -155,11 +222,20 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
 }
 
-- (BOOL)isVersionInstalled:(NSString *)versionId {
-    NSString *localPath = [NSString stringWithFormat:@"%s/versions/%@", getenv("GAME_DIR"), versionId];
-    BOOL isDirectory;
-    [NSFileManager.defaultManager fileExistsAtPath:localPath isDirectory:&isDirectory];
-    return isDirectory;
+- (NSString *)selectedProfileGameDirectoryWithError:(NSError **)error {
+    NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
+    return [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:error];
+}
+
+- (BOOL)isVersionInstalled:(NSString *)versionId inGameDirectory:(NSString *)gameDirectory {
+    NSCharacterSet *validCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+    if (versionId.length == 0 || gameDirectory.length == 0 ||
+        [versionId rangeOfCharacterFromSet:validCharacters.invertedSet].location != NSNotFound ||
+        [versionId isEqualToString:@"."] || [versionId isEqualToString:@".."]) return NO;
+    NSString *versionDirectory = [[gameDirectory stringByAppendingPathComponent:[NSString stringWithFormat:@"versions/%@", versionId]] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:versionDirectory insideDirectory:gameDirectory]) return NO;
+    BOOL isDirectory = NO;
+    return [NSFileManager.defaultManager fileExistsAtPath:versionDirectory isDirectory:&isDirectory] && isDirectory;
 }
 
 - (void)fetchLocalVersionList {
@@ -168,11 +244,19 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     }
     [localVersionList removeAllObjects];
 
+    NSError *pathError = nil;
+    NSString *gameDirectory = [self selectedProfileGameDirectoryWithError:&pathError];
+    if (gameDirectory.length == 0) {
+        NSDebugLog(@"[VersionList] Cannot read versions for the selected profile: %@", pathError.localizedDescription ?: @"invalid installation path");
+        return;
+    }
+
     NSFileManager *fileManager = [NSFileManager defaultManager];
-    NSString *versionPath = [NSString stringWithFormat:@"%s/versions/", getenv("GAME_DIR")];
-    NSArray *list = [fileManager contentsOfDirectoryAtPath:versionPath error:Nil];
+    NSString *versionPath = [[gameDirectory stringByAppendingPathComponent:@"versions"] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:versionPath insideDirectory:gameDirectory]) return;
+    NSArray *list = [fileManager contentsOfDirectoryAtPath:versionPath error:nil];
     for (NSString *versionId in list) {
-        if (![self isVersionInstalled:versionId]) continue;
+        if (![self isVersionInstalled:versionId inGameDirectory:gameDirectory]) continue;
         [localVersionList addObject:@{
             @"id": versionId,
             @"type": @"custom"
@@ -203,10 +287,10 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
 // Invoked by: startup, instance change event
 - (void)reloadProfileList {
-    // Reload local version list
-    [self fetchLocalVersionList];
-    // Reload launcher_profiles.json
+    // Reload launcher_profiles.json before resolving the selected profile's own game directory.
     [PLProfiles updateCurrent];
+    // Reload local versions from this installation, not the shared GAME_DIR root.
+    [self fetchLocalVersionList];
     [self.versionPickerView reloadAllComponents];
     // Reload selected profile info
     self.profileSelectedAt = [PLProfiles.current.profiles.allKeys indexOfObject:PLProfiles.current.selectedProfileName];
@@ -219,6 +303,22 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 #pragma mark - Options
+- (void)enterFileManager {
+    NSError *error = nil;
+    NSString *gameDirectory = [self selectedProfileGameDirectoryWithError:&error];
+    if (gameDirectory.length == 0) {
+        showDialog(@"Files unavailable",
+                   error.localizedDescription ?: @"Select a valid Minecraft installation before opening its files.");
+        return;
+    }
+
+    LauncherFileManagerViewController *fileManager =
+        [[LauncherFileManagerViewController alloc] initWithRootDirectory:gameDirectory
+                                                       currentDirectory:gameDirectory];
+    fileManager.hidesBottomBarWhenPushed = YES;
+    [self pushViewController:fileManager animated:YES];
+}
+
 - (void)enterCustomControls {
     CustomControlsViewController *vc = [[CustomControlsViewController alloc] init];
     vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
@@ -303,7 +403,16 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         };
     }
 
+    NSError *installationPathError = nil;
+    NSString *installationGameDirectory = [self selectedProfileGameDirectoryWithError:&installationPathError];
+    if (installationGameDirectory.length == 0) {
+        [self setInteractionEnabled:YES forDownloading:YES];
+        showDialog(localize(@"Error", nil), installationPathError.localizedDescription ?: @"The selected installation folder is invalid.");
+        return;
+    }
+
     self.task = [MinecraftResourceDownloadTask new];
+    self.task.gameDirectory = installationGameDirectory;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         __weak LauncherNavigationController *weakSelf = self;
         self.task.handleError = ^{
@@ -396,28 +505,51 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 - (void)receiveNotification:(NSNotification *)notification {
-    if (![notification.name isEqualToString:@"InstallModpack"]) {
+    BOOL isLocalImport = [notification.name isEqualToString:@"ImportLocalModpackArchive"];
+    BOOL isRemoteInstall = [notification.name isEqualToString:@"InstallModpack"];
+    if (!isLocalImport && !isRemoteInstall) return;
+    NSDictionary *userInfo = [notification.userInfo isKindOfClass:NSDictionary.class] ? notification.userInfo : @{};
+    NSString *archivePath = [userInfo[@"archivePath"] isKindOfClass:NSString.class] ? userInfo[@"archivePath"] : nil;
+    if (isLocalImport && archivePath.length == 0) {
+        showDialog(localize(@"Error", nil), @"The local modpack archive path is missing.");
         return;
     }
     [self setInteractionEnabled:NO forDownloading:YES];
     self.task = [MinecraftResourceDownloadTask new];
-    NSDictionary *userInfo = notification.userInfo;
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    if (instancesBase.length == 0) {
+        self.task = nil;
+        [self setInteractionEnabled:YES forDownloading:YES];
+        showDialog(localize(@"Error", nil), @"The installations directory is unavailable.");
+        if (isLocalImport) [NSFileManager.defaultManager removeItemAtPath:archivePath error:nil];
+        return;
+    }
+    MinecraftResourceDownloadTask *task = self.task;
+    __weak LauncherNavigationController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        __weak LauncherNavigationController *weakSelf = self;
-        self.task.handleError = ^{
+        task.handleError = ^{
+            if (isLocalImport) [NSFileManager.defaultManager removeItemAtPath:archivePath error:nil];
             dispatch_async(dispatch_get_main_queue(), ^{
                 [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                weakSelf.task = nil;
+                if (weakSelf.task == task) weakSelf.task = nil;
                 weakSelf.progressVC = nil;
+                weakSelf.progressViewMain.observedProgress = nil;
             });
         };
-        [self.task downloadModpackFromAPI:notification.object detail:userInfo[@"detail"] atIndex:[userInfo[@"index"] unsignedLongValue]];
+        if (isLocalImport) {
+            [task importModpackArchiveAtPath:archivePath];
+        } else {
+            [task downloadModpackFromAPI:notification.object
+                                  detail:userInfo[@"detail"]
+                                 atIndex:[userInfo[@"index"] unsignedLongValue]];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.progressViewMain.observedProgress = self.task.progress;
-            [self.task.progress addObserver:self
-                forKeyPath:@"fractionCompleted"
-                options:NSKeyValueObservingOptionInitial
-                context:ProgressObserverContext];
+            if (weakSelf.task != task || task.progress == nil) return;
+            weakSelf.progressViewMain.observedProgress = task.progress;
+            [task.progress addObserver:weakSelf
+                            forKeyPath:@"fractionCompleted"
+                               options:NSKeyValueObservingOptionInitial
+                               context:ProgressObserverContext];
         });
     });
 }
@@ -425,54 +557,174 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 - (void)invokeAfterJITEnabled:(void(^)(void))handler {
     localVersionList = remoteVersionList = nil;
     BOOL hasTrollStoreJIT = getEntitlementValue(@"jb.pmap_cs.custom_trust");
-    BOOL isLiveContainer = getenv("LC_HOME_PATH") != NULL;
 
     if (isJITEnabled(false)) {
         [ALTServerManager.sharedManager stopDiscovering];
-        handler();
+        if (handler) handler();
         return;
     } else if (hasTrollStoreJIT) {
         NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"apple-magnifier://enable-jit?bundle-id=%@", NSBundle.mainBundle.bundleIdentifier]];
         [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
-        // Do not return, wait for TrollStore to enable JIT and jump back
     } else if (getPrefBool(@"debug.debug_skip_wait_jit")) {
-        NSLog(@"Debug option skipped waiting for JIT. Java might not work.");
-        handler();
+        NSLog(@"[JIT] Developer option skipped waiting for JIT. Java may fail to start.");
+        if (handler) handler();
         return;
     } else if (@available(iOS 17.4, *)) {
-        NSString *scriptDataString = @"";
-        if(DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM)) {
+        NSMutableArray<NSURLQueryItem *> *queryItems = [NSMutableArray new];
+        [queryItems addObject:[NSURLQueryItem queryItemWithName:@"bundle-id" value:NSBundle.mainBundle.bundleIdentifier]];
+        [queryItems addObject:[NSURLQueryItem queryItemWithName:@"pid" value:[NSString stringWithFormat:@"%d", getpid()]]];
+
+        if (DeviceHasJITFlags(JIT_FLAG_HAS_TXM)) {
             NSData *scriptData = [NSData dataWithContentsOfFile:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"UniversalJIT26.js"]];
-            scriptDataString = [@"&script-data=" stringByAppendingString:[scriptData base64EncodedStringWithOptions:0]];
+            if (scriptData.length > 0) {
+                NSString *base64Script = [scriptData base64EncodedStringWithOptions:0];
+                [queryItems addObject:[NSURLQueryItem queryItemWithName:@"script-data" value:base64Script]];
+            } else {
+                NSLog(@"[JIT] Universal JIT script is missing from the app bundle.");
+            }
         }
-        [UIApplication.sharedApplication openURL:[NSURL URLWithString:[NSString stringWithFormat:@"stikjit://enable-jit?bundle-id=%@&pid=%d%@", NSBundle.mainBundle.bundleIdentifier, getpid(), scriptDataString]] options:@{} completionHandler:nil];
+
+        NSURLComponents *jitComponents = [NSURLComponents new];
+        jitComponents.scheme = @"stikdebug";
+        jitComponents.host = @"enable-jit";
+        jitComponents.queryItems = queryItems;
+        NSURL *jitURL = jitComponents.URL;
+        if (jitURL) {
+            [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:^(BOOL success) {
+                if (!success) NSLog(@"[JIT] StikDebug did not accept the launch request.");
+            }];
+        } else {
+            NSLog(@"[JIT] Could not construct the StikDebug URL.");
+        }
     } else {
-        // Assuming 16.7-17.3.1. SideStore still lacks this URL scheme at the time of writing, so it only jumps to SideStore.
-        [UIApplication.sharedApplication openURL:[NSURL URLWithString:[NSString stringWithFormat:@"sidestore://sidejit-enable?pid=%d", getpid()]] options:@{} completionHandler:nil];
+        NSURL *jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"sidestore://sidejit-enable?pid=%d", getpid()]];
+        [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
     }
 
     self.progressText.text = localize(@"launcher.wait_jit.title", nil);
-
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:localize(@"launcher.wait_jit.title", nil)
-        message:hasTrollStoreJIT ? localize(@"launcher.wait_jit_trollstore.message", nil) : localize(@"launcher.wait_jit.message", nil)
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:localize(@"launcher.wait_jit.title", nil)
+        message:hasTrollStoreJIT
+            ? localize(@"launcher.wait_jit_trollstore.message", nil)
+            : localize(@"launcher.wait_jit.message", nil)
         preferredStyle:UIAlertControllerStyleAlert];
-/* TODO:
-    UIAlertAction *cancel = [UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:^{
-        
+
+    __block BOOL finished = NO;
+    __block dispatch_source_t jitTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    NSTimeInterval deadline = [NSDate date].timeIntervalSince1970 + 180.0;
+
+    UIAlertAction *cancel = [UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                                     style:UIAlertActionStyleCancel
+                                                   handler:^(UIAlertAction *action) {
+        if (!finished) {
+            finished = YES;
+            if (jitTimer) {
+                dispatch_source_cancel(jitTimer);
+                jitTimer = nil;
+            }
+            self.progressText.text = @"";
+        }
     }];
     [alert addAction:cancel];
-*/
     [self presentViewController:alert animated:YES completion:nil];
 
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        while (!isJITEnabled(false)) {
-            // Perform check for every 200ms
-            usleep(1000*200);
+    dispatch_source_set_timer(jitTimer, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),
+                              250 * NSEC_PER_MSEC, 40 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(jitTimer, ^{
+        if (finished) return;
+        if (isJITEnabled(false)) {
+            finished = YES;
+            dispatch_source_cancel(jitTimer);
+            jitTimer = nil;
+            self.progressText.text = @"";
+            [ALTServerManager.sharedManager stopDiscovering];
+            [alert dismissViewControllerAnimated:YES completion:^{
+                if (handler) handler();
+            }];
+        } else if ([NSDate date].timeIntervalSince1970 >= deadline) {
+            finished = YES;
+            dispatch_source_cancel(jitTimer);
+            jitTimer = nil;
+            self.progressText.text = @"";
+            alert.message = @"Z Launcher still cannot detect JIT. Enable it in your supported JIT helper, return to this app, then try again. JIT cannot be enabled by an ordinary iOS app on its own.";
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [alert dismissViewControllerAnimated:YES completion:handler];
-        });
     });
+    dispatch_resume(jitTimer);
+}
+
+- (void)requestJITFromHome {
+    __weak typeof(self) weakSelf = self;
+    [self invokeAfterJITEnabled:^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        if (!isJITEnabled(false)) {
+            UIAlertController *notReady = [UIAlertController
+                alertControllerWithTitle:@"JIT is not enabled"
+                message:@"The developer debug option skipped the wait, but iOS has not granted JIT to Z Launcher. Minecraft may fail to start."
+                preferredStyle:UIAlertControllerStyleAlert];
+            [notReady addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+            [strongSelf presentViewController:notReady animated:YES completion:nil];
+            return;
+        }
+
+        [strongSelf fetchRemoteVersionList];
+        [strongSelf reloadProfileList];
+
+        UIAlertController *success = [UIAlertController
+            alertControllerWithTitle:@"JIT is ready"
+            message:@"JIT is active for this session. Z Launcher can now start the Minecraft runtime."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [success addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+        [strongSelf presentViewController:success animated:YES completion:nil];
+    }];
+}
+
+- (void)applyZLauncherAppearance {
+    ZLApplyThemeToViewController(self);
+    self.view.tintColor = ZLThemePrimaryColor();
+    self.versionTextField.backgroundColor = ZLThemeSurfaceColor();
+    self.versionTextField.textColor = ZLThemeTextColor();
+    self.versionTextField.tintColor = ZLThemePrimaryColor();
+    self.versionTextField.layer.borderColor = ZLThemeOutlineColor().CGColor;
+    if (self.buttonInstall) {
+        self.buttonInstall.backgroundColor = ZLThemePrimaryColor();
+        self.buttonInstall.tintColor = UIColor.whiteColor;
+    }
+    if (self.buttonInstallItem.buttonGlassView) {
+        self.buttonInstallItem.buttonGlassView.backgroundColor = [ZLThemePrimaryColor() colorWithAlphaComponent:0.24];
+    }
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:ZLauncherThemeDidChangeNotification object:nil];
+}
+
+- (void)launchFromHome {
+    // The Home screen does not display the legacy profile picker, so sync its
+    // selected profile/version state before handing off to the original launch flow.
+    [self reloadProfileList];
+
+    id sender = self.buttonInstall ?: self.buttonInstallItem;
+    if (sender == nil) {
+        showDialog(localize(@"Error", nil), @"The Play control is not available yet.");
+        return;
+    }
+
+    BOOL isEnabled = [sender isKindOfClass:UIButton.class]
+        ? [(UIButton *)sender isEnabled]
+        : [(UIBarButtonItem *)sender isEnabled];
+    if (!isEnabled) {
+        showDialog(localize(@"Please wait", nil), @"Z Launcher is still loading Minecraft's version list. Try Play again after the version list finishes loading.");
+        return;
+    }
+
+    if (self.versionTextField.text.length == 0 || PLProfiles.current.selectedProfileName.length == 0) {
+        showDialog(localize(@"Error", nil), @"No Minecraft profile is selected. Open Installations and create or select a profile first.");
+        return;
+    }
+
+    [self performInstallOrShowDetails:sender];
 }
 
 #pragma mark - UIPopoverPresentationControllerDelegate

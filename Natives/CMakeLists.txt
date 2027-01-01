@@ -99,6 +99,7 @@ add_executable(AngelAuraAmethyst
   main.m
   main_hook.m
   JavaLauncher.m
+  ZLauncherRendererPolicy.c
   external/fishhook/fishhook.c
   UIKit+hook.m
 
@@ -145,10 +146,23 @@ add_executable(AngelAuraAmethyst
   GameSurfaceView.m
   JavaGUIViewController.m
   LauncherMenuViewController.m
+  LauncherContentLibraryViewController.m
+  LauncherDiagnosticsViewController.m
+  LauncherLogViewerViewController.m
   LauncherNavigationController.m
   LauncherNewsViewController.m
+  LauncherWorldManagerViewController.m
+  ZLauncherNBTReader.m
+  LauncherFileManagerViewController.m
+  LauncherTextEditorViewController.m
+  LauncherModrinthProjectViewController.m
+  LauncherServerManagerViewController.m
+  ZLauncherServerStatusPinger.m
+  ZLauncherGameDataUtils.m
+  ZLauncherTheme.m
   LauncherPreferences.m
   LauncherPreferencesViewController.m
+  LauncherRendererSettingsViewController.m
   LauncherPrefContCfgViewController.m
   LauncherPrefGameDirViewController.m
   LauncherPrefManageJREViewController.m
@@ -173,6 +187,8 @@ add_executable(AngelAuraAmethyst
   TrackedTextField.m
   egl_bridge.m
   input_bridge_v3.m
+  ZLauncherSDL3Bridge.m
+  ZLauncherBackgroundDownloadManager.m
   ios_uikit_bridge.m
   utils.m
 )
@@ -184,6 +200,7 @@ endif()
 target_link_libraries(AngelAuraAmethyst
   PUBLIC AFNetworking
   lzma
+  z
   "-F'${CMAKE_CURRENT_LIST_DIR}/build'"
   "-F'${CMAKE_CURRENT_LIST_DIR}/resources/Frameworks'"
   "-framework AltKit"
@@ -197,6 +214,7 @@ target_link_libraries(AngelAuraAmethyst
   "-framework GameController"
   "-framework IOKit"
   "-framework QuartzCore"
+  "-framework QuickLook"
   "-framework UIKit"
   "-framework UniformTypeIdentifiers"
   "-framework UnzipKit"
@@ -206,4 +224,8 @@ target_link_libraries(AngelAuraAmethyst
 set_target_properties(AngelAuraAmethyst PROPERTIES
   MACOSX_BUNDLE TRUE
   MACOSX_FRAMEWORK_IDENTIFIER org.cmake.ExecutableTarget
-  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_LIST_DIR}/Info.plist")
+  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_LIST_DIR}/Info.plist"
+  # SDL3/LWJGL 3.4.3 uses a versioned native directory. MoltenVK is embedded
+  # under the standard Frameworks directory, where its @rpath install name lives.
+  INSTALL_RPATH "@executable_path/Frameworks;@executable_path/Frameworks341"
+  BUILD_WITH_INSTALL_RPATH TRUE)

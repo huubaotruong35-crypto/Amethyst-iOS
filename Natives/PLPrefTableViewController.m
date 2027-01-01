@@ -10,9 +10,13 @@
 
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
+
+static char ZLRendererSettingsClassAssociationKey;
 
 @interface PLPrefTableViewController()<UIContextMenuInteractionDelegate>{}
 @property(nonatomic) UIMenu* currentMenu;
+- (void)openAccessoryChildPane:(UIButton *)sender;
 @property(nonatomic) UIBarButtonItem *helpBtn;
 
 @end
@@ -31,6 +35,11 @@
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
+    self.tableView.tintColor = ZLThemePrimaryColor();
+    self.tableView.estimatedRowHeight = 68.0;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshZLauncherAppearance) name:ZLauncherThemeDidChangeNotification object:nil];
     if (self.prefSections) {
         self.prefSectionsVisibility = [[NSMutableArray<NSNumber *> alloc] initWithCapacity:self.prefSections.count];
         for (int i = 0; i < self.prefSections.count; i++) {
@@ -40,6 +49,17 @@
         // Display one singe section if prefSection is unspecified
         self.prefSectionsVisibility = (id)@[@YES];
     }
+}
+
+- (void)refreshZLauncherAppearance {
+    ZLApplyThemeToViewController(self);
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
+    [self.tableView reloadData];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:ZLauncherThemeDidChangeNotification object:nil];
 }
 
 - (UIBarButtonItem *)drawHelpButton {
@@ -117,14 +137,24 @@
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.accessoryView = nil;
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.textLabel.textColor = nil;
+    cell.textLabel.textColor = ZLThemeTextColor();
     cell.detailTextLabel.text = nil;
+    cell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+    cell.backgroundColor = ZLThemeSurfaceColor();
+    cell.contentView.backgroundColor = ZLThemeSurfaceColor();
+    cell.layer.cornerRadius = 15.0;
+    cell.layer.cornerCurve = kCACornerCurveContinuous;
+    cell.clipsToBounds = YES;
 
     NSString *key = item[@"key"];
     if (indexPath.row == 0 && self.prefSections) {
         key = self.prefSections[indexPath.section];
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         cell.textLabel.text = localize(([NSString stringWithFormat:@"preference.section.%@", key]), nil);
+        cell.backgroundColor = ZLThemeSurfaceVariantColor();
+        cell.contentView.backgroundColor = ZLThemeSurfaceVariantColor();
+        cell.textLabel.textColor = ZLThemePrimaryColor();
+        cell.textLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightBold];
     } else {
         CreateView createView = item[@"type"];
         createView(cell, self.prefSections[indexPath.section], key, item);
@@ -139,7 +169,7 @@
 
     // Set general properties
     BOOL destructive = [item[@"destructive"] boolValue];
-    cell.imageView.tintColor = destructive ? UIColor.systemRedColor : nil;
+    cell.imageView.tintColor = destructive ? UIColor.systemRedColor : ZLThemeSecondaryTextColor();
     cell.imageView.image = [UIImage systemImageNamed:item[@"icon"]];
     
     if (cellStyle != UITableViewCellStyleValue1) {
@@ -172,7 +202,12 @@
     self.typeChildPane = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleGray;
-        cell.detailTextLabel.text = weakSelf.getPreference(section, key);
+        NSArray *pickKeys = item[@"pickKeys"];
+        NSArray *pickList = item[@"pickList"];
+        id selectedValue = weakSelf.getPreference(section, key);
+        NSUInteger selectedIndex = [pickKeys indexOfObject:selectedValue ?: @""];
+        cell.detailTextLabel.text = (selectedIndex != NSNotFound && selectedIndex < pickList.count)
+            ? pickList[selectedIndex] : [selectedValue description];
     };
 
     self.typeTextField = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
@@ -196,15 +231,57 @@
     };
 
     self.typePickField = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleGray;
         cell.detailTextLabel.text = weakSelf.getPreference(section, key);
+
+        Class settingsClass = item[@"settingsClass"];
+        if (settingsClass && [settingsClass isSubclassOfClass:UIViewController.class]) {
+            // Use one UIButton as the accessory view. The preference table applies
+            // setEnabled: to accessoryView when a row is unavailable; a plain UIView
+            // here would crash with an unrecognized selector.
+            UIButton *settingsButton = [UIButton buttonWithType:UIButtonTypeCustom];
+            settingsButton.frame = CGRectMake(0.0, 0.0, 80.0, 44.0);
+            settingsButton.backgroundColor = ZLThemePrimaryContainerColor();
+            settingsButton.layer.cornerRadius = 12.0;
+            settingsButton.layer.cornerCurve = kCACornerCurveContinuous;
+            settingsButton.clipsToBounds = YES;
+            settingsButton.tintColor = ZLThemePrimaryColor();
+            settingsButton.accessibilityLabel = @"Renderer settings";
+            settingsButton.accessibilityHint = @"Open advanced renderer configuration";
+
+            UIImageView *gearIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"gearshape.2"]];
+            gearIcon.frame = CGRectMake(12.0, 11.0, 22.0, 22.0);
+            gearIcon.contentMode = UIViewContentModeScaleAspectFit;
+            gearIcon.tintColor = ZLThemePrimaryColor();
+            [settingsButton addSubview:gearIcon];
+
+            UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+            chevron.frame = CGRectMake(62.0, 15.0, 8.0, 14.0);
+            chevron.contentMode = UIViewContentModeScaleAspectFit;
+            chevron.tintColor = ZLThemeSecondaryTextColor();
+            [settingsButton addSubview:chevron];
+
+            objc_setAssociatedObject(settingsButton,
+                                     &ZLRendererSettingsClassAssociationKey,
+                                     settingsClass,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [settingsButton addTarget:weakSelf
+                               action:@selector(openAccessoryChildPane:)
+                     forControlEvents:UIControlEventTouchUpInside];
+
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.accessoryView = settingsButton;
+        } else {
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.accessoryView = nil;
+        }
     };
 
     self.typeSlider = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
         DBNumberedSlider *view = [[DBNumberedSlider alloc] initWithFrame:CGRectMake(0, 0, cell.bounds.size.width / 2.1, cell.bounds.size.height)];
         [view addTarget:weakSelf action:@selector(sliderMoved:) forControlEvents:UIControlEventValueChanged];
         view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin;
+        view.tintColor = ZLThemePrimaryColor();
         view.minimumValue = [item[@"min"] intValue];
         view.maximumValue = [item[@"max"] intValue];
         view.continuous = YES;
@@ -214,6 +291,7 @@
 
     self.typeSwitch = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
         UISwitch *view = [[UISwitch alloc] init];
+        view.onTintColor = ZLThemePrimaryColor();
         NSArray *customSwitchValue = item[@"customSwitchValue"];
         if (customSwitchValue == nil) {
             [view setOn:[weakSelf.getPreference(section, key) boolValue] animated:NO];
@@ -223,6 +301,19 @@
         [view addTarget:weakSelf action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = view;
     };
+}
+
+- (void)openAccessoryChildPane:(UIButton *)sender {
+    Class childClass = objc_getAssociatedObject(sender, &ZLRendererSettingsClassAssociationKey);
+    if (!childClass || ![childClass isSubclassOfClass:UIViewController.class]) return;
+
+    UIViewController *child = [childClass new];
+    if (self.navigationController) {
+        [self.navigationController pushViewController:child animated:YES];
+    } else {
+        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:child];
+        [self presentViewController:navigation animated:YES completion:nil];
+    }
 }
 
 - (void)showAlertOnView:(UIView *)view title:(NSString *)title message:(NSString *)message {
@@ -366,7 +457,7 @@
             actionWithTitle:pickList[i]
             image:nil identifier:nil
             handler:^(UIAction *action) {
-                cell.detailTextLabel.text = pickKeys[i];
+                cell.detailTextLabel.text = pickList[i];
                 self.setPreference(self.prefSections[indexPath.section], item[@"key"], pickKeys[i]);
                 void(^invokeAction)(NSString *) = item[@"action"];
                 if (invokeAction) {

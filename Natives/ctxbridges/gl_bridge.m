@@ -124,6 +124,7 @@ void gl_make_current(gl_render_window_t* bundle) {
     if(handle.eglMakeCurrent(g_EglDisplay, bundle->surface, bundle->surface, bundle->context)) {
         currentBundle = (basic_render_window_t *)bundle;
     } else {
+        currentBundle = NULL;
         NSLog(@"EGLBridge: eglMakeCurrent returned with error: 0x%x", handle.eglGetError());
     }
 }
@@ -141,13 +142,23 @@ void gl_swap_interval(int swapInterval) {
 }
 
 void gl_terminate() {
-    handle.eglMakeCurrent(g_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    handle.eglDestroySurface(g_EglDisplay, currentBundle->gl.surface);
-    handle.eglDestroyContext(g_EglDisplay, currentBundle->gl.context);
-    handle.eglTerminate(g_EglDisplay);
-    handle.eglReleaseThread();
+    if (g_EglDisplay != EGL_NO_DISPLAY) {
+        if (currentBundle) {
+            if (handle.eglMakeCurrent) {
+                handle.eglMakeCurrent(g_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            }
+            if (handle.eglDestroySurface && currentBundle->gl.surface != EGL_NO_SURFACE) {
+                handle.eglDestroySurface(g_EglDisplay, currentBundle->gl.surface);
+            }
+            if (handle.eglDestroyContext && currentBundle->gl.context != EGL_NO_CONTEXT) {
+                handle.eglDestroyContext(g_EglDisplay, currentBundle->gl.context);
+            }
+        }
+        if (handle.eglTerminate) handle.eglTerminate(g_EglDisplay);
+    }
+    if (handle.eglReleaseThread) handle.eglReleaseThread();
     free(currentBundle);
-    currentBundle = nil;
+    currentBundle = NULL;
 }
 
 void set_gl_bridge_tbl() {

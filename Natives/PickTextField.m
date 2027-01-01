@@ -36,6 +36,11 @@
 @property(nonatomic) UIButton *doneButton;
 @end
 
+static BOOL ZLPickTextFieldPrefersPopoverPresentation(void) {
+    BOOL hasLiquidGlass = ZLIsLiquidGlassEnabled();
+    return hasLiquidGlass || NSProcessInfo.processInfo.isMacCatalystApp;
+}
+
 @implementation PickTextField
 
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
@@ -50,13 +55,8 @@
     return nil;
 }
 
-- (BOOL)prefersPopoverPresentation {
-    BOOL hasLiquidGlass = _UISolariumEnabled && _UISolariumEnabled();
-    return hasLiquidGlass || NSProcessInfo.processInfo.isMacCatalystApp;
-}
-
 - (void)setupDoneButtonWithTarget:(id)target action:(SEL)action {
-    if (self.prefersPopoverPresentation) return;
+    if (ZLPickTextFieldPrefersPopoverPresentation()) return;
     UIToolbar *toolbar = (id)self.inputAccessoryView;
     if (!toolbar) {
         UIBarButtonItem *btnFlexibleSpace = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
@@ -70,7 +70,7 @@
 
 - (BOOL)becomeFirstResponder {
     // iOS 26 uses popover aswell
-    if (!self.prefersPopoverPresentation) {
+    if (!ZLPickTextFieldPrefersPopoverPresentation()) {
         return [super becomeFirstResponder];
     }
 

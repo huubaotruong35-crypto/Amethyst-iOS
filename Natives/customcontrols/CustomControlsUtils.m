@@ -28,14 +28,16 @@ NSMutableDictionary* createButton(NSString* name, int* keycodes, NSString* dynam
 
 static NSMutableDictionary* createDefaultControlButton(NSString* name, int* keycodes, NSString* dynamicX, NSString* dynamicY, CGFloat width, CGFloat height, BOOL isToggle, BOOL isSwipeable, BOOL displayInGame, BOOL displayInMenu, CGFloat strokeWidth) {
     NSMutableDictionary *dict = createButton(name, keycodes, dynamicX, dynamicY, width, height);
-    dict[@"cornerRadius"] = @(100);
+    dict[@"cornerRadius"] = @(30);
+    dict[@"bgColor"] = @((int32_t)0x80232F3D);
+    dict[@"strokeColor"] = @((int32_t)0x88FFFFFF);
+    dict[@"opacity"] = @(0.94);
     dict[@"isToggle"] = @(isToggle);
     dict[@"isSwipeable"] = @(isSwipeable);
     dict[@"displayInGame"] = @(displayInGame);
     dict[@"displayInMenu"] = @(displayInMenu);
     dict[@"passThruEnabled"] = @NO;
-    dict[@"strokeColor"] = @(-1);
-    dict[@"strokeWidth"] = @(strokeWidth);
+    dict[@"strokeWidth"] = @(MAX(strokeWidth, 0.85));
     return dict;
 }
 
@@ -196,29 +198,84 @@ void convertV1Layout(NSMutableDictionary* dict) {
     convertV2Layout(dict);
 }
 
+static BOOL ZLIsDictionaryArray(id value, NSUInteger maximumCount, BOOL required) {
+    if (value == nil) return !required;
+    if (![value isKindOfClass:NSArray.class] || [value count] > maximumCount) return NO;
+    for (id entry in (NSArray *)value) {
+        if (![entry isKindOfClass:NSDictionary.class]) return NO;
+    }
+    return YES;
+}
+
+static BOOL ZLIsValidControlLayoutStructure(NSMutableDictionary *dict) {
+    if (![dict isKindOfClass:NSMutableDictionary.class]) return NO;
+
+    id versionObject = dict[@"version"];
+    if (versionObject && ![versionObject isKindOfClass:NSNumber.class]) return NO;
+    NSInteger version = versionObject ? [versionObject integerValue] : 0;
+    if (version < 0 || version > 8) return NO;
+
+    if (!ZLIsDictionaryArray(dict[@"mControlDataList"], 512, YES)) {
+        return NO;
+    }
+    if (!ZLIsDictionaryArray(dict[@"mDrawerDataList"], 256, NO) ||
+        !ZLIsDictionaryArray(dict[@"mJoystickDataList"], 256, NO)) {
+        return NO;
+    }
+    if (dict[@"scaledAt"] && ![dict[@"scaledAt"] isKindOfClass:NSNumber.class]) return NO;
+
+    NSArray *drawers = [dict[@"mDrawerDataList"] isKindOfClass:NSArray.class]
+        ? dict[@"mDrawerDataList"] : @[];
+    for (NSDictionary *drawer in drawers) {
+        id subButtons = drawer[@"buttonProperties"];
+        if (subButtons == nil) continue;
+        if (!ZLIsDictionaryArray(subButtons, 256, YES)) return NO;
+    }
+    return YES;
+}
+
 BOOL convertLayoutIfNecessary(NSMutableDictionary* dict) {
+    if (!ZLIsValidControlLayoutStructure(dict)) {
+        showDialog(localize(@"custom_controls.control_menu.save.error.json", nil),
+                   @"The control layout has an invalid structure or exceeds supported item limits.");
+        return NO;
+    }
+
+    double savedScale = [dict[@"scaledAt"] doubleValue];
+    if (!(savedScale > 0.0) || savedScale > 1000.0) {
+        dict[@"scaledAt"] = @(100);
+    }
+
     int version = [dict[@"version"] intValue];
-    switch (version) {
-        case 0:
-        case 1:
-            convertV1Layout(dict);
-            break;
-        case 2:
-            convertV2Layout(dict);
-            break;
-        case 3:
-        case 4:
-        case 5:
-            convertV3_4Layout(dict);
-            break;
-        case 6:
-        case 7:
-            convertV6_7Layout(dict);
-        case 8:
-            break;
-        default:
-            showDialog(localize(@"custom_controls.control_menu.save.error.json", nil), [NSString stringWithFormat:localize(@"custom_controls.error.incompatible", nil), version]);
-            return NO;
+    @try {
+        switch (version) {
+            case 0:
+            case 1:
+                convertV1Layout(dict);
+                break;
+            case 2:
+                convertV2Layout(dict);
+                break;
+            case 3:
+            case 4:
+            case 5:
+                convertV3_4Layout(dict);
+                break;
+            case 6:
+            case 7:
+                convertV6_7Layout(dict);
+                break;
+            case 8:
+                break;
+            default:
+                showDialog(localize(@"custom_controls.control_menu.save.error.json", nil), [NSString stringWithFormat:localize(@"custom_controls.error.incompatible", nil), version]);
+                return NO;
+        }
+    } @catch (NSException *exception) {
+        showDialog(localize(@"custom_controls.control_menu.save.error.json", nil),
+                   [NSString stringWithFormat:@"The control layout could not be migrated: %@",
+                    exception.reason ?: @"Invalid control data."]);
+        return NO;
     }
     return YES;
 }
@@ -361,6 +418,7 @@ void generateAndSaveDefaultControl() {
     joystick[@"forwardLock"] = @NO;
     joystick[@"cornerRadius"] = @(0);
     joystick[@"strokeColor"] = @(1291845632);
+    joystick[@"strokeWidth"] = @(0);
     [dict[@"mJoystickDataList"] addObject:joystick];
 
     NSOutputStream *os = [[NSOutputStream alloc] initToFileAtPath:defaultPath append:NO];
@@ -450,24 +508,51 @@ void loadControlObject(UIView* targetView, NSMutableDictionary* controlDictionar
             //NSLog(@"DBG Added button=%@", button);
         }
 
-        NSMutableArray *drawerDataList = controlDictionary[@"mDrawerDataList"];
-        for (NSMutableDictionary *drawerData in drawerDataList) {
-            ControlDrawer *drawer;
-            @try {
-                drawer = [ControlDrawer buttonWithData:drawerData];
-            } @catch (NSException *exception) {
-                [errorString appendFormat:@"%@: %@\n", drawerData[@"name"], exception.reason];
+        id drawerEntries = controlDictionary[@"mDrawerDataList"];
+        NSArray *drawerDataList = [drawerEntries isKindOfClass:NSArray.class] ? drawerEntries : @[];
+        for (id rawDrawerData in drawerDataList) {
+            if (![rawDrawerData isKindOfClass:NSDictionary.class]) {
+                [errorString appendString:@"Skipped an invalid drawer entry.\n"];
+                continue;
             }
+            NSDictionary *drawerData = (NSDictionary *)rawDrawerData;
+            ControlDrawer *drawer = nil;
+            @try {
+                drawer = [ControlDrawer buttonWithData:[drawerData mutableCopy]];
+            } @catch (NSException *exception) {
+                [errorString appendFormat:@"%@: %@\n", drawerData[@"name"] ?: @"Drawer", exception.reason];
+            }
+            if (!drawer) continue;
+
             if (isControlModifiable) drawer.areButtonsVisible = YES;
             [targetView addSubview:drawer];
-            //NSLog(@"DBG Added drawer=%@", drawer);
 
-            for (NSMutableDictionary *subButton in drawerData[@"buttonProperties"]) {
-                ControlSubButton *subView = [ControlSubButton buttonWithProperties:subButton];
-                [drawer addButton:subView];
-                [targetView addSubview:subView];
+            id rawSubButtons = drawerData[@"buttonProperties"];
+            NSArray *subButtons = [rawSubButtons isKindOfClass:NSArray.class] ? rawSubButtons : @[];
+            for (id rawSubButton in subButtons) {
+                if (![rawSubButton isKindOfClass:NSDictionary.class]) {
+                    [errorString appendFormat:@"%@: skipped an invalid sub-button.\n",
+                        drawerData[@"name"] ?: @"Drawer"];
+                    continue;
+                }
+                @try {
+                    ControlSubButton *subView =
+                        [ControlSubButton buttonWithProperties:[rawSubButton mutableCopy]];
+                    if (!subView) continue;
+                    [drawer addButton:subView];
+                    [targetView addSubview:subView];
+                } @catch (NSException *exception) {
+                    [errorString appendFormat:@"%@: %@\n",
+                        drawerData[@"name"] ?: @"Drawer", exception.reason];
+                }
             }
-            [drawer update];
+            @try {
+                [drawer update];
+            } @catch (NSException *exception) {
+                [errorString appendFormat:@"%@: %@\n",
+                    drawerData[@"name"] ?: @"Drawer", exception.reason];
+                [drawer removeFromSuperview];
+            }
         }
 
         NSMutableArray *joystickDataList = controlDictionary[@"mJoystickDataList"];

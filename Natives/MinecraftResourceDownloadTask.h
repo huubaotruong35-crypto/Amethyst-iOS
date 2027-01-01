@@ -4,14 +4,19 @@
 
 @interface MinecraftResourceDownloadTask : NSObject
 @property NSProgress *progress, *textProgress;
+@property(nonatomic, copy) NSString *gameDirectory;
 @property NSMutableArray *fileList, *progressList;
 @property NSMutableDictionary* metadata;
 @property(nonatomic, copy) void(^handleError)(void);
 
 - (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path;
+- (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)(void))success;
 - (void)finishDownloadWithErrorString:(NSString *)error;
+- (void)cancelDownloads;
 
 - (void)downloadVersion:(NSDictionary *)version;
+- (void)completeModpackPreparation;
+- (void)importModpackArchiveAtPath:(NSString *)archivePath;
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion;
 
 @end
