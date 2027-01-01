@@ -124,6 +124,53 @@ void ZLApplyThemeToNavigationController(UINavigationController *navigationContro
     navigationController.toolbar.tintColor = ZLThemePrimaryColor();
 }
 
+
+static void ZLApplyThemeToSubviews(UIView *view) {
+    if (!view) return;
+    if ([view isKindOfClass:UISearchBar.class]) {
+        UISearchBar *searchBar = (UISearchBar *)view;
+        searchBar.tintColor = ZLThemePrimaryColor();
+        searchBar.barTintColor = ZLThemeBackgroundColor();
+        if (@available(iOS 13.0, *)) {
+            searchBar.searchTextField.textColor = ZLThemeTextColor();
+            searchBar.searchTextField.backgroundColor = ZLThemeSurfaceVariantColor();
+            searchBar.searchTextField.tintColor = ZLThemePrimaryColor();
+        }
+    } else if ([view isKindOfClass:UISegmentedControl.class]) {
+        UISegmentedControl *segmented = (UISegmentedControl *)view;
+        segmented.selectedSegmentTintColor = ZLThemePrimaryContainerColor();
+        NSDictionary *normalAttributes = @{
+            NSForegroundColorAttributeName: ZLThemeSecondaryTextColor(),
+            NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium]
+        };
+        NSDictionary *selectedAttributes = @{
+            NSForegroundColorAttributeName: ZLThemePrimaryColor(),
+            NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold]
+        };
+        [segmented setTitleTextAttributes:normalAttributes forState:UIControlStateNormal];
+        [segmented setTitleTextAttributes:selectedAttributes forState:UIControlStateSelected];
+    } else if ([view isKindOfClass:UISwitch.class]) {
+        ((UISwitch *)view).onTintColor = ZLThemePrimaryColor();
+    } else if ([view isKindOfClass:UISlider.class]) {
+        UISlider *slider = (UISlider *)view;
+        slider.minimumTrackTintColor = ZLThemePrimaryColor();
+        slider.maximumTrackTintColor = ZLThemeOutlineColor();
+    } else if ([view isKindOfClass:UIProgressView.class]) {
+        UIProgressView *progress = (UIProgressView *)view;
+        progress.progressTintColor = ZLThemePrimaryColor();
+        progress.trackTintColor = ZLThemeOutlineColor();
+    } else if ([view isKindOfClass:UIActivityIndicatorView.class]) {
+        ((UIActivityIndicatorView *)view).color = ZLThemePrimaryColor();
+    } else if ([view isKindOfClass:UIRefreshControl.class]) {
+        ((UIRefreshControl *)view).tintColor = ZLThemePrimaryColor();
+    } else if ([view isKindOfClass:UITextField.class]) {
+        ((UITextField *)view).tintColor = ZLThemePrimaryColor();
+    }
+    for (UIView *subview in view.subviews) {
+        ZLApplyThemeToSubviews(subview);
+    }
+}
+
 void ZLApplyThemeToViewController(UIViewController *viewController) {
     if (!viewController || !viewController.isViewLoaded) return;
     viewController.view.tintColor = ZLThemePrimaryColor();
@@ -141,6 +188,7 @@ void ZLApplyThemeToViewController(UIViewController *viewController) {
         table.separatorColor = ZLThemeOutlineColor();
         table.sectionIndexColor = ZLThemePrimaryColor();
     }
+    ZLApplyThemeToSubviews(viewController.view);
 }
 
 static void ZLApplyThemeToControllerTree(UIViewController *controller) {

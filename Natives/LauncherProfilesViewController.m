@@ -25,9 +25,11 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     kProfiles
 };
 
-@interface LauncherProfilesViewController () //<UIContextMenuInteractionDelegate>
+@interface LauncherProfilesViewController () <UISearchResultsUpdating>
 
 @property(nonatomic) UIBarButtonItem *createButtonItem;
+@property(nonatomic, strong) UISearchController *profileSearchController;
+@property(nonatomic, copy) NSArray<NSString *> *displayedProfileNames;
 
 - (BOOL)validateProfileCopyTreeAtPath:(NSString *)path error:(NSError **)error;
 - (NSString *)profileBackupDirectoryForName:(NSString *)profileName create:(BOOL)create error:(NSError **)error;
@@ -102,6 +104,16 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    self.profileSearchController = [[UISearchController alloc] initWithSearchResultsController:nil];
+    self.profileSearchController.searchResultsUpdater = self;
+    self.profileSearchController.obscuresBackgroundDuringPresentation = NO;
+    self.profileSearchController.searchBar.placeholder = @"Search installations by name, version, Java or renderer";
+    self.profileSearchController.searchBar.scopeButtonTitles = @[@"All", @"Active", @"Isolated", @"Shared"];
+    self.profileSearchController.searchBar.showsScopeBar = YES;
+    self.navigationItem.searchController = self.profileSearchController;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.definesPresentationContext = YES;
+    [self updateDisplayedProfileNames];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -113,8 +125,40 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 
     // Pickup changes made in the profile editor and switching instance
     [PLProfiles updateCurrent];
-    [self.tableView reloadData];
+    [self updateDisplayedProfileNames];
     [self.navigationController performSelector:@selector(reloadProfileList)];
+}
+
+
+- (void)updateDisplayedProfileNames {
+    NSArray<NSString *> *allNames = [[PLProfiles.current.profiles allKeys]
+        sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    NSString *query = self.profileSearchController.searchBar.text ?: @"";
+    NSInteger scope = self.profileSearchController.searchBar.selectedScopeButtonIndex;
+    NSString *activeName = PLProfiles.current.selectedProfileName ?: @"";
+    NSMutableArray<NSString *> *matches = [NSMutableArray new];
+
+    for (NSString *name in allNames) {
+        NSDictionary *profile = PLProfiles.current.profiles[name];
+        if (![profile isKindOfClass:NSDictionary.class]) continue;
+        NSString *gameDir = [profile[@"gameDir"] isKindOfClass:NSString.class] ? profile[@"gameDir"] : @".";
+        BOOL isolated = ![gameDir isEqualToString:@"."];
+        if (scope == 1 && ![name isEqualToString:activeName]) continue;
+        if (scope == 2 && !isolated) continue;
+        if (scope == 3 && isolated) continue;
+        NSString *searchableText = [NSString stringWithFormat:@"%@ %@ %@ %@ %@",
+            name, profile[@"name"] ?: @"", profile[@"lastVersionId"] ?: @"",
+            profile[@"javaVersion"] ?: @"", profile[@"renderer"] ?: @""];
+        if (query.length > 0 &&
+            [searchableText rangeOfString:query options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+        [matches addObject:name];
+    }
+    self.displayedProfileNames = matches.copy;
+    [self.tableView reloadData];
+}
+
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    [self updateDisplayedProfileNames];
 }
 
 - (void)actionTogglePrefIsolation:(UISwitch *)sender {
@@ -165,10 +209,21 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     return nil;
 }
 
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section != kProfiles) return nil;
+    if (self.displayedProfileNames.count == 0) {
+        NSString *query = self.profileSearchController.searchBar.text ?: @"";
+        return query.length > 0
+            ? @"No installations match this search and filter."
+            : @"No installations yet. Tap + to create one.";
+    }
+    return @"Long-press an installation for backup, duplicate, export and more actions.";
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
         case 0: return 2;
-        case 1: return [PLProfiles.current.profiles count];
+        case 1: return self.displayedProfileNames.count;
     }
     return 0;
 }
@@ -197,8 +252,8 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 }
 
 - (void)setupProfileCell:(UITableViewCell *) cell atRow:(NSInteger)row {
-    NSArray<NSString *> *names = [[PLProfiles.current.profiles allKeys] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
-    NSString *profileName = names[row];
+    if (row >= self.displayedProfileNames.count) return;
+    NSString *profileName = self.displayedProfileNames[row];
     NSMutableDictionary *profile = PLProfiles.current.profiles[profileName];
 
     cell.textLabel.text = profile[@"name"] ?: profileName;
@@ -265,8 +320,8 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
         return;
     }
 
-    NSArray<NSString *> *names = [[PLProfiles.current.profiles allKeys] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
-    NSString *profileName = names[indexPath.row];
+    if (indexPath.row >= self.displayedProfileNames.count) return;
+    NSString *profileName = self.displayedProfileNames[indexPath.row];
     [self actionEditProfile:PLProfiles.current.profiles[profileName]];
 }
 
@@ -274,9 +329,8 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                     point:(CGPoint)point API_AVAILABLE(ios(13.0)) {
     if (indexPath.section != kProfiles) return nil;
-    NSArray<NSString *> *names = [[PLProfiles.current.profiles allKeys] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
-    if (indexPath.row >= names.count) return nil;
-    NSString *profileName = names[indexPath.row];
+    if (indexPath.row >= self.displayedProfileNames.count) return nil;
+    NSString *profileName = self.displayedProfileNames[indexPath.row];
 
     return [UIContextMenuConfiguration configurationWithIdentifier:profileName
         previewProvider:nil
@@ -286,7 +340,7 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                                      identifier:nil
                                                         handler:^(UIAction *action) {
                 PLProfiles.current.selectedProfileName = profileName;
-                [self.tableView reloadData];
+                [self updateDisplayedProfileNames];
                 [(LauncherNavigationController *)self.navigationController performSelector:@selector(reloadProfileList)];
             }];
             UIAction *duplicateAction = [UIAction actionWithTitle:@"Duplicate with isolated data"
@@ -1000,9 +1054,8 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath
 {
     if (editingStyle != UITableViewCellEditingStyleDelete || indexPath.section != kProfiles) return;
-    NSArray<NSString *> *names = [[PLProfiles.current.profiles allKeys] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
-    if (indexPath.row >= names.count) return;
-    [self confirmRemoveProfileNamed:names[indexPath.row]];
+    if (indexPath.row >= self.displayedProfileNames.count) return;
+    [self confirmRemoveProfileNamed:self.displayedProfileNames[indexPath.row]];
 }
 
 - (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath

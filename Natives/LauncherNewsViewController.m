@@ -7,6 +7,7 @@
 #import "LauncherWorldManagerViewController.h"
 #import "LauncherFileManagerViewController.h"
 #import "LauncherServerManagerViewController.h"
+#import "LauncherDiagnosticsViewController.h"
 #import "ZLauncherGameDataUtils.h"
 #import "PLProfiles.h"
 #import "utils.h"
@@ -21,6 +22,7 @@
 @property(nonatomic, strong) UILabel *jitStatusLabel;
 @property(nonatomic, strong) UILabel *javaRuntimeStatusLabel;
 @property(nonatomic, strong) UILabel *rendererStatusLabel;
+@property(nonatomic, strong) UILabel *deviceReadinessLabel;
 @property(nonatomic, strong) CAGradientLayer *heroGradientLayer;
 @end
 
@@ -128,6 +130,11 @@
     self.dashboardScrollView.translatesAutoresizingMaskIntoConstraints = NO;
     self.dashboardScrollView.alwaysBounceVertical = YES;
     self.dashboardScrollView.showsVerticalScrollIndicator = NO;
+    UIRefreshControl *dashboardRefresh = [UIRefreshControl new];
+    dashboardRefresh.tintColor = ZLThemePrimaryColor();
+    [dashboardRefresh addTarget:self action:@selector(refreshDashboardFromPull:)
+               forControlEvents:UIControlEventValueChanged];
+    self.dashboardScrollView.refreshControl = dashboardRefresh;
     [self.view addSubview:self.dashboardScrollView];
 
     UIStackView *contentStack = [[UIStackView alloc] init];
@@ -274,7 +281,11 @@
                                                symbol:@"gamecontroller"
                                               primary:NO
                                                action:@selector(openControls:)];
-    UIStackView *quickActions = [[UIStackView alloc] initWithArrangedSubviews:@[settingsButton, controlsButton]];
+    UIButton *diagnosticsButton = [self buttonWithTitle:@"Diagnostics"
+                                                   symbol:@"stethoscope"
+                                                  primary:NO
+                                                   action:@selector(openDiagnostics:)];
+    UIStackView *quickActions = [[UIStackView alloc] initWithArrangedSubviews:@[settingsButton, controlsButton, diagnosticsButton]];
     quickActions.axis = UILayoutConstraintAxisHorizontal;
     quickActions.spacing = 10.0;
     quickActions.distribution = UIStackViewDistributionFillEqually;
@@ -394,6 +405,10 @@
                                                   size:13.0
                                                 weight:UIFontWeightMedium
                                                  color:UIColor.secondaryLabelColor];
+    self.deviceReadinessLabel = [self labelWithText:@"Checking device memory and storage…"
+                                                size:13.0
+                                              weight:UIFontWeightRegular
+                                               color:UIColor.secondaryLabelColor];
     UIButton *javaButton = [self buttonWithTitle:@"Manage Java runtimes"
                                           symbol:@"arrow.down.circle"
                                          primary:NO
@@ -403,7 +418,7 @@
                                         primary:YES
                                          action:@selector(enableJIT:)];
     UIStackView *runtimeStack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        runtimeHeader, javaDescription, self.javaRuntimeStatusLabel, self.jitStatusLabel, javaButton, jitButton
+        runtimeHeader, javaDescription, self.javaRuntimeStatusLabel, self.jitStatusLabel, self.deviceReadinessLabel, javaButton, jitButton
     ]];
     runtimeStack.axis = UILayoutConstraintAxisVertical;
     runtimeStack.spacing = 11.0;
@@ -449,6 +464,11 @@
     UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
     LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
     self.navigationItem.rightBarButtonItem = [menu drawAccountButton];
+}
+
+- (void)refreshDashboardFromPull:(UIRefreshControl *)sender {
+    [self refreshDashboard];
+    [sender endRefreshing];
 }
 
 - (void)refreshDashboard {
@@ -513,6 +533,16 @@
         ? rendererNames[selectedIndex] : @"Automatic";
     self.rendererStatusLabel.text = [NSString stringWithFormat:@"Selected: %@\nIncluded options: %@",
         selectedName, [rendererNames componentsJoinedByString:@" · "]];
+    unsigned long long physicalMemory = NSProcessInfo.processInfo.physicalMemory;
+    NSString *memoryText = [NSByteCountFormatter stringFromByteCount:(long long)physicalMemory
+                                                           countStyle:NSByteCountFormatterCountStyleMemory];
+    NSDictionary *fileSystem = [NSFileManager.defaultManager attributesOfFileSystemForPath:NSHomeDirectory() error:nil];
+    unsigned long long freeStorage = [fileSystem[NSFileSystemFreeSize] unsignedLongLongValue];
+    NSString *storageText = freeStorage > 0
+        ? [NSByteCountFormatter stringFromByteCount:(long long)freeStorage countStyle:NSByteCountFormatterCountStyleMemory]
+        : @"Unavailable";
+    self.deviceReadinessLabel.text = [NSString stringWithFormat:@"Device RAM: %@  ·  Free storage: %@",
+        memoryText ?: @"Unavailable", storageText];
 }
 
 - (void)playSelectedInstallation:(id)sender {
@@ -551,6 +581,11 @@
 - (void)openServerManager:(id)sender {
     LauncherServerManagerViewController *manager = [LauncherServerManagerViewController new];
     [self.navigationController pushViewController:manager animated:YES];
+}
+
+- (void)openDiagnostics:(id)sender {
+    LauncherDiagnosticsViewController *diagnostics = [LauncherDiagnosticsViewController new];
+    [self.navigationController pushViewController:diagnostics animated:YES];
 }
 
 - (void)openSettings:(id)sender {

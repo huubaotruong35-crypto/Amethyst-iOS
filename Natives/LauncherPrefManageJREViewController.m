@@ -636,7 +636,27 @@ static WFWorkflowProgressView* currentProgressView;
             minVersion:(indexPath.row==1 ? 17 : 8)];
         return;
     } else if (self.sortedJavaVersions[indexPath.section].intValue == INVALID_JRE) {
-        // TODO: do something, like alert explaining that the runtime has missing files
+        if (indexPath.row >= self.javaRuntimes[@(INVALID_JRE)].count) return;
+        NSString *invalidRuntimeName = self.javaRuntimes[@(INVALID_JRE)][indexPath.row];
+        BOOL isInternalRuntime = [objc_getAssociatedObject(invalidRuntimeName, @"internalJRE") boolValue];
+        UIAlertController *invalidRuntimeAlert = [UIAlertController
+            alertControllerWithTitle:@"Java runtime is incomplete or incompatible"
+            message:@"Z Launcher could not read a valid Java release file for this runtime. It cannot be selected for Minecraft. Import a valid iOS ARM64 runtime, or remove the broken external runtime."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [invalidRuntimeAlert addAction:[UIAlertAction actionWithTitle:@"Import replacement"
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                [self actionImportRuntime];
+            }]];
+        if (!isInternalRuntime) {
+            [invalidRuntimeAlert addAction:[UIAlertAction actionWithTitle:@"Review removal"
+                style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+                    [self tableView:tableView commitEditingStyle:UITableViewCellEditingStyleDelete
+                      forRowAtIndexPath:indexPath];
+                }]];
+        }
+        [invalidRuntimeAlert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+            style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:invalidRuntimeAlert animated:YES completion:nil];
         return;
     }
 
