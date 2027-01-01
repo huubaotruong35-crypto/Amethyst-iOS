@@ -678,7 +678,6 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 }
 
 - (void)openGameVersionFilter:(id)sender {
-- (void)openGameVersionFilter:(id)sender {
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:@"Minecraft version"
         message:@"Enter an exact version such as 1.20.1. Leave blank to show every version."

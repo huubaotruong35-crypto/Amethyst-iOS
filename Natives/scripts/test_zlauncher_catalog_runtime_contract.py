@@ -125,6 +125,7 @@ assert "CurseForge integration is still pending" not in home
 assert "puzzlepiece.extension.fill" in library
 assert "_imageView.image = placeholder" in library
 assert library.count("@interface LauncherContentLibraryViewController ()") == 1
+assert library.count("- (void)openGameVersionFilter:(id)sender {") == 1
 assert "imageURL.scheme.lowercaseString" in library
 assert "ZLThemeAccentColor()" in home
 assert "javaRuntimeStatusLabel" in home
