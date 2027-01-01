@@ -147,7 +147,7 @@ assert 'if "AliasDecl(" in source:' in build
 # entry points; the post-link nm check then proves glGetString is visible.
 assert '"$SOURCE_DIR/src/gl/attributes.h"' in build
 assert 'AliasExport(RET,NAME,X,DEF)       RET NAME##X DEF' in build
-assert '__attribute__((visibility("default"))) RET NAME##X DEF' in build
+assert "#define AliasExport(RET,NAME,X,DEF)       EXPORT RET NAME##X DEF" in build
 assert "Applied iOS default-visibility to GL4ES API aliases" in build
 assert 'for symbol in _glGetString _initialize_gl4es _close_gl4es; do' in build
 
