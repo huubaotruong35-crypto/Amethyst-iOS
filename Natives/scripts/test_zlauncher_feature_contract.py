@@ -55,6 +55,8 @@ def main() -> int:
     file_manager = read("Natives/LauncherFileManagerViewController.m")
     renderer = read("Natives/LauncherRendererSettingsViewController.m")
     mobileglues_patch = read("Natives/scripts/patch_mobileglues_ios_config.py")
+    app_main = read("Natives/main.m")
+    info_plist = read("Natives/Info.plist")
 
     local_flow = method_body(accounts, "- (void)actionLoginLocal:")
     login_body = method_body(local_auth, "- (void)loginWithCallback:")
@@ -102,6 +104,15 @@ def main() -> int:
          "isSymbolicLinkAtPath:path" in file_manager[file_manager.find("- (void)promptForNewTextFile"):]),
         ("creation opens a usable UTF-8 text editor",
          "openTextEditorAtPath" in file_manager[file_manager.find("- (void)promptForNewTextFile"):]),
+    ])
+
+    check("the app's game documents stay visible in iOS Files", [
+        ("iOS file sharing remains enabled",
+         "<key>UIFileSharingEnabled</key>\\n\\t<true/>" in info_plist),
+        ("documents can be opened in place from Files",
+         "<key>LSSupportsOpeningDocumentsInPlace</key>\\n\\t<true/>" in info_plist),
+        ("the home directory error state is initialized before fallback checks",
+         "NSError *homeError = nil;" in app_main),
     ])
 
     check("existing Files integration stays available and installation-scoped", [
