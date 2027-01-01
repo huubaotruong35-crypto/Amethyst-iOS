@@ -109,9 +109,9 @@ def main() -> int:
 
     check("the app's game documents stay visible in iOS Files", [
         ("iOS file sharing remains enabled",
-         "<key>UIFileSharingEnabled</key>\\n\\t<true/>" in info_plist),
+         info_plist.get("UIFileSharingEnabled") is True),
         ("documents can be opened in place from Files",
-         "<key>LSSupportsOpeningDocumentsInPlace</key>\\n\\t<true/>" in info_plist),
+         info_plist.get("LSSupportsOpeningDocumentsInPlace") is True),
         ("the home directory error state is initialized before fallback checks",
          "NSError *homeError = nil;" in app_main),
     ])
