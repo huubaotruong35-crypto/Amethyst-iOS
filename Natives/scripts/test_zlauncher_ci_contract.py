@@ -12,7 +12,7 @@ backup_path = ROOT / ".github" / "workflows" / "development.yml.bak"
 workflow = workflow_path.read_text(encoding="utf-8")
 readme = readme_path.read_text(encoding="utf-8")
 makefile = makefile_path.read_text(encoding="utf-8")
-jre_unpack = makefile.split("METHOD_JAVA_UNPACK = \\\\", 1)[1].split("\\n\\n# Function to codesign binaries.", 1)[0]
+jre_unpack = makefile.split("METHOD_JAVA_UNPACK = \\\n", 1)[1].split("\n\n# Function to codesign binaries.", 1)[0]
 event_block = workflow.split("on:\n", 1)[1].split("\nconcurrency:", 1)[0]
 
 checks = {
