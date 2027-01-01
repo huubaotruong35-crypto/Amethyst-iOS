@@ -28,14 +28,16 @@ NSMutableDictionary* createButton(NSString* name, int* keycodes, NSString* dynam
 
 static NSMutableDictionary* createDefaultControlButton(NSString* name, int* keycodes, NSString* dynamicX, NSString* dynamicY, CGFloat width, CGFloat height, BOOL isToggle, BOOL isSwipeable, BOOL displayInGame, BOOL displayInMenu, CGFloat strokeWidth) {
     NSMutableDictionary *dict = createButton(name, keycodes, dynamicX, dynamicY, width, height);
-    dict[@"cornerRadius"] = @(100);
+    dict[@"cornerRadius"] = @(30);
+    dict[@"bgColor"] = @((int32_t)0x80232F3D);
+    dict[@"strokeColor"] = @((int32_t)0x88FFFFFF);
+    dict[@"opacity"] = @(0.94);
     dict[@"isToggle"] = @(isToggle);
     dict[@"isSwipeable"] = @(isSwipeable);
     dict[@"displayInGame"] = @(displayInGame);
     dict[@"displayInMenu"] = @(displayInMenu);
     dict[@"passThruEnabled"] = @NO;
-    dict[@"strokeColor"] = @(-1);
-    dict[@"strokeWidth"] = @(strokeWidth);
+    dict[@"strokeWidth"] = @(MAX(strokeWidth, 0.85));
     return dict;
 }
 
@@ -416,6 +418,7 @@ void generateAndSaveDefaultControl() {
     joystick[@"forwardLock"] = @NO;
     joystick[@"cornerRadius"] = @(0);
     joystick[@"strokeColor"] = @(1291845632);
+    joystick[@"strokeWidth"] = @(0);
     [dict[@"mJoystickDataList"] addObject:joystick];
 
     NSOutputStream *os = [[NSOutputStream alloc] initToFileAtPath:defaultPath append:NO];

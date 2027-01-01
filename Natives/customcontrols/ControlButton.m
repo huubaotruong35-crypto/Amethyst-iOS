@@ -75,17 +75,48 @@ static BOOL ZLIsSafeControlPositionExpression(NSString *expression) {
 
 + (id)buttonWithProperties:(NSMutableDictionary *)propArray {
     //NSLog(@"DBG button prop = %@", propArray);
-    ControlButton *instance = [self buttonWithType:UIButtonTypeSystem];
+    ControlButton *instance = [self buttonWithType:UIButtonTypeCustom];
     instance.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     instance.clipsToBounds = YES;
-    instance.tintColor = [UIColor whiteColor];
+    instance.tintColor = UIColor.whiteColor;
+    instance.adjustsImageWhenHighlighted = NO;
+    instance.showsTouchWhenHighlighted = NO;
     instance.titleLabel.adjustsFontSizeToFitWidth = YES;
-    instance.titleLabel.lineBreakMode = NSLineBreakByCharWrapping;
-    instance.titleLabel.numberOfLines = 0;
+    instance.titleLabel.minimumScaleFactor = 0.72;
+    instance.titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
+    instance.titleLabel.numberOfLines = 2;
     instance.titleLabel.textAlignment = NSTextAlignmentCenter;
+    instance.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    [instance setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.96] forState:UIControlStateNormal];
+    instance.contentEdgeInsets = UIEdgeInsetsMake(3.0, 4.0, 3.0, 4.0);
     instance.properties = propArray;
 
     return instance;
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    if (!self.properties || isControlModifiable) {
+        self.transform = CGAffineTransformIdentity;
+        return;
+    }
+
+    CGFloat baseStrokeWidth = [self.properties[@"strokeWidth"] respondsToSelector:@selector(doubleValue)]
+        ? [self.properties[@"strokeWidth"] doubleValue] : 0.0;
+    UIColor *baseStrokeColor = convertARGB2UIColor([self.properties[@"strokeColor"] intValue]);
+    UIColor *pressedStrokeColor = [UIColor colorWithWhite:1.0 alpha:0.96];
+
+    [UIView animateWithDuration:0.075
+                          delay:0.0
+                        options:UIViewAnimationOptionBeginFromCurrentState |
+                                UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        CGFloat scale = highlighted ? 0.96 : 1.0;
+        self.transform = CGAffineTransformMakeScale(scale, scale);
+        self.layer.borderWidth = MIN(baseStrokeWidth + (highlighted ? 0.55 : 0.0), 2.5);
+        self.layer.borderColor = (highlighted ? pressedStrokeColor : baseStrokeColor).CGColor;
+        self.titleLabel.alpha = highlighted ? 0.88 : 1.0;
+    } completion:nil];
 }
 
 /*
@@ -263,7 +294,12 @@ static BOOL ZLIsSafeControlPositionExpression(NSString *expression) {
 
     self.layer.borderColor = [convertARGB2UIColor(propStrokeColor) CGColor];
     self.layer.cornerRadius = MIN(self.frame.size.width, self.frame.size.height) / 200.0 * propCornerRadius;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.borderWidth = propStrokeWidth;
+    CGFloat titleFontSize = MIN(15.0, MAX(10.0, MIN(propW, propH) * 0.19));
+    self.titleLabel.font = [UIFont systemFontOfSize:titleFontSize weight:UIFontWeightSemibold];
+    self.titleLabel.minimumScaleFactor = 0.72;
+    self.transform = CGAffineTransformIdentity;
 
     [UIView performWithoutAnimation:^{
         [self setTitle:self.properties[@"name"] forState:UIControlStateNormal];

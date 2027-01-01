@@ -6,12 +6,75 @@
 #import "../ios_uikit_bridge.h"
 #import "../utils.h"
 
+static NSString *ZLNormalizedControlName(id rawName) {
+    if (![rawName isKindOfClass:NSString.class]) return @"";
+    return [[(NSString *)rawName stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+static BOOL ZLHasBuiltinControlSignature(NSMutableDictionary *layoutDictionary) {
+    NSArray *controls = [layoutDictionary[@"mControlDataList"] isKindOfClass:NSArray.class]
+        ? layoutDictionary[@"mControlDataList"] : @[];
+    NSMutableSet<NSString *> *names = [NSMutableSet set];
+    for (id rawControl in controls) {
+        if (![rawControl isKindOfClass:NSDictionary.class]) continue;
+        NSString *name = ZLNormalizedControlName(rawControl[@"name"]);
+        if (name.length > 0) [names addObject:name];
+    }
+    return [names containsObject:@"Jump"] &&
+           [names containsObject:@"Shift"] &&
+           [names containsObject:@"Left Click"] &&
+           [names containsObject:@"Right Click"];
+}
+
+static void ZLApplyModernStyleToUntouchedControl(id rawControl) {
+    if (![rawControl isKindOfClass:NSMutableDictionary.class]) return;
+    NSMutableDictionary *control = (NSMutableDictionary *)rawControl;
+    uint32_t background = (uint32_t)[control[@"bgColor"] intValue];
+    CGFloat cornerRadius = [control[@"cornerRadius"] respondsToSelector:@selector(doubleValue)]
+        ? [control[@"cornerRadius"] doubleValue] : 0.0;
+    int32_t strokeColor = [control[@"strokeColor"] respondsToSelector:@selector(intValue)]
+        ? [control[@"strokeColor"] intValue] : 0;
+    if (background != 0x4D000000 || cornerRadius < 95.0 || strokeColor != -1) return;
+
+    control[@"bgColor"] = @((int32_t)0x80232F3D);
+    control[@"strokeColor"] = @((int32_t)0x88FFFFFF);
+    control[@"strokeWidth"] = @(0.85);
+    control[@"cornerRadius"] = @(30);
+    control[@"opacity"] = @(0.94);
+}
+
+static void ZLMigrateBuiltinTouchAppearance(NSMutableDictionary *layoutDictionary) {
+    if (![layoutDictionary isKindOfClass:NSMutableDictionary.class] ||
+        [layoutDictionary[@"zLauncherTouchStyleVersion"] integerValue] >= 1 ||
+        !ZLHasBuiltinControlSignature(layoutDictionary)) {
+        return;
+    }
+
+    NSArray *controls = [layoutDictionary[@"mControlDataList"] isKindOfClass:NSArray.class]
+        ? layoutDictionary[@"mControlDataList"] : @[];
+    for (id control in controls) ZLApplyModernStyleToUntouchedControl(control);
+
+    NSArray *drawers = [layoutDictionary[@"mDrawerDataList"] isKindOfClass:NSArray.class]
+        ? layoutDictionary[@"mDrawerDataList"] : @[];
+    for (id rawDrawer in drawers) {
+        if (![rawDrawer isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *drawer = (NSDictionary *)rawDrawer;
+        ZLApplyModernStyleToUntouchedControl(drawer[@"properties"]);
+        NSArray *subButtons = [drawer[@"buttonProperties"] isKindOfClass:NSArray.class]
+            ? drawer[@"buttonProperties"] : @[];
+        for (id subButton in subButtons) ZLApplyModernStyleToUntouchedControl(subButton);
+    }
+    layoutDictionary[@"zLauncherTouchStyleVersion"] = @1;
+}
+
 @interface ControlLayout ()
 @end
 
 @implementation ControlLayout
 
 - (void)loadControlLayout:(NSMutableDictionary *)layoutDictionary {
+    ZLMigrateBuiltinTouchAppearance(layoutDictionary);
     self.layoutDictionary = layoutDictionary;
 
     CGFloat savedScale = getPrefFloat(@"control.button_scale");

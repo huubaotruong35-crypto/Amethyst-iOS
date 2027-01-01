@@ -5,12 +5,23 @@
 #import "LauncherPreferences.h"
 #import "ios_uikit_bridge.h"
 
+#import "customcontrols/ControlButton.h"
 #import "customcontrols/ControlDrawer.h"
 #import "customcontrols/ControlJoystick.h"
 #import "customcontrols/CustomControlsUtils.h"
 
 #include "glfw_keycodes.h"
 #include "utils.h"
+
+static void ZLCollectStyleableControlButtons(UIView *container, NSMutableArray<ControlButton *> *buttons) {
+    for (UIView *child in container.subviews) {
+        if ([child isKindOfClass:ControlButton.class] &&
+            ![child isKindOfClass:ControlJoystick.class]) {
+            [buttons addObject:(ControlButton *)child];
+        }
+        ZLCollectStyleableControlButtons(child, buttons);
+    }
+}
 
 @implementation ControlHandleView
 // Nothing
@@ -531,9 +542,9 @@
     [undo beginUndoGrouping];
     NSUInteger changed = 0;
 
-    for (UIView *view in self.ctrlView.subviews) {
-        if (![view isKindOfClass:ControlButton.class]) continue;
-        ControlButton *button = (ControlButton *)view;
+    NSMutableArray<ControlButton *> *styleableButtons = [NSMutableArray array];
+    ZLCollectStyleableControlButtons(self.ctrlView, styleableButtons);
+    for (ControlButton *button in styleableButtons) {
         if (![button.properties isKindOfClass:NSMutableDictionary.class]) continue;
 
         NSMutableDictionary *before = [button.properties mutableCopy];
@@ -559,6 +570,13 @@
                                                                    message:@"Choose an appearance preset. Button positions and key bindings are kept unchanged."
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
 
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Modern Glass" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self applyControlStyleWithBackground:0x80232F3D
+                                       stroke:0x88FFFFFF
+                                   strokeSize:0.85
+                                 cornerRadius:30
+                                      opacity:0.94];
+    }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Ocean Glass" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [self applyControlStyleWithBackground:0xB3124650 stroke:0xFF55E6D0 strokeSize:1.5 cornerRadius:34 opacity:0.90];
     }]];
