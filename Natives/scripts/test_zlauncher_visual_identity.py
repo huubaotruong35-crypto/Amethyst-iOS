@@ -60,6 +60,11 @@ assert any(image.get("filename") == "z-launcher-logo.svg" for image in logo_cont
 icon_contents = json.loads((root / "Assets.xcassets/AppIcon-Light.appiconset/Contents.json").read_text())
 assert any(image.get("filename") == "ZLauncher-1024.png" for image in icon_contents["images"])
 assert (root / "Assets.xcassets/AppLogo.imageset/z-launcher-logo.svg").is_file()
-assert (root / "Assets.xcassets/AppIcon-Light.appiconset/ZLauncher-1024.png").is_file()
+icon_generator = root / "scripts/generate_zlauncher_icon.swift"
+assert icon_generator.is_file()
+icon_source = icon_generator.read_text(encoding="utf-8")
+assert "pixelsWide: 1024" in icon_source
+assert "pixelsHigh: 1024" in icon_source
+assert "representation(using: .png" in icon_source
 
 print("Z Launcher visual identity, theme, settings and landscape contracts passed")

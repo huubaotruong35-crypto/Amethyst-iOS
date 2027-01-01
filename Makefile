@@ -338,6 +338,8 @@ dep_lwjgl34: java
 assets:
 	echo '[Z Launcher v$(VERSION)] assets - start'
 	if [ '$(IOS)' = '0' ] && [ '$(DETECTPLAT)' = 'Darwin' ]; then \
+		swift "$(SOURCEDIR)/Natives/scripts/generate_zlauncher_icon.swift" "$(SOURCEDIR)/Natives/Assets.xcassets/AppIcon-Light.appiconset/ZLauncher-1024.png"; \
+		test -s "$(SOURCEDIR)/Natives/Assets.xcassets/AppIcon-Light.appiconset/ZLauncher-1024.png"; \
 		mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/Base.lproj; \
 		xcrun actool $(SOURCEDIR)/Natives/Assets.xcassets \
 			--compile $(SOURCEDIR)/Natives/resources \

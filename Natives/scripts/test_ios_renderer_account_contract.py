@@ -48,7 +48,7 @@ assert '- (void)enterFileManager {' in navigation
 assert 'selectedProfileGameDirectoryWithError:&error' in navigation
 assert "initWithRootDirectory:gameDirectory" in navigation
 assert "currentDirectory:gameDirectory" in navigation
-assert 'title:@"Files"' in menu
+assert 'title:localize(@"Files", nil)' in menu
 assert "performSelector:@selector(enterFileManager)" in menu
 assert 'UIDocumentPickerViewController' in file_manager
 assert 'initForOpeningContentTypes:@[UTTypeItem] asCopy:YES' in file_manager
