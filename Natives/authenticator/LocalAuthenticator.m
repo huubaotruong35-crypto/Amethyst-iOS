@@ -53,8 +53,11 @@ static BOOL ZLPathExistsIncludingSymlinks(NSString *path) {
     if ([oldUsername isEqualToString:newUsername]) return YES;
 
     NSString *accountsDirectory = ZLAccountsDirectoryPath();
-    if (accountsDirectory.length == 0) {
-        if (error) *error = ZLLocalAccountError(2, @"The account storage directory is unavailable.");
+    struct stat directoryInfo;
+    if (accountsDirectory.length == 0 ||
+        lstat(accountsDirectory.fileSystemRepresentation, &directoryInfo) != 0 ||
+        !S_ISDIR(directoryInfo.st_mode)) {
+        if (error) *error = ZLLocalAccountError(2, @"The account storage directory is unavailable or is not a real directory.");
         return NO;
     }
 
@@ -152,6 +155,13 @@ static BOOL ZLPathExistsIncludingSymlinks(NSString *path) {
                                                   attributes:nil
                                                        error:&directoryError]) {
         callback(directoryError ?: ZLLocalAccountError(3, @"The account storage directory could not be created."), NO);
+        return;
+    }
+
+    struct stat directoryInfo;
+    if (lstat(accountsDirectory.fileSystemRepresentation, &directoryInfo) != 0 ||
+        !S_ISDIR(directoryInfo.st_mode)) {
+        callback(ZLLocalAccountError(3, @"The account storage path must be a real directory, not a symbolic link."), NO);
         return;
     }
 
