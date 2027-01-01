@@ -8,6 +8,7 @@ resource_utils = (ROOT / "MinecraftResourceUtils.m").read_text(encoding="utf-8")
 resource_header = (ROOT / "MinecraftResourceUtils.h").read_text(encoding="utf-8")
 download_header = (ROOT / "MinecraftResourceDownloadTask.h").read_text(encoding="utf-8")
 download_task = (ROOT / "MinecraftResourceDownloadTask.m").read_text(encoding="utf-8")
+profiles = (ROOT / "LauncherProfilesViewController.m").read_text(encoding="utf-8")
 modpack_utils = (ROOT / "installer" / "modpack" / "ModpackUtils.m").read_text(encoding="utf-8")
 modpack_header = (ROOT / "installer" / "modpack" / "ModpackUtils.h").read_text(encoding="utf-8")
 modrinth = (ROOT / "installer" / "modpack" / "ModrinthAPI.m").read_text(encoding="utf-8")
@@ -16,6 +17,9 @@ home = (ROOT / "LauncherNewsViewController.m").read_text(encoding="utf-8")
 
 checks = {
     "download callback overload is declared in the task interface": "createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)(void))success" in download_header,
+    "Minecraft download task imports AFNetworking with a complete quoted header": '#import "AFNetworking.h"' in download_task.splitlines(),
+    "library and asset paths use symlink-aware canonical containment": "return [ZLauncherGameDataUtils isPath:path insideDirectory:directory];" in download_task,
+    "download error handling tolerates an unset completion callback": "if (self.handleError) self.handleError();" in download_task,
     "loader metadata exposes a game-directory-aware transformer": "tweakVersionJson:(NSMutableDictionary *)json gameDirectory:(NSString *)gameDirectory" in resource_header,
     "loader JVM library directory uses the requested installation": 'stringWithFormat:@"%@/libraries", gameDirectory ?: @""' in resource_utils,
     "normal version downloads pass their installation directory to metadata processing": "tweakVersionJson:self.metadata gameDirectory:gameDirectory" in download_task,
@@ -33,6 +37,7 @@ checks = {
     "Crash Detective labels results as possible causes, not certainty": "possible causes inferred from log text" in diagnostics,
     "home screen has a modern gradient Play-first hero": all(token in home for token in ("heroGradientLayer", "Your next world starts here.", "gamecontroller.fill")),
     "home screen groups core gameplay shortcuts into one compact row": all(token in home for token in ("worldTools", 'buttonWithTitle:@"Worlds"', 'buttonWithTitle:@"Files"', 'buttonWithTitle:@"Servers"')),
+    "new isolated installation accurately describes per-profile game data": "version metadata, libraries, and assets" in profiles and "Downloads are stored separately for this installation." in profiles,
 }
 failed = [name for name, passed in checks.items() if not passed]
 for name, passed in checks.items():

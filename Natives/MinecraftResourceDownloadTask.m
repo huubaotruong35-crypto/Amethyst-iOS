@@ -4,7 +4,7 @@
 #import "authenticator/BaseAuthenticator.h"
 #import "installer/modpack/ModpackAPI.h"
 #import "installer/modpack/ModrinthAPI.h"
-#import "AFNetworking.h
+#import "AFNetworking.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
 #import "MinecraftResourceDownloadTask.h"
@@ -14,12 +14,9 @@
 #import "utils.h"
 
 static BOOL ZLPathIsInsideDirectory(NSString *path, NSString *directory) {
-    if (path.length == 0 || directory.length == 0) return NO;
-    NSString *root = directory.stringByStandardizingPath;
-    NSString *target = path.stringByStandardizingPath;
-    if ([root isEqualToString:@"/"]) return NO;
-    NSString *prefix = [root stringByAppendingString:@"/"];
-    return [target hasPrefix:prefix];
+    // Use the shared canonical-path guard so existing symlinks in any parent
+    // component cannot redirect a library or asset write outside this profile.
+    return [ZLauncherGameDataUtils isPath:path insideDirectory:directory];
 }
 
 static NSDictionary<NSString *, NSString *> *ZLComputeFileDigests(NSString *path) {
@@ -703,7 +700,7 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
     [self.progress cancel];
     [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
     showDialog(localize(@"Error", nil), error);
-    self.handleError();
+    if (self.handleError) self.handleError();
 }
 
 - (void)cancelDownloads {

@@ -636,7 +636,7 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
 
 - (void)promptToCreateIsolatedProfile {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"New isolated installation"
-                                                                   message:@"This creates a fresh game-data folder for saves, mods, configs, resource packs and shaders. Game libraries remain shared to save storage."
+                                                                   message:@"This creates a fresh game-data folder for saves, mods, configs, resource packs, shaders, version metadata, libraries and assets. Downloads are stored separately for this installation."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.text = @"New Installation";
@@ -937,7 +937,7 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                            attributes:nil
                                                 error:&error];
 
-        // Copy mutable player data only. Version manifests, libraries, and assets stay shared.
+        // Copy mutable player data only. Version metadata, libraries, and assets are downloaded into this isolated profile when it is launched.
         for (NSString *item in items) {
             if (!success || error) break;
             NSString *sourcePath = [sourceDirectory stringByAppendingPathComponent:item];
