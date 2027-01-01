@@ -65,4 +65,28 @@ assert 'setenv("MG_DIR_PATH", mobileGluesDirectory.UTF8String, 1)' in java_launc
 assert "patch_mobileglues_ios_config.py" in makefile
 assert "does not add GPU features" in renderer_settings
 
-print("Renderer-linking and account-management contract checks passed")
+
+# Browsing, opening the launcher menu, and changing settings must not require
+# JIT. JIT is checked only after the player starts a game.
+assert 'getEntitlementValue(@"get-task-allow")' not in menu
+assert 'isJITEnabled(' not in menu
+assert 'exit(-1);' not in menu
+assert 'if (!isJITEnabled(false)) {' in java_launcher
+assert 'localize(@"jit.required.title", nil)' in java_launcher
+assert 'localize(@"jit.required.game_launch", nil)' in java_launcher
+
+# Keep the human-facing product identity separate from the legacy app ID,
+# while naming downloaded IPA/TIPA files after Z Launcher.
+info_plist = Path("Natives/Info.plist").read_text(encoding="utf-8")
+workflow = Path(".github/workflows/development.yml").read_text(encoding="utf-8")
+assert '<key>CFBundleDisplayName</key>\\n\\t<string>Z Launcher</string>' in info_plist
+assert '<key>CFBundleName</key>\\n\\t<string>ZLauncher</string>' in info_plist
+assert '<string>org.angelauramc.amethyst</string>' in info_plist
+assert '$(OUTPUTDIR)/ZLauncher-$(VERSION)-$(PLATFORM_NAME)$IPA_SUFFIX' in makefile
+assert 'ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)' in makefile
+assert 'ZLauncher-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa' in makefile
+assert "ZLauncher-slimmed-*-ios.ipa" in workflow
+assert "ZLauncher-slimmed-*-ios-trollstore.tipa" in workflow
+assert "org.angelauramc.amethyst.slimmed-*-ios.ipa" not in workflow
+
+print("Renderer, account, JIT and branding contract checks passed")

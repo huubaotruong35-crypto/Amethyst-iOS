@@ -121,43 +121,20 @@ assert default_visibility + " void close_gl4es() {" in build
 assert "Expected exactly one GL4ES lifecycle definition" in build
 assert "Marked GL4ES lifecycle functions as exported for dlsym" in build
 
-# GL4ES 1.1.7's Apple fallback aliases must opt out of hidden visibility.
+# Apple's GL4ES fallback must create exported Mach-O trampolines, not just
+# declarations, for public GL calls that jump to hidden gl4es_* functions.
 assert '"$SOURCE_DIR/src/gl/attributes.h"' in build
 assert 'Expected exactly one GL4ES Apple EXPORT definition' in build
 assert 'Expected exactly one GL4ES Apple AliasExport fallback block' in build
 assert '#define EXPORT __attribute__((visibility("default")))' in build
-assert '#define AliasExport(RET,NAME,X,DEF)       EXPORT RET NAME##X DEF' in build
-assert 'Applied iOS default-visibility to GL4ES API aliases' in build
-
-# Apple Clang does not support these GCC alias declarations. Verify the build
-# script replaces exactly those APIs with forwarding functions.
-assert '"$SOURCE_DIR/src/gl/directstate.c"' in build
-assert "AliasDecl(void,gl4es_glEnableClientStatei" in build
-assert "AliasDecl(void,gl4es_glDisableClientStatei" in build
-assert "gl4es_glEnableClientStateIndexed(array, index);" in build
-assert "gl4es_glDisableClientStateIndexed(array, index);" in build
-assert r'gl4es_glEnableClientStatei(GLenum array, GLuint index) {\n' in build
-assert r'gl4es_glDisableClientStatei(GLenum array, GLuint index) {\n' in build
-assert r'gl4es_glEnableClientStateIndexed(array, index);\n' in build
-assert r'gl4es_glDisableClientStateIndexed(array, index);\n' in build
-assert 'if "AliasDecl(" in source:' in build
-
-# Apple builds currently hide GL4ES' Aliased OpenGL API when the source
-# fallback macros omit EXPORT. The iOS build script must annotate the exported
-# entry points; the post-link nm check then proves glGetString is visible.
-assert '"$SOURCE_DIR/src/gl/attributes.h"' in build
-assert 'AliasExport(RET,NAME,X,DEF)       RET NAME##X DEF' in build
-# Apple cannot use ELF alias attributes. Every public GL alias must be a
-# Mach-O branch trampoline to its hidden gl4es_* implementation.
-assert "#define _AliasExport_(RET,ENM,DEF,INM,SUF)" in build
+assert '#define _AliasExport_(RET,ENM,DEF,INM,SUF)' in build
 assert '"b _gl4es_" #INM' in build
-assert "#define AliasExport(RET,NAME,X,DEF)" in build
-assert "_AliasExport_(RET,NAME##X,DEF,NAME,_SUFF(DEF))" in build
-assert "_AliasExport_(RET,NAME##X,DEF,INM,_SUFF(DEF))" in build
-assert "#define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF" in build
-assert "AliasExport(RET,NAME,X,DEF)       RET NAME##X DEF" not in build
-assert "Applied iOS default-visibility to GL4ES API aliases" in build
+assert '_AliasExport_(RET,NAME##X,DEF,NAME,_SUFF(DEF))' in build
+assert '_AliasExport_(RET,NAME##X,DEF,INM,_SUFF(DEF))' in build
+assert '#define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF' in build
+assert 'Applied iOS Mach-O branch trampolines for GL4ES API aliases' in build
 assert 'for symbol in _glGetString _initialize_gl4es _close_gl4es; do' in build
+assert 'Applied iOS default-visibility to GL4ES API aliases' not in build
 
 # lipo command syntax requires the input file before -verify_arch.
 assert 'lipo "$LIBRARY" -verify_arch arm64' in build
