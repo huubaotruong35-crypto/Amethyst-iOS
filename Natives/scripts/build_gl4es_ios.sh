@@ -115,26 +115,35 @@ cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
 
 cmake --build "$BUILD_DIR" --config Release --target GL --parallel "$JOBS"
 LIBRARY="$LIBRARY_DIR/libGL.dylib"
-test -s "$LIBRARY"
+
+echo "[GL4ES verify] Architecture: arm64"
 lipo "$LIBRARY" -verify_arch arm64
+
+echo "[GL4ES verify] Platform load-command metadata"
 vtool -show-build "$LIBRARY" > "$OUTPUT_DIR/build-info.txt"
-grep -qi "platform IOS" "$OUTPUT_DIR/build-info.txt"
+cat "$OUTPUT_DIR/build-info.txt"
+if ! grep -qi "platform IOS" "$OUTPUT_DIR/build-info.txt"; then
+    echo "[GL4ES verify] Expected iOS platform metadata; refusing to package a non-iOS binary." >&2
+    exit 1
+fi
+
+echo "[GL4ES verify] Exported OpenGL and lifecycle symbols"
 nm -gU "$LIBRARY" > "$OUTPUT_DIR/exported-symbols.txt"
-grep -Eq " _glGetString$" "$OUTPUT_DIR/exported-symbols.txt"
-grep -Eq " _initialize_gl4es$" "$OUTPUT_DIR/exported-symbols.txt"
-grep -Eq " _close_gl4es$" "$OUTPUT_DIR/exported-symbols.txt"
+for symbol in _glGetString _initialize_gl4es _close_gl4es; do
+    if ! grep -Eq " $symbol$" "$OUTPUT_DIR/exported-symbols.txt"; then
+        echo "[GL4ES verify] Required exported symbol is missing: $symbol" >&2
+        grep -E "glGetString|initialize_gl4es|close_gl4es" "$OUTPUT_DIR/exported-symbols.txt" || true
+        exit 1
+    fi
+done
+
+echo "[GL4ES verify] Install name and framework dependencies"
 install_name_tool -id "@rpath/libgl4es_117.dylib" "$LIBRARY"
 cp "$LIBRARY" "$OUTPUT_DIR/libgl4es_117.dylib"
 otool -L "$OUTPUT_DIR/libgl4es_117.dylib" > "$OUTPUT_DIR/dependencies.txt"
-grep -q "OpenGLES.framework/OpenGLES" "$OUTPUT_DIR/dependencies.txt"
-cat > "$OUTPUT_DIR/manifest.json" <<EOF
-{
-  "renderer": "GL4ES",
-  "version": "$GL4ES_VERSION",
-  "source_commit": "$GL4ES_COMMIT",
-  "platform": "iOS",
-  "architecture": "arm64",
-  "library": "libgl4es_117.dylib"
-}
-EOF
+cat "$OUTPUT_DIR/dependencies.txt"
+if ! grep -q "OpenGLES.framework/OpenGLES" "$OUTPUT_DIR/dependencies.txt"; then
+    echo "[GL4ES verify] The iOS OpenGLES framework dependency is missing." >&2
+    exit 1
+fi
 echo "Built GL4ES $GL4ES_VERSION for iOS arm64: $OUTPUT_DIR/libgl4es_117.dylib"

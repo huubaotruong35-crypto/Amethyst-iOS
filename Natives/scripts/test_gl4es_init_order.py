@@ -137,6 +137,13 @@ assert 'if "AliasDecl(" in source:' in build
 # lipo command syntax requires the input file before -verify_arch.
 assert 'lipo "$LIBRARY" -verify_arch arm64' in build
 assert 'lipo -verify_arch arm64 "$LIBRARY"' not in build
+for marker in (
+    "[GL4ES verify] Architecture: arm64",
+    "[GL4ES verify] Platform load-command metadata",
+    "[GL4ES verify] Exported OpenGL and lifecycle symbols",
+    "[GL4ES verify] Install name and framework dependencies",
+):
+    assert marker in build
 
 # Shell continuation must be one backslash only.
 cmake_lines = [line for line in build.splitlines() if line.startswith("cmake -S ")]
