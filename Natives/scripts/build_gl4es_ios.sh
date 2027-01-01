@@ -132,7 +132,6 @@ for required in (
     "_AliasExport_(RET,NAME##X,DEF,NAME,0)",
     "_AliasExport_(RET,NAME##X,DEF,INM,0)",
     "EXPORT RET APIENTRY_GL4ES ENM DEF;",
-    'new_aliases = r"""',
     "#define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF",
 ):
     if required not in source:
