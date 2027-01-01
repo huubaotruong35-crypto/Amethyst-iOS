@@ -20,19 +20,19 @@
     self.layoutDictionary[@"scaledAt"] = @(savedScale);
 }
 
-- (void)loadControlFile:(NSString *)name {
+- (BOOL)loadControlFile:(NSString *)name {
     if (![name isKindOfClass:NSString.class] || name.length == 0 ||
         ![name.lastPathComponent isEqualToString:name] ||
         [name containsString:@"/"] || [name containsString:@"\\"] ||
         ![[name.pathExtension lowercaseString] isEqualToString:@"json"]) {
         showDialog(localize(@"Error", nil), @"Choose a valid control layout JSON file.");
-        return;
+        return NO;
     }
 
     const char *homePath = getenv("AME_HOME");
     if (!homePath) {
         showDialog(localize(@"Error", nil), @"The launcher data directory is unavailable.");
-        return;
+        return NO;
     }
     NSString *controlDirectory = [[NSString stringWithUTF8String:homePath]
         stringByAppendingPathComponent:@"controlmap"];
@@ -45,15 +45,16 @@
         showDialog(localize(@"Error", nil),
                    [NSString stringWithFormat:@"Could not open %@: %@",
                     controlFilePath, [parseError localizedDescription] ?: @"Invalid JSON layout."]);
-        return;
+        return NO;
     }
 
     // Validate and migrate before discarding the currently working controls.
-    if (!convertLayoutIfNecessary(newLayout)) return;
+    if (!convertLayoutIfNecessary(newLayout)) return NO;
 
     [self removeAllButtons];
     self.layoutDictionary = newLayout;
     [self loadControlLayout:self.layoutDictionary];
+    return YES;
 }
 
 - (void)removeAllButtons {

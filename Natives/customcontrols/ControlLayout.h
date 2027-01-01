@@ -9,7 +9,7 @@
 @property(nonatomic) NSMutableDictionary *layoutDictionary;
 
 - (void)loadControlLayout:(NSMutableDictionary *)layoutDictionary;
-- (void)loadControlFile:(NSString *)path;
+- (BOOL)loadControlFile:(NSString *)path;
 - (void)removeAllButtons;
 - (void)hideViewFromCapture:(BOOL)hide;
 

@@ -93,8 +93,12 @@
     longpressGesture.minimumPressDuration = 0.5;
     [self.ctrlView addGestureRecognizer:longpressGesture];
     NSString *fileName = self.getDefaultCtrl();
-    self.currentFileName = [fileName stringByDeletingPathExtension];
-    [self loadControlFile:fileName];
+    self.currentFileName = @"default";
+    if ([self loadControlFile:fileName]) {
+        self.currentFileName = [fileName stringByDeletingPathExtension];
+    } else if (![fileName isEqualToString:@"default.json"]) {
+        [self loadControlFile:@"default.json"];
+    }
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -162,14 +166,15 @@
     sender.scale = 1.0;
 }
 
-- (void)loadControlFile:(NSString *)file {
-    [self.ctrlView loadControlFile:file];
+- (BOOL)loadControlFile:(NSString *)file {
+    if (![self.ctrlView loadControlFile:file]) return NO;
     for (ControlButton *button in self.ctrlView.subviews) {
         [button addGestureRecognizer:[[UITapGestureRecognizer alloc]
             initWithTarget:self action:@selector(showControlPopover:)]];
         [button addGestureRecognizer:[[UIPanGestureRecognizer alloc]
             initWithTarget:self action:@selector(onTouch:)]];
     }
+    return YES;
 }
 
 - (void)viewDidLayoutSubviews {
@@ -338,10 +343,11 @@
 
 - (void)actionMenuLoad {
     [self actionOpenFilePicker:^void(NSString* name) {
-        self.currentFileName = name;
-        name = [NSString stringWithFormat:@"%@.json", name];
-        [self loadControlFile:name];
-        self.setDefaultCtrl(name);
+        NSString *fileName = [NSString stringWithFormat:@"%@.json", name];
+        if ([self loadControlFile:fileName]) {
+            self.currentFileName = [fileName stringByDeletingPathExtension];
+            self.setDefaultCtrl(fileName);
+        }
     }];
 }
 
@@ -500,7 +506,7 @@
     }
 
     NSString *fileName = [name stringByAppendingPathExtension:@"json"];
-    [self.ctrlView loadControlFile:fileName];
+    if (![self loadControlFile:fileName]) return;
     self.currentFileName = name;
     self.setDefaultCtrl(fileName);
     [self.undoManager removeAllActions];
