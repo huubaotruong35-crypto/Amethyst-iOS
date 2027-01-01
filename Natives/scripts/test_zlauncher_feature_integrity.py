@@ -22,6 +22,10 @@ surface = (ROOT / "SurfaceViewController.m").read_text(encoding="utf-8")
 theme = (ROOT / "ZLauncherTheme.m").read_text(encoding="utf-8")
 navigation = (ROOT / "LauncherNavigationController.m").read_text(encoding="utf-8")
 controls = (ROOT / "CustomControlsViewController.m").read_text(encoding="utf-8")
+clipboard_header = (ROOT / "ios_uikit_bridge.h").read_text(encoding="utf-8")
+clipboard_bridge = (ROOT / "ios_uikit_bridge.m").read_text(encoding="utf-8")
+clipboard_callback = (ROOT.parent / "JavaApp/src/lwjgl/org/lwjgl/glfw/CallbackBridge.java").read_text(encoding="utf-8")
+clipboard_glfw = (ROOT.parent / "JavaApp/src/lwjgl/org/lwjgl/glfw/GLFW.java").read_text(encoding="utf-8")
 
 checks = {
     "download callback overload is declared in the task interface": "createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)(void))success" in download_header,
@@ -79,6 +83,25 @@ checks = {
         and "initForExportingURLs:" in controls
         and "initWithDocumentTypes:" not in controls
         and "initWithURL:" not in controls
+    ),
+    "JNI clipboard declaration matches the Java byte-array API": (
+        "jbyteArray copySrc" in clipboard_header
+        and "native String nativeClipboard(int action, byte[] copy)" in clipboard_callback
+    ),
+    "clipboard copy reads exactly the Java byte-array length and validates UTF-8": all(token in clipboard_bridge for token in (
+        "GetArrayLength(env, bytes)", "GetByteArrayRegion(env, bytes, 0, length",
+        "initWithData:data encoding:NSUTF8StringEncoding",
+    )),
+    "clipboard paste converts NSString UTF-16 through JNI NewString": all(token in clipboard_bridge for token in (
+        "getCharacters:(unichar *)characters.mutableBytes", "NewString(env, source, (jsize)length)",
+    )) and "NewStringUTF(env" not in clipboard_bridge,
+    "clipboard never treats a Java byte array as a null-terminated C string": (
+        "GetByteArrayElements(env, copySrc" not in clipboard_bridge
+        and "@(copySrcC)" not in clipboard_bridge
+    ),
+    "GLFW sends the exact remaining UTF-8 buffer to the native byte-array API": (
+        "new byte[string.remaining()]" in clipboard_glfw
+        and "nativeClipboard(CallbackBridge.CLIPBOARD_COPY, arr)" in clipboard_glfw
     ),
 }
 failed = [name for name, passed in checks.items() if not passed]

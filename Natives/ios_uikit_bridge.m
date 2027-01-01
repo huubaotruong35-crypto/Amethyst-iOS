@@ -8,6 +8,7 @@
 #import "SurfaceViewController.h"
 
 #include <objc/runtime.h>
+#include <limits.h>
 #include "ios_uikit_bridge.h"
 #include "utils.h"
 
@@ -84,24 +85,52 @@ dispatch_async(dispatch_get_main_queue(), ^{
 });
 }
 
+static NSString *ZLStringFromJavaUTF8Array(JNIEnv *env, jbyteArray bytes) {
+    if (bytes == NULL) return nil;
+
+    jsize length = (*env)->GetArrayLength(env, bytes);
+    if ((*env)->ExceptionCheck(env)) return nil;
+    if (length == 0) return @"";
+
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)length];
+    if (data == nil) return nil;
+    (*env)->GetByteArrayRegion(env, bytes, 0, length, (jbyte *)data.mutableBytes);
+    if ((*env)->ExceptionCheck(env)) return nil;
+
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+static jstring ZLJavaStringFromNSString(JNIEnv *env, NSString *value) {
+    NSString *safeValue = [value isKindOfClass:NSString.class] ? value : @"";
+    NSUInteger length = safeValue.length;
+    if (length > INT_MAX) {
+        NSLog(@"[Clipboard] Refusing to return text larger than the JNI string limit.");
+        return NULL;
+    }
+
+    NSMutableData *characters = [NSMutableData dataWithLength:length * sizeof(jchar)];
+    if (length > 0) {
+        [safeValue getCharacters:(unichar *)characters.mutableBytes
+                           range:NSMakeRange(0, length)];
+    }
+    static const jchar emptyCharacter = 0;
+    const jchar *source = length > 0 ? (const jchar *)characters.bytes : &emptyCharacter;
+    return (*env)->NewString(env, source, (jsize)length);
+}
+
 jstring UIKit_accessClipboard(JNIEnv* env, jint action, jbyteArray copySrc) {
     if (action == CLIPBOARD_PASTE) {
-        // paste request
-        if (UIPasteboard.generalPasteboard.hasStrings) {
-            return (*env)->NewStringUTF(env, [UIPasteboard.generalPasteboard.string UTF8String]);
-        } else {
-            return (*env)->NewStringUTF(env, "");
-        }
+        return ZLJavaStringFromNSString(env, UIPasteboard.generalPasteboard.string);
     } else if (action == CLIPBOARD_COPY) {
-        // copy request
-        const char* copySrcC = (*env)->GetByteArrayElements(env, copySrc, 0);
-        if (copySrcC) {
-            UIPasteboard.generalPasteboard.string = @(copySrcC);
-            (*env)->ReleaseByteArrayElements(env, copySrc, copySrcC, 0);
+        NSString *copyText = ZLStringFromJavaUTF8Array(env, copySrc);
+        if ((*env)->ExceptionCheck(env)) return NULL;
+        if (copyText == nil) {
+            NSLog(@"[Clipboard] Ignoring clipboard text that is not valid UTF-8.");
+            return NULL;
         }
+        UIPasteboard.generalPasteboard.string = copyText;
         return NULL;
     } else {
-        // unknown request
         NSLog(@"Warning: unknown clipboard action: %x", action);
         return NULL;
     }
