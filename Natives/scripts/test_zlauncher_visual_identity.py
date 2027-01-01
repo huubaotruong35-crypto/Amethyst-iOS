@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Regression contracts for the Z Launcher Material-inspired iOS visual system."""
+from pathlib import Path
+import json
+
+root = Path("Natives")
+theme_h = root / "ZLauncherTheme.h"
+theme_m = root / "ZLauncherTheme.m"
+menu = (root / "LauncherMenuViewController.m").read_text(encoding="utf-8")
+split = (root / "LauncherSplitViewController.m").read_text(encoding="utf-8")
+home = (root / "LauncherNewsViewController.m").read_text(encoding="utf-8")
+prefs = (root / "LauncherPreferencesViewController.m").read_text(encoding="utf-8")
+defaults = (root / "PLPreferences.m").read_text(encoding="utf-8")
+cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+
+# The launcher must own a reusable theme layer, not scatter one-off system colors.
+assert theme_h.is_file()
+assert theme_m.is_file()
+theme_header = theme_h.read_text(encoding="utf-8")
+theme_source = theme_m.read_text(encoding="utf-8")
+for symbol in (
+    "ZLThemePrimaryColor",
+    "ZLThemeBackgroundColor",
+    "ZLThemeSurfaceColor",
+    "ZLThemeSecondaryTextColor",
+    "ZLApplyThemeToViewController",
+    "ZLApplyThemeToWindow",
+    "ZLauncherThemeDidChangeNotification",
+):
+    assert symbol in theme_header or symbol in theme_source
+assert "ZLauncherTheme.m" in cmake
+
+# Main navigation is icon-led, rounded, and uses the app's own brand asset.
+assert 'imageNamed:@"AppLogo"' in menu
+assert "ZLauncherMenuCell" in menu
+assert "ZLThemePrimaryColor" in menu
+assert "ZLThemePrimaryContainerColor" in menu
+assert "rowHeight = 56.0" in menu or "rowHeight = 56" in menu
+
+# Landscape remains the intended layout, with a useful fixed sidebar.
+assert "UIInterfaceOrientationMaskLandscape" in split
+assert "maximumPrimaryColumnWidth = 264" in split or "maximumPrimaryColumnWidth = 260" in split
+assert "minimumPrimaryColumnWidth = 208" in split or "minimumPrimaryColumnWidth = 210" in split
+
+# The dashboard uses the Z palette, not the previous hard-coded violet.
+assert "ZLThemePrimaryColor()" in home
+assert "ZLThemeSurfaceColor()" in home
+assert "colorWithRed:0.38 green:0.28 blue:0.84" not in home
+
+# Theme, appearance and language are user-facing persistent settings.
+for key in ('@"theme"', '@"appearance"', '@"language"'):
+    assert key in prefs
+assert '@"theme": @"embermire"' in defaults
+assert '@"appearance": @"system"' in defaults
+assert '@"language": @"system"' in defaults
+
+# The header logo and primary app icon must resolve to actual Z-branded assets.
+logo_contents = json.loads((root / "Assets.xcassets/AppLogo.imageset/Contents.json").read_text())
+assert any(image.get("filename") == "z-launcher-logo.svg" for image in logo_contents["images"])
+icon_contents = json.loads((root / "Assets.xcassets/AppIcon-Light.appiconset/Contents.json").read_text())
+assert any(image.get("filename") == "ZLauncher-1024.png" for image in icon_contents["images"])
+assert (root / "Assets.xcassets/AppLogo.imageset/z-launcher-logo.svg").is_file()
+assert (root / "Assets.xcassets/AppIcon-Light.appiconset/ZLauncher-1024.png").is_file()
+
+print("Z Launcher visual identity, theme, settings and landscape contracts passed")

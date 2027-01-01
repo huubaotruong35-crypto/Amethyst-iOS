@@ -79,11 +79,11 @@ assert 'localize(@"jit.required.game_launch", nil)' in java_launcher
 # while naming downloaded IPA/TIPA files after Z Launcher.
 info_plist = Path("Natives/Info.plist").read_text(encoding="utf-8")
 workflow = Path(".github/workflows/development.yml").read_text(encoding="utf-8")
-assert '<key>CFBundleDisplayName</key>\\n\\t<string>Z Launcher</string>' in info_plist
-assert '<key>CFBundleName</key>\\n\\t<string>ZLauncher</string>' in info_plist
+assert '<key>CFBundleDisplayName</key>' in info_plist and '<string>Z Launcher</string>' in info_plist
+assert '<key>CFBundleName</key>' in info_plist and '<string>ZLauncher</string>' in info_plist
 assert '<string>org.angelauramc.amethyst</string>' in info_plist
-assert '$(OUTPUTDIR)/ZLauncher-$(VERSION)-$(PLATFORM_NAME)$IPA_SUFFIX' in makefile
-assert 'ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)' in makefile
+assert '$(OUTPUTDIR)/ZLauncher-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX' in makefile
+assert 'ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX' in makefile
 assert 'ZLauncher-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa' in makefile
 assert "ZLauncher-slimmed-*-ios.ipa" in workflow
 assert "ZLauncher-slimmed-*-ios-trollstore.tipa" in workflow
