@@ -104,7 +104,6 @@ else
 $(error PLATFORM is not valid.)
 endif
 
-AME_BUNDLE_DIR      ?= $(OUTPUTDIR)/AngelAuraAmethyst.app
 AME_JRE8_DIR        ?= $(SOURCEDIR)/depends/java-8-openjdk
 AME_JRE17_DIR       ?= $(SOURCEDIR)/depends/java-17-openjdk
 AME_JRE21_DIR       ?= $(SOURCEDIR)/depends/java-21-openjdk
@@ -152,7 +151,7 @@ METHOD_PACKAGE = \
 		zip --symlinks -r $(OUTPUTDIR)/ZLauncher-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX Payload; \
 	fi; \
 	if [ '$(SLIMMED)' = '1' ] || [ '$(SLIMMED_ONLY)' = '1' ]; then \
-		zip --symlinks -r $(OUTPUTDIR)/ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX Payload --exclude='Payload/AngelAuraAmethyst.app/java_runtimes/*'; \
+		zip --symlinks -r $(OUTPUTDIR)/ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX Payload --exclude='Payload/ZLauncher.app/java_runtimes/*'; \
 	fi
 
 # Function to download and unpack Java runtimes.
@@ -243,7 +242,7 @@ help:
 	echo '    make java                           Builds the Java app'
 	echo '    make jre                            Downloads/unpacks the iOS JREs'
 	echo '    make assets                         Compiles Assets.xcassets'
-	echo '    make payload                        Makes Payload/AngelAuraAmethyst.app'
+	echo '    make payload                        Makes Payload/ZLauncher.app'
 	echo '    make package                        Builds ipa of Z Launcher'
 	echo '    make deploy                         Copies files to local iDevice'
 	echo '    make dsym                           Generate debug symbol files'
@@ -373,25 +372,26 @@ payload: native dep_mg java jre assets dep_lwjgl34
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo || exit 1
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo17/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo17 || exit 1
 	$(call METHOD_DIRCHECK,$(OUTPUTDIR)/Payload)
-	cp -R $(WORKINGDIR)/AngelAuraAmethyst.app $(OUTPUTDIR)/Payload
+	# Keep the native executable name for CMake/JNI compatibility, but ship a Z-branded app bundle.
+	cp -R $(WORKINGDIR)/AngelAuraAmethyst.app $(OUTPUTDIR)/Payload/ZLauncher.app
 	if [ '$(SLIMMED_ONLY)' != '1' ]; then \
-		cp -R $(OUTPUTDIR)/java_runtimes $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app; \
+		cp -R $(OUTPUTDIR)/java_runtimes $(OUTPUTDIR)/Payload/ZLauncher.app; \
 	fi
 	# Sign the embedded MoltenVK framework binary before signing the containing app.
-	if [ -f "$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/Frameworks/MoltenVK.framework/MoltenVK" ]; then \
-		ldid -S "$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/Frameworks/MoltenVK.framework/MoltenVK" || exit 1; \
+	if [ -f "$(OUTPUTDIR)/Payload/ZLauncher.app/Frameworks/MoltenVK.framework/MoltenVK" ]; then \
+		ldid -S "$(OUTPUTDIR)/Payload/ZLauncher.app/Frameworks/MoltenVK.framework/MoltenVK" || exit 1; \
 	fi; \
-	ldid -S $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app; \
+	ldid -S $(OUTPUTDIR)/Payload/ZLauncher.app; \
 	if [ '$(TROLLSTORE_JIT_ENT)' == '1' ]; then \
-		ldid -S$(SOURCEDIR)/entitlements.trollstore.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst; \
+		ldid -S$(SOURCEDIR)/entitlements.trollstore.xml $(OUTPUTDIR)/Payload/ZLauncher.app/AngelAuraAmethyst; \
 	elif [ '$(PLATFORM)' == '6' ]; then \
-		ldid -S$(SOURCEDIR)/entitlements.codesign.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst; \
+		ldid -S$(SOURCEDIR)/entitlements.codesign.xml $(OUTPUTDIR)/Payload/ZLauncher.app/AngelAuraAmethyst; \
 	else \
-		ldid -S$(SOURCEDIR)/entitlements.sideload.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst; \
+		ldid -S$(SOURCEDIR)/entitlements.sideload.xml $(OUTPUTDIR)/Payload/ZLauncher.app/AngelAuraAmethyst; \
 	fi
 	chmod -R 755 $(OUTPUTDIR)/Payload
 	if [ '$(PLATFORM)' != '2' ]; then \
-		$(call METHOD_MACHO,$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
+		$(call METHOD_MACHO,$(OUTPUTDIR)/Payload/ZLauncher.app,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 		$(call METHOD_MACHO,$(OUTPUTDIR)/java_runtimes,$(call METHOD_CHANGE_PLAT,$(PLATFORM),$$file)); \
 	fi
 	echo '[Z Launcher v$(VERSION)] payload - end'
@@ -441,25 +441,25 @@ package: dsym
 # dependent on package prevents parallel signing from racing the regular IPA.
 package-trollstore: package
 	echo '[Z Launcher v$(VERSION)] package-trollstore - start'
-	ldid -S$(SOURCEDIR)/entitlements.trollstore.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst
+	ldid -S$(SOURCEDIR)/entitlements.trollstore.xml $(OUTPUTDIR)/Payload/ZLauncher.app/AngelAuraAmethyst
 	cd $(OUTPUTDIR); \
 	zip --symlinks -r ZLauncher-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa Payload; \
 	if [ '$(SLIMMED)' = '1' ] || [ '$(SLIMMED_ONLY)' = '1' ]; then \
-		zip --symlinks -r ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa Payload --exclude='Payload/AngelAuraAmethyst.app/java_runtimes/*'; \
+		zip --symlinks -r ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa Payload --exclude='Payload/ZLauncher.app/java_runtimes/*'; \
 	fi
 	echo '[Z Launcher v$(VERSION)] package-trollstore - end'
 	
 dsym: payload
 	echo '[Z Launcher v$(VERSION)] dsym - start'
-	dsymutil --arch arm64 $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst; \
+	dsymutil --arch arm64 $(OUTPUTDIR)/Payload/ZLauncher.app/AngelAuraAmethyst; \
 	rm -rf $(OUTPUTDIR)/AngelAuraAmethyst.dSYM; \
-	mv $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst.dSYM $(OUTPUTDIR)/AngelAuraAmethyst.dSYM
+	mv $(OUTPUTDIR)/Payload/ZLauncher.app/AngelAuraAmethyst.dSYM $(OUTPUTDIR)/AngelAuraAmethyst.dSYM
 	echo '[Z Launcher v$(VERSION)] dsym - end'
 	
 codesign:
 	echo '[Z Launcher v$(VERSION)] codesign - start'
-	cp '$(PROVISIONING)' $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/embedded.mobileprovision
-	$(call METHOD_MACHO,$(OUTPUTDIR)/Payload/AngelAuraAmethyst.app,$(call METHOD_CODESIGN,$(SIGNING_TEAMID),$$file))
+	cp '$(PROVISIONING)' $(OUTPUTDIR)/Payload/ZLauncher.app/embedded.mobileprovision
+	$(call METHOD_MACHO,$(OUTPUTDIR)/Payload/ZLauncher.app,$(call METHOD_CODESIGN,$(SIGNING_TEAMID),$$file))
 	$(call METHOD_MACHO,$(OUTPUTDIR)/java_runtimes,$(call METHOD_CODESIGN,$(SIGNING_TEAMID),$$file))
 	echo '[Z Launcher v$(VERSION)] codesign - end'
 

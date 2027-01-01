@@ -104,6 +104,7 @@ jobs:
           bash -n Natives/scripts/test_renderer_policy.sh
           Natives/scripts/test_renderer_policy.sh
           python3 Natives/scripts/test_zlauncher_ci_contract.py
+          python3 Natives/scripts/test_zlauncher_bundle_identity.py
           python3 Natives/scripts/test_gl4es_init_order.py
           python3 Natives/scripts/test_control_layout_safety.py
           python3 Natives/scripts/test_ios_renderer_account_contract.py
@@ -133,7 +134,21 @@ jobs:
           test -n "$(find artifacts -maxdepth 1 -name 'ZLauncher-slimmed-*-ios.ipa' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'ZLauncher-slimmed-*-ios-trollstore.tipa' -print -quit)"
           test -d artifacts/AngelAuraAmethyst.dSYM
-          for archive in artifacts/*.ipa artifacts/*.tipa; do unzip -t "$archive"; done
+          for archive in artifacts/*.ipa artifacts/*.tipa; do
+            unzip -t "$archive"
+            unzip -Z1 "$archive" | grep -qx 'Payload/ZLauncher.app/AngelAuraAmethyst'
+            unzip -Z1 "$archive" | grep -qx 'Payload/ZLauncher.app/Info.plist'
+            if unzip -Z1 "$archive" | grep -q '^Payload/AngelAuraAmethyst\\.app/'; then
+              echo "Legacy app bundle path found in $archive" >&2
+              exit 1
+            fi
+          done
+          FIRST_IPA="$(find artifacts -maxdepth 1 -name '*.ipa' -print -quit)"
+          unzip -p "$FIRST_IPA" Payload/ZLauncher.app/Info.plist > "$RUNNER_TEMP/ZLauncher-Info.plist"
+          plutil -lint "$RUNNER_TEMP/ZLauncher-Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$RUNNER_TEMP/ZLauncher-Info.plist")" = "Z Launcher"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$RUNNER_TEMP/ZLauncher-Info.plist")" = "AngelAuraAmethyst"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/ZLauncher-Info.plist")" = "org.angelauramc.amethyst"
 
       - name: Upload sideload IPA files (SideStore, AltStore, eSign)
         uses: actions/upload-artifact@v4
