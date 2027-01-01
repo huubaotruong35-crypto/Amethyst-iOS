@@ -42,17 +42,6 @@
     [self.tableView setSeparatorStyle:UITableViewCellSeparatorStyleSingleLine];
 }
 
-- (BOOL)hasPreviouslyAuthenticatedMicrosoftAccount {
-    for (NSDictionary *account in self.accountList) {
-        NSString *profile = account[@"xuid"];
-        if ([profile isKindOfClass:NSString.class] && profile.length > 0 &&
-            [MicrosoftAuthenticator tokenDataOfProfile:profile] != nil) {
-            return YES;
-        }
-    }
-    return NO;
-}
-
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
     return self.accountList.count + 1;
@@ -65,6 +54,8 @@
     if (cell == nil) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"cell"];
     }
+    cell.detailTextLabel.text = nil;
+    cell.accessoryType = UITableViewCellAccessoryNone;
 
     if (indexPath.row == self.accountList.count) {
         cell.imageView.image = [UIImage imageNamed:@"IconAdd"];
