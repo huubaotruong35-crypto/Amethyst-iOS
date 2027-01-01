@@ -130,9 +130,26 @@ def main() -> int:
          values_present == supported_versions),
         ("settings warn that a reported version cannot add GPU features",
          "does not add GPU features" in renderer_body),
+        ("driver default is described as MobileGlues' compiled 4.0 default",
+         "Driver default (MobileGlues 4.0)" in renderer_body),
         ("iOS MobileGlues bridge accepts only supported canonical values",
          "customGLVersionInt == 0 || customGLVersionInt == 32 || customGLVersionInt == 33" in mobileglues_patch
          and "customGLVersionInt >= 40 && customGLVersionInt <= 46" in mobileglues_patch),
+    ])
+
+    check("MobileGlues defaults match Zalith's upstream configuration", [
+        ("GLSL cache defaults to 32 MiB",
+         '"key": @"maxGlslCacheSize", @"title": @"Shader cache limit", @"type": @"slider",\n                    @"default": @32' in renderer_body),
+        ("Direct State Access is disabled by default",
+         '"key": @"enableExtDirectStateAccess", @"title": @"Direct State Access extension", @"type": @"switch",\n                    @"default": @NO' in renderer_body),
+        ("Timer-query extension is enabled by default",
+         '"key": @"enableExtTimerQuery", @"title": @"Timer-query extension", @"type": @"switch",\n                    @"default": @YES' in renderer_body),
+        ("native bridge preserves the upstream timer-query default when unset",
+         "global_settings.ext_timer_query = timerQuery < 0 ? true : timerQuery > 0;" in mobileglues_patch),
+        ("native bridge preserves the upstream disabled DSA default when unset",
+         "global_settings.ext_direct_state_access = directStateAccess > 0;" in mobileglues_patch),
+        ("native bridge uses the upstream 32 MiB cache default",
+         "if (cacheSizeMiB < 0) cacheSizeMiB = 32;" in mobileglues_patch),
     ])
 
     print("Z Launcher feature contract tests passed.")
