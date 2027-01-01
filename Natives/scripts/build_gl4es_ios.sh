@@ -106,15 +106,15 @@ new_aliases = """  #define _AliasExport_(RET,ENM,DEF,INM,SUF) \\
               \\"_\\" #ENM \\":\\\\n\\" \\
               \\"b _gl4es_\\" #INM \\"\\\\n\\")
   #define AliasExport(RET,NAME,X,DEF) \\
-      _AliasExport_(RET,NAME##X,DEF,NAME,_SUFF(DEF))
+      _AliasExport_(RET,NAME##X,DEF,NAME,0)
   #define AliasExport_A(RET,NAME,X,DEF,INM) \\
-      _AliasExport_(RET,NAME##X,DEF,INM,_SUFF(DEF))
+      _AliasExport_(RET,NAME##X,DEF,INM,0)
   #define AliasExport_D(RET,NAME,X,DEF) \\
-      _AliasExport_(RET,NAME##X,DEF,NAME,_SU2F(DEF))
+      _AliasExport_(RET,NAME##X,DEF,NAME,0)
   #define AliasExport_D_1(RET,NAME,X,DEF) \\
-      _AliasExport_(RET,NAME##X,DEF,NAME,_S2F1(DEF))
+      _AliasExport_(RET,NAME##X,DEF,NAME,0)
   #define AliasExport_M(RET,NAME,X,DEF,SUF) \\
-      _AliasExport_(RET,NAME##X,DEF,NAME,_STR(SUF))
+      _AliasExport_(RET,NAME##X,DEF,NAME,0)
   #define AliasExport_V(RET,NAME) \\
       _AliasExport_(RET,NAME,(void),NAME,\\"0\\")
   #define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF

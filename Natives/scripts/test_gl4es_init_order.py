@@ -129,8 +129,8 @@ assert 'Expected exactly one GL4ES Apple AliasExport fallback block' in build
 assert '#define EXPORT __attribute__((visibility("default")))' in build
 assert '#define _AliasExport_(RET,ENM,DEF,INM,SUF)' in build
 assert '"b _gl4es_" #INM' in build
-assert '_AliasExport_(RET,NAME##X,DEF,NAME,_SUFF(DEF))' in build
-assert '_AliasExport_(RET,NAME##X,DEF,INM,_SUFF(DEF))' in build
+assert '_AliasExport_(RET,NAME##X,DEF,NAME,0)' in build
+assert '_AliasExport_(RET,NAME##X,DEF,INM,0)' in build
 assert '#define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF' in build
 assert 'Applied iOS Mach-O branch trampolines for GL4ES API aliases' in build
 assert 'for symbol in _glGetString _initialize_gl4es _close_gl4es; do' in build
