@@ -165,8 +165,37 @@ int pojavInitOpenGL() {
         pthread_mutex_unlock(&g_gl4esInitMutex);
     }
 
-    return !br_init();
-    //return 0;
+    if (!br_init) {
+        NSDebugLog(@"EGLBridge: renderer bridge has no init function");
+        if (g_rendererLibraryHandle) {
+            dlclose(g_rendererLibraryHandle);
+            g_rendererLibraryHandle = NULL;
+        }
+        pthread_mutex_lock(&g_gl4esInitMutex);
+        g_gl4esInitialize = NULL;
+        g_gl4esClose = NULL;
+        g_isGL4ESRenderer = false;
+        pthread_mutex_unlock(&g_gl4esInitMutex);
+        return 1;
+    }
+
+    if (!br_init()) {
+        NSDebugLog(@"EGLBridge: renderer bridge initialization failed; cleaning up partial EGL state");
+        if (br_terminate) br_terminate();
+        if (g_rendererLibraryHandle) {
+            dlclose(g_rendererLibraryHandle);
+            g_rendererLibraryHandle = NULL;
+        }
+        pthread_mutex_lock(&g_gl4esInitMutex);
+        g_gl4esInitialize = NULL;
+        g_gl4esClose = NULL;
+        g_isGL4ESRenderer = false;
+        g_gl4esInitialized = false;
+        pthread_mutex_unlock(&g_gl4esInitMutex);
+        return 1;
+    }
+
+    return 0;
 }
 
 void pojavSetWindowHint(int hint, int value) {
