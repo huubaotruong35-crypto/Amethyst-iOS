@@ -38,11 +38,26 @@ The target experience is high visual and functional parity with Zalith Launcher 
 
 **JIT platform note:** an ordinary iOS app cannot grant itself JIT. Z Launcher can request JIT from a supported external helper and verify that JIT is active. Availability depends on signing, entitlement, iOS version, and helper setup.
 
+### Touch controls
+- [x] Restrict dynamic button-position expressions to bounded arithmetic and the supported numeric constant; reject arbitrary expression functions, selectors, unknown identifiers and non-finite results.
+- [x] Validate legacy layout root arrays, nested drawer button arrays and item limits before migration.
+- [x] Catch malformed drawer/sub-button construction and migration exceptions instead of crashing the control editor.
+- [x] Load and migrate a candidate layout before clearing the active controls; a failed import keeps the currently working layout.
+- [x] Return load success to the controller so a failed preset does not replace the saved default or current preset name.
+- [x] Recover invalid or missing saved control scale before applying size ratios.
+- [ ] Add a true Zalith/FCL layout converter for supported layers, text widgets, joysticks and event subsets. Do not treat Android v12 layout JSON as compatible with the legacy iOS schema.
+- [ ] Test imported legacy layouts, editor gestures, drawers, text, joystick and multi-touch behavior on device.
+
 ### Graphics renderers
 - [x] Show only iOS-selectable renderer engines: Automatic, GL4ES 1.1.7, ANGLE, and MobileGlues; keep the legacy Zink entry hidden until its iOS Vulkan path is validated on device.
-- [x] Disable GL4ES pre-context initialization and call `initialize_gl4es()` only after the EGL context becomes current.
+- [x] Add a version-aware Auto policy: legacy Minecraft selects GL4ES, supported graphics-stack mod metadata hints MobileGlues, and modern vanilla versions may select ANGLE. Unsupported renderer/version pairs are blocked before context creation.
+- [x] Add regression coverage for Auto policy boundaries and MobileGlues/ANGLE minimum version checks.
+- [x] Use one shared thread-local EGL current-context pointer across bridge translation units; the former per-file static TLS copies could make context checks observe the wrong pointer.
+- [x] Build GL4ES without its pre-context constructor, initialize it after the EGL context is current, and close its state before EGL teardown so later sessions can initialize cleanly.
+- [x] Patch the two GL4ES 1.1.7 GCC alias declarations into Apple-Clang-compatible forwarding wrappers during the pinned iOS source build; verify both exported compatibility symbols.
 - [x] Change the saved renderer setting from the home screen.
-- [ ] Build and test each renderer on supported devices, then document compatibility and recommended defaults.
+- [ ] Complete a green arm64 build with the GL4ES Darwin wrappers and verify the IPA contains the correct dylib and framework dependencies.
+- [ ] Exercise GL4ES, ANGLE and MobileGlues separately on a supported iPhone/iPad and document per-version/mod compatibility.
 - [ ] Add a safe app-update path for newer native renderer builds.
 
 **iOS limitation:** renderer engines are native code bundled and signed with the app. The launcher cannot safely download arbitrary renderer dylibs and load them as Android-style runtime plugins. New native renderer versions require a new signed Z Launcher build.
@@ -167,11 +182,11 @@ Three iOS-native parity improvements are now implemented at source level: safe i
 
 ## Build and validation requirements
 
-The development workflow uses the standard GitHub-hosted Intel macOS runner `macos-15-intel`, recursive submodule checkout, and JDK 8. The runner image supplies Xcode and CMake. GNU Make is installed through Homebrew; `ldid` is downloaded from the official Procursus release `v2.1.5-procursus8` for macOS x86_64 and verified against its published SHA-256 before use. The workflow no longer asks Homebrew to upgrade CMake or build/link OpenSSL as an `ldid` dependency.
+The development workflow uses the standard GitHub-hosted Intel macOS runner `macos-15-intel` and JDK 8. It shallow-checks the repository and explicitly initializes only the iOS build's required submodules. MobileGlues is initialized with its required xxhash, glslang, SPIRV-Cross and ska dependencies; optional Perfetto is skipped because the pinned MobileGlues CMake configuration sets profiling off. The runner image supplies Xcode and CMake. GNU Make is installed through Homebrew; `ldid` is downloaded from the official Procursus release `v2.1.5-procursus8` for macOS x86_64 and verified against its published SHA-256 before use. The workflow no longer asks Homebrew to upgrade CMake or build/link OpenSSL as an `ldid` dependency.
 
 The build produces separate artifact groups: ordinary `.ipa` files for re-signing with SideStore/AltStore/eSign; TrollStore-only `.tipa` files; and debug symbols/runtime bundle. The regular IPA is created before the TrollStore-specific ldid pass mutates the staging payload, so the two outputs are not mixed.
 
-Run #162 failed before compilation because Homebrew attempted to link `openssl@3` over a pre-existing `openssl@1.1` symlink. The pinned prebuilt ldid path is intended to remove that dependency conflict. A queued or started workflow still does not prove that the code compiled or that the artifacts were produced.
+The latest full iOS arm64 attempt (#275) passed checkout, toolchain verification and all three source-level regression scripts, then failed compiling the pinned GL4ES source because Apple Clang does not support two GCC function-alias declarations. The current source-build script replaces those two declarations with forwarding wrappers while preserving the public symbol names. This fix has not yet passed a new iOS build. A queued or started workflow still does not prove that the code compiled or that the artifacts were produced.
 
 - [x] Route development builds to the supported GitHub-hosted macOS Intel runner instead of the custom `J316sAP` label.
 - [x] Pin and checksum-verify the macOS Intel ldid binary.
