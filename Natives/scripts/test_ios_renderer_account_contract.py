@@ -30,6 +30,8 @@ assert "profileId" in local_auth
 
 # A failed file move or a conflicting destination must not be silently ignored.
 assert "fileExistsAtPath:newPath" in auth
+assert "attributesOfItemAtPath:oldPath" in auth
+assert "NSFileTypeSymbolicLink" in auth
 assert "if (![NSFileManager.defaultManager moveItemAtPath:oldPath toPath:newPath error:&error])" in auth
 assert "return NO;" in auth
 

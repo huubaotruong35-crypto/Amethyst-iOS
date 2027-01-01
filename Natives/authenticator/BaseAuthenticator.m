@@ -80,11 +80,16 @@ static BaseAuthenticator *current = nil;
             return NO;
         }
         oldPath = [accountsDirectory stringByAppendingPathComponent:[oldUsername stringByAppendingString:@".json"]];
+        if ([NSFileManager.defaultManager fileExistsAtPath:newPath]) {
+            showDialog(@"Error while saving file", @"Another account already uses the new filename.");
+            return NO;
+        }
+        NSDictionary *oldAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:oldPath error:nil];
+        if ([oldAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+            showDialog(@"Error while saving file", @"The previous account file is a symbolic link and was left untouched.");
+            return NO;
+        }
         if ([NSFileManager.defaultManager fileExistsAtPath:oldPath]) {
-            if ([NSFileManager.defaultManager fileExistsAtPath:newPath]) {
-                showDialog(@"Error while saving file", @"Another account already uses the new filename.");
-                return NO;
-            }
             if (![NSFileManager.defaultManager moveItemAtPath:oldPath toPath:newPath error:&error]) {
                 showDialog(@"Error while saving file", error.localizedDescription ?: @"Could not rename the previous account file.");
                 return NO;

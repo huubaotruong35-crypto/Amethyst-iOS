@@ -199,6 +199,10 @@
     if (![self isEditableLocalAccount:account]) return;
 
     NSString *oldUsername = account[@"username"];
+    if (![LocalAuthenticator isValidOfflineUsername:oldUsername]) {
+        showDialog(@"Cannot edit profile", @"The saved profile name is invalid.");
+        return;
+    }
     newUsername = [newUsername stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (![LocalAuthenticator isValidOfflineUsername:newUsername]) {
         showDialog(@"Invalid profile name", @"Use 3-16 characters: A-Z, a-z, 0-9, or underscore only.");
