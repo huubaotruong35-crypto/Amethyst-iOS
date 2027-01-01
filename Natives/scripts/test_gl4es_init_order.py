@@ -68,4 +68,12 @@ assert "-DNO_INIT_CONSTRUCTOR" in build
 assert "-DGL4ES_COMPILE_FOR_USE_IN_SHARED_LIB" in build
 assert 'grep -Eq " _initialize_gl4es$"' in build
 assert 'grep -Eq " _close_gl4es$"' in build
+
+assert "Darwin does not support GCC alias attributes" in build
+assert "AliasDecl(void,gl4es_glEnableClientStatei" in build
+assert "AliasDecl(void,gl4es_glDisableClientStatei" in build
+assert "void APIENTRY_GL4ES gl4es_glEnableClientStatei(GLenum array, GLuint index)" in build
+assert "void APIENTRY_GL4ES gl4es_glDisableClientStatei(GLenum array, GLuint index)" in build
+assert "gl4es_glEnableClientStateIndexed(array, index);" in build
+assert "gl4es_glDisableClientStateIndexed(array, index);" in build
 print("GL4ES context initialization order checks passed")
