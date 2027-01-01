@@ -8,6 +8,7 @@ runtime = (root / "LauncherPrefManageJREViewController.m").read_text(encoding="u
 curse_api = (root / "installer/modpack/CurseForgeAPI.m").read_text(encoding="utf-8")
 curse_header = (root / "installer/modpack/CurseForgeAPI.h").read_text(encoding="utf-8")
 library = (root / "LauncherContentLibraryViewController.m").read_text(encoding="utf-8")
+readme = (root.parent / "README.md").read_text(encoding="utf-8")
 modrinth_api = (root / "installer/modpack/ModrinthAPI.m").read_text(encoding="utf-8")
 modrinth_header = (root / "installer/modpack/ModrinthAPI.h").read_text(encoding="utf-8")
 detail_ui = (root / "LauncherModrinthProjectViewController.m").read_text(encoding="utf-8")
@@ -17,6 +18,7 @@ cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
 download_manager = (root / "ZLauncherBackgroundDownloadManager.m").read_text(encoding="utf-8")
 download_manager_header = (root / "ZLauncherBackgroundDownloadManager.h").read_text(encoding="utf-8")
 workflow = (root.parent / ".github/workflows/development.yml").read_text(encoding="utf-8")
+forge_installer = (root / "installer/ForgeInstallViewController.m").read_text(encoding="utf-8")
 
 # Java picker: stable default entry, numerically sorted installed runtimes,
 # and imported runtimes are registered so Java 25 is selectable after install.
@@ -137,6 +139,26 @@ assert "fileExistsAtPath:libraryPath" in preferences
 assert 'if ([rendererKey isEqualToString:@ RENDERER_NAME_VK_ZINK]) return NO;' in preferences
 assert '"-framework Security"' in cmake
 assert "python3 Natives/scripts/test_zlauncher_catalog_runtime_contract.py" in workflow
+
 assert "cancel-in-progress: false" in workflow
+
+# Catalog provider state is captured on the main thread before worker dispatch.
+search_method = library.split("- (void)loadSearchResultsWithPreviousPage:(BOOL)previousPage {", 1)[1].split("\\n- (", 1)[0]
+assert search_method.count("self.showingCurseForge") == 1
+assert "BOOL useCurseForge = self.showingCurseForge;" in search_method
+assert "ModpackAPI *activeAPI = useCurseForge ?" in search_method
+assert "activeAPI.reachedLastPage" in search_method
+assert "if (useCurseForge)" in search_method
+
+# User-facing docs must match the actual iOS capabilities and known limitations.
+assert "CurseForge Minecraft-mod catalog" in readme
+assert "stored in iOS Keychain" in readme
+assert "Fabric/Quilt installer and Forge/NeoForge installer" in readme
+assert "renderer-backed FPS number/chart" in readme
+assert "SDL3/Vulkan" in readme and "FPS --" in readme
+assert "Full Forge and NeoForge installation automation." not in readme
+assert "CurseForge API integration." not in readme
+assert '@[@"Forge", @"NeoForge"]' in forge_installer
+assert "enterModInstallerWithPath:outPath" in forge_installer
 
 print("All Z Launcher catalog, Java runtime and renderer identity contracts passed.")

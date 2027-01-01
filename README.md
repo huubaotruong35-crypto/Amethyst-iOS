@@ -18,8 +18,10 @@ Z Launcher is an independent, iOS-first Minecraft: Java Edition launcher. It com
 | **Java & JIT** | Java 8, 17, 21 and 25 runtime management; JIT readiness/status guidance. JIT still depends on the device, signing method and a compatible helper. |
 | **Graphics** | GL4ES, MetalANGLE and MobileGlues configuration, per-version overrides and a compatibility-based Auto policy. |
 | **SDL3 / Vulkan** | Dedicated iOS SDL3 + LWJGL 3.4.3 + MoltenVK build path for newer Minecraft versions. Treat this path as experimental until its IPA passes CI and is tested on a real device. |
-| **Mod library** | Modrinth discovery for supported mods, resource packs, shaders and modpacks, with version filters and staged installation. |
+| **Mod library** | Modrinth discovery for mods, modpacks, resource packs and shaders, plus a CurseForge Minecraft-mod catalog with version/loader filters and staged, dependency-aware installation. CurseForge requires the user's own API key, stored in iOS Keychain. |
 | **Modpack imports** | Modrinth `.mrpack` imports and guarded raw ZIP imports for supported game folders. Unsupported formats are rejected rather than reported as installed. |
+| **Mod loaders** | Fabric/Quilt installer and Forge/NeoForge installer download + launcher handoff. Specific game/loader combinations still need compatibility testing. |
+| **In-game HUD** | Top-center renderer-backed FPS number/chart, optional app resident-memory readout and opacity control. Unsupported presentation paths show `FPS --` rather than fabricated numbers. |
 | **Worlds & files** | World browsing, backup, restore, duplicate, rename and export, plus a file manager and text editor. |
 | **Multiplayer** | Server bookmarks, import/export, connection checks and MOTD display. |
 | **Touch controls** | Native layout editor, import/export, undo and safety checks for the inherited control-layout format. |
@@ -44,13 +46,14 @@ Android GPU drivers and `.so` files are not iOS renderer plug-ins. Z Launcher do
 
 ## Known gaps
 
-These areas are not represented as finished features:
+The following areas remain incomplete or need broader device testing:
 
-- Full Forge and NeoForge installation automation.
-- CurseForge API integration. It needs a supported credential flow; API keys must never be committed or embedded in the app.
-- Separate `.minecraft` game directories for every Minecraft version inside one installation. Current isolation is profile/installation-level.
-- A complete in-game FPS/frame-time monitoring dashboard.
-- Verified gameplay coverage across every renderer, loader, modpack and iPhone model.
+- Separate `.minecraft` game directories for each Minecraft version inside one installation. Profiles can have separate game-data folders, but Z does not automatically create a distinct folder for every version.
+- Full frame-time and GPU telemetry across all renderers. The current HUD reports successful renderer frame submissions for supported paths; SDL3/Vulkan has no safe generic capture hook and therefore displays `FPS --`.
+- A published, repeatable compatibility matrix covering every Minecraft release, loader, modpack, renderer and iPhone/iPad model.
+- Some Forge/NeoForge and mod combinations may still need manual troubleshooting even though their installer flows are present.
+
+CurseForge browsing is already integrated for Minecraft mods. The user supplies an approved API key in the catalog; Z stores it in iOS Keychain and does not bundle a shared key in the app. Modrinth remains the provider for modpacks, resource packs and shaders.
 
 When an import or compatibility path is unsupported, the launcher should say so rather than silently produce a broken profile.
 

@@ -1164,15 +1164,17 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
 - (void)loadSearchResultsWithPreviousPage:(BOOL)previousPage {
     if (self.showingInstalledContent || self.showingFavorites) return;
+    // Capture provider state on the main thread. The delayed worker and its
+    // completion must use the same provider even if the user switches tabs.
+    BOOL useCurseForge = self.showingCurseForge;
+    ModpackAPI *activeAPI = useCurseForge ? (ModpackAPI *)self.curseforge : (ModpackAPI *)self.modrinth;
     NSString *query = self.searchController.searchBar.text ?: @"";
     NSUInteger generation = self.searchGeneration;
 
     if (!previousPage) {
         self.searchGeneration += 1;
         generation = self.searchGeneration;
-    } else if (self.isLoading ||
-               (self.showingCurseForge ? self.curseforge.reachedLastPage : self.modrinth.reachedLastPage) ||
-               self.results.count == 0) {
+    } else if (self.isLoading || activeAPI.reachedLastPage || self.results.count == 0) {
         return;
     }
 
@@ -1189,7 +1191,6 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self updateEmptyState];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        ModpackAPI *activeAPI = self.showingCurseForge ? (ModpackAPI *)self.curseforge : (ModpackAPI *)self.modrinth;
         NSMutableArray *loaded = [activeAPI searchModWithFilters:filters previousPageResult:previousResults];
         NSError *requestError = activeAPI.lastError;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1197,7 +1198,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
             self.isLoading = NO;
             if (loaded != nil) {
-                if (self.showingCurseForge) {
+                if (useCurseForge) {
                     for (id candidate in loaded) {
                         if ([candidate isKindOfClass:NSMutableDictionary.class]) {
                             ((NSMutableDictionary *)candidate)[@"zlauncher.searchFilters"] = [filters copy];
@@ -1208,7 +1209,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
                 [self.tableView reloadData];
             } else {
                 [self updateEmptyState];
-                [self showError:requestError.localizedDescription ?: (self.showingCurseForge
+                [self showError:requestError.localizedDescription ?: (useCurseForge
                     ? @"CurseForge could not return search results."
                     : @"Modrinth could not return search results.")];
             }
