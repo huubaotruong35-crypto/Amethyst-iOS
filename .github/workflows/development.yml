@@ -12,8 +12,8 @@ on:
 
 concurrency:
   group: z-launcher-ios-development-${{ github.event.pull_request.head.ref || github.ref_name }}
-  # Only the newest source revision matters; cancel stale builds so queued commits do not wait behind old submodule checkouts.
-  cancel-in-progress: true
+  # Keep an active source validation running; the consolidated build must not be canceled by a later push.
+  cancel-in-progress: false
 
 permissions:
   contents: read

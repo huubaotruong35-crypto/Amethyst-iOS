@@ -11,6 +11,7 @@
 #import "PLProfiles.h"
 #import "utils.h"
 #import "ZLauncherTheme.h"
+#include <stdlib.h>
 
 @interface LauncherNewsViewController ()
 @property(nonatomic, strong) UIScrollView *dashboardScrollView;
@@ -18,6 +19,7 @@
 @property(nonatomic, strong) UILabel *installationVersionLabel;
 @property(nonatomic, strong) UILabel *accountStatusLabel;
 @property(nonatomic, strong) UILabel *jitStatusLabel;
+@property(nonatomic, strong) UILabel *javaRuntimeStatusLabel;
 @property(nonatomic, strong) UILabel *rendererStatusLabel;
 @property(nonatomic, strong) CAGradientLayer *heroGradientLayer;
 @end
@@ -384,10 +386,14 @@
                                           size:14.0
                                         weight:UIFontWeightRegular
                                          color:UIColor.secondaryLabelColor];
-    UILabel *javaDescription = [self labelWithText:@"Install and manage Java 8, 17, 21 and 25 runtimes for different Minecraft versions."
+    UILabel *javaDescription = [self labelWithText:@"The launcher can select a compatible Java runtime for the Minecraft version in this profile."
                                                 size:14.0
                                               weight:UIFontWeightRegular
                                                color:UIColor.secondaryLabelColor];
+    self.javaRuntimeStatusLabel = [self labelWithText:@"Checking installed Java runtimes…"
+                                                  size:13.0
+                                                weight:UIFontWeightMedium
+                                                 color:UIColor.secondaryLabelColor];
     UIButton *javaButton = [self buttonWithTitle:@"Manage Java runtimes"
                                           symbol:@"arrow.down.circle"
                                          primary:NO
@@ -397,7 +403,7 @@
                                         primary:YES
                                          action:@selector(enableJIT:)];
     UIStackView *runtimeStack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        runtimeHeader, javaDescription, self.jitStatusLabel, javaButton, jitButton
+        runtimeHeader, javaDescription, self.javaRuntimeStatusLabel, self.jitStatusLabel, javaButton, jitButton
     ]];
     runtimeStack.axis = UILayoutConstraintAxisVertical;
     runtimeStack.spacing = 11.0;
@@ -458,6 +464,42 @@
     self.accountStatusLabel.text = username.length > 0
         ? [NSString stringWithFormat:@"Signed in as %@", username]
         : @"No account selected yet";
+
+    id javaHomesValue = getPrefObject(@"java.java_homes");
+    NSDictionary *javaHomes = [javaHomesValue isKindOfClass:NSDictionary.class] ? javaHomesValue : @{};
+    NSMutableArray<NSNumber *> *availableJavaMajors = [NSMutableArray new];
+    const char *homePath = getenv("AME_HOME");
+    for (id rawKey in javaHomes) {
+        if (![rawKey isKindOfClass:NSString.class]) continue;
+        NSString *majorKey = (NSString *)rawKey;
+        NSCharacterSet *nonDigits = NSCharacterSet.decimalDigitCharacterSet.invertedSet;
+        if (majorKey.length == 0 || [majorKey rangeOfCharacterFromSet:nonDigits].location != NSNotFound || majorKey.integerValue <= 0) continue;
+        NSString *runtimeName = [javaHomes[majorKey] isKindOfClass:NSString.class] ? javaHomes[majorKey] : @"";
+        NSString *runtimePath = nil;
+        if ([runtimeName isEqualToString:@"internal"]) {
+            runtimePath = [[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"java_runtimes"]
+                stringByAppendingPathComponent:[NSString stringWithFormat:@"java-%@-openjdk", majorKey]];
+        } else if (runtimeName.length > 0 && homePath != NULL) {
+            runtimePath = [[[NSString stringWithUTF8String:homePath] stringByAppendingPathComponent:@"java_runtimes"]
+                stringByAppendingPathComponent:runtimeName];
+        }
+        BOOL isDirectory = NO;
+        if (runtimePath.length > 0 && [NSFileManager.defaultManager fileExistsAtPath:runtimePath isDirectory:&isDirectory] && isDirectory) {
+            [availableJavaMajors addObject:@(majorKey.integerValue)];
+        }
+    }
+    [availableJavaMajors sortUsingComparator:^NSComparisonResult(NSNumber *left, NSNumber *right) {
+        return [right compare:left];
+    }];
+    if (availableJavaMajors.count > 0) {
+        NSMutableArray<NSString *> *javaLabels = [NSMutableArray new];
+        for (NSNumber *major in availableJavaMajors) {
+            [javaLabels addObject:[NSString stringWithFormat:@"Java %@", major]];
+        }
+        self.javaRuntimeStatusLabel.text = [NSString stringWithFormat:@"Installed: %@", [javaLabels componentsJoinedByString:@" · "]];
+    } else {
+        self.javaRuntimeStatusLabel.text = @"No Java runtime detected. Open Runtime Manager to install or import one.";
+    }
 
     self.jitStatusLabel.text = isJITEnabled(false)
         ? @"JIT is enabled for this session. Minecraft can use the JIT runtime."

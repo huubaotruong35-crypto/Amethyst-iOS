@@ -61,9 +61,11 @@
     // Always show the default choice explicitly, then add every installed runtime.
     // Never overwrite allKeys[0]: NSDictionary key order is not a contract.
     NSMutableArray<NSString *> *javaList = [NSMutableArray arrayWithObject:@"(default)"];
-    NSArray<NSString *> *installedJavaKeys = [getPrefObject(@"java.java_homes") allKeys] ?: @[];
+    id javaHomesValue = getPrefObject(@"java.java_homes");
+    NSArray<NSString *> *installedJavaKeys = [javaHomesValue isKindOfClass:NSDictionary.class]
+        ? [javaHomesValue allKeys] : @[];
     NSArray<NSString *> *sortedJavaKeys = [installedJavaKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *left, NSString *right) {
-        return [@(left.integerValue) compare:@(right.integerValue)];
+        return [@(right.integerValue) compare:@(left.integerValue)];
     }];
     for (NSString *versionKey in sortedJavaKeys) {
         if (![versionKey isKindOfClass:NSString.class] ||

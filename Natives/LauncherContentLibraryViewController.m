@@ -15,6 +15,9 @@
 #import "installer/modpack/ModrinthAPI.h"
 #import "installer/modpack/CurseForgeAPI.h"
 
+static NSString * const ZLModInstallPlanDefaultsKey = @"zlauncher.pending-mod-install";
+static NSString * const ZLLegacyModrinthInstallPlanDefaultsKey = @"zlauncher.pending-modrinth-install";
+
 static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) {
     if (path.length == 0 || root.length == 0) return YES;
     NSString *rootPath = root.stringByStandardizingPath;
@@ -68,6 +71,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 @property(nonatomic, copy) NSString *pendingInstallDirectory;
 @property(nonatomic) NSUInteger pendingInstallPlanIndex;
 @property(nonatomic) BOOL installingDependencyPlan;
+@property(nonatomic) BOOL isResolvingDependencyPlan;
 - (NSMutableArray<NSMutableDictionary *> *)loadFavoriteProjects;
 - (void)saveFavoriteProjects;
 - (void)updateCatalogHeaderForCurrentMode;
@@ -83,6 +87,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (BOOL)persistPendingInstallPlan;
 - (void)clearPendingInstallPlan;
 - (void)restorePendingInstallPlanIfNeeded;
+- (BOOL)appendCurseForgeFileToInstallPlan:(NSDictionary *)file modID:(NSNumber *)modID preferredFileID:(NSNumber *)preferredFileID title:(NSString *)title gameVersion:(NSString *)gameVersion loader:(NSString *)loader resolver:(CurseForgeAPI *)resolver targetDirectory:(NSString *)targetDirectory visited:(NSMutableSet<NSString *> *)visited plan:(NSMutableArray<NSDictionary *> *)plan errorMessage:(NSString **)errorMessage;
 - (BOOL)persistPendingSingleDownloadState:(NSDictionary *)state;
 - (void)clearPendingSingleDownloadState;
 - (void)restorePendingSingleDownloadIfNeeded;
@@ -227,6 +232,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self updateFilterButtonTitles];
     [self updateSortButtonTitle];
     self.tableView.tableHeaderView = header;
+    [self updateCatalogHeaderForCurrentMode];
 
     [self updateEmptyState];
     [self loadSearchResultsWithPreviousPage:NO];
@@ -261,6 +267,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.showingInstalledContent = NO;
     self.favoritesButtonItem.enabled = !self.showingCurseForge;
     self.favoritesButtonItem.tintColor = nil;
+    [self updateCatalogHeaderForCurrentMode];
     self.searchGeneration += 1;
     [self.results removeAllObjects];
 
@@ -291,6 +298,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             self.providerSelector.selectedSegmentIndex = 0;
             self.showingCurseForge = NO;
             self.favoritesButtonItem.enabled = YES;
+            [self updateCatalogHeaderForCurrentMode];
             self.searchController.searchBar.placeholder = @"Search mods on Modrinth";
             [self loadSearchResultsWithPreviousPage:NO];
         }
@@ -301,6 +309,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             self.providerSelector.selectedSegmentIndex = 0;
             self.showingCurseForge = NO;
             self.favoritesButtonItem.enabled = YES;
+            [self updateCatalogHeaderForCurrentMode];
             self.searchController.searchBar.placeholder = @"Search mods on Modrinth";
             [self loadSearchResultsWithPreviousPage:NO];
         }]];
@@ -548,6 +557,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.gameVersionFilterButton.hidden = compact;
     self.loaderFilterButton.hidden = compact;
     self.sortButton.hidden = compact;
+    for (NSInteger index = 1; index < self.typeSelector.numberOfSegments; index++) {
+        [self.typeSelector setEnabled:!self.showingCurseForge forSegmentAtIndex:index];
+    }
 
     CGRect frame = self.catalogHeader.frame;
     frame.size.height = compact ? 4.0 : 184.0;
@@ -875,6 +887,13 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
             self.isLoading = NO;
             if (loaded != nil) {
+                if (self.showingCurseForge) {
+                    for (id candidate in loaded) {
+                        if ([candidate isKindOfClass:NSMutableDictionary.class]) {
+                            ((NSMutableDictionary *)candidate)[@"zlauncher.searchFilters"] = [filters copy];
+                        }
+                    }
+                }
                 self.results = loaded;
                 [self.tableView reloadData];
             } else {
@@ -1008,7 +1027,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         quickButton.tag = indexPath.row;
         [quickButton setImage:[UIImage systemImageNamed:@"arrow.down.circle.fill"] forState:UIControlStateNormal];
         quickButton.tintColor = self.isQuickPreparing ? ZLThemeSecondaryTextColor() : self.view.tintColor;
-        quickButton.enabled = !self.isQuickPreparing && !self.installingDependencyPlan && self.activeDownloadTask == nil;
+        quickButton.enabled = !self.isQuickPreparing && !self.installingDependencyPlan && !self.isResolvingDependencyPlan && self.activeDownloadTask == nil;
         quickButton.accessibilityLabel = @"Quick download newest compatible version";
         [quickButton addTarget:self action:@selector(quickDownloadFromCell:) forControlEvents:UIControlEventTouchUpInside];
         [actions addSubview:favoriteButton];
@@ -1037,7 +1056,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
 - (void)quickDownloadFromCell:(UIButton *)sender {
     if (sender.tag < 0 || sender.tag >= self.results.count) return;
-    if (self.isQuickPreparing || self.isLoading || self.installingDependencyPlan ||
+    if (self.isQuickPreparing || self.isLoading || self.installingDependencyPlan || self.isResolvingDependencyPlan ||
         self.activeDownloadTask != nil || self.downloadAlert != nil) {
         [self showError:@"Finish the current search or download before starting another quick install."];
         return;
@@ -1156,8 +1175,10 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         self.navigationItem.prompt = @"Loading CurseForge files…";
         NSUInteger generation = self.searchGeneration;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            [self.curseforge loadDetailsOfMod:item];
-            NSError *fileError = self.curseforge.lastError;
+            // Keep detail requests independent from the catalog search object's mutable lastError state.
+            CurseForgeAPI *detailAPI = [CurseForgeAPI new];
+            [detailAPI loadDetailsOfMod:item];
+            NSError *fileError = detailAPI.lastError;
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (generation != self.searchGeneration || self.viewIfLoaded.window == nil) return;
                 self.navigationItem.prompt = nil;
@@ -1584,12 +1605,14 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         NSLog(@"[ZLauncher] Could not persist the mod installation queue: %@", serializationError.localizedDescription);
         return NO;
     }
-    [[NSUserDefaults standardUserDefaults] setObject:data forKey:@"zlauncher.pending-modrinth-install"];
+    [[NSUserDefaults standardUserDefaults] setObject:data forKey:ZLModInstallPlanDefaultsKey];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:ZLLegacyModrinthInstallPlanDefaultsKey];
     return YES;
 }
 
 - (void)clearPendingInstallPlan {
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:ZLModInstallPlanDefaultsKey];
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:ZLLegacyModrinthInstallPlanDefaultsKey];
     self.pendingInstallPlan = nil;
     self.pendingInstallDirectory = nil;
     self.pendingInstallIdentifier = nil;
@@ -1731,12 +1754,21 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (void)restorePendingInstallPlanIfNeeded {
     if (self.installingDependencyPlan || self.viewIfLoaded.window == nil) return;
 
-    NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"zlauncher.pending-modrinth-install"];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSData *data = [defaults dataForKey:ZLModInstallPlanDefaultsKey];
+    if (data.length == 0) {
+        data = [defaults dataForKey:ZLLegacyModrinthInstallPlanDefaultsKey];
+        if (data.length > 0) {
+            [defaults setObject:data forKey:ZLModInstallPlanDefaultsKey];
+            [defaults removeObjectForKey:ZLLegacyModrinthInstallPlanDefaultsKey];
+        }
+    }
     if (data.length == 0) return;
 
     id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if (![object isKindOfClass:NSDictionary.class]) {
-        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
+        [defaults removeObjectForKey:ZLModInstallPlanDefaultsKey];
+        [defaults removeObjectForKey:ZLLegacyModrinthInstallPlanDefaultsKey];
         return;
     }
     NSDictionary *state = object;
@@ -1756,7 +1788,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             [[ZLauncherBackgroundDownloadManager sharedManager] cancelDownloadWithIdentifier:staleTaskIdentifier];
             [[ZLauncherBackgroundDownloadManager sharedManager] removeDownloadRecordForIdentifier:staleTaskIdentifier];
         }
-        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"zlauncher.pending-modrinth-install"];
+        [defaults removeObjectForKey:ZLModInstallPlanDefaultsKey];
+        [defaults removeObjectForKey:ZLLegacyModrinthInstallPlanDefaultsKey];
         return;
     }
 
@@ -1786,14 +1819,171 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     }];
 }
 
+- (BOOL)appendCurseForgeFileToInstallPlan:(NSDictionary *)file
+                                           modID:(NSNumber *)modID
+                                  preferredFileID:(NSNumber *)preferredFileID
+                                           title:(NSString *)title
+                                     gameVersion:(NSString *)gameVersion
+                                          loader:(NSString *)loader
+                                         resolver:(CurseForgeAPI *)resolver
+                                  targetDirectory:(NSString *)targetDirectory
+                                         visited:(NSMutableSet<NSString *> *)visited
+                                            plan:(NSMutableArray<NSDictionary *> *)plan
+                                   errorMessage:(NSString **)errorMessage {
+    if (![modID isKindOfClass:NSNumber.class] || modID.longLongValue <= 0 ||
+        modID.longLongValue > 2147483647LL ||
+        ![file isKindOfClass:NSDictionary.class] ||
+        ![resolver isKindOfClass:CurseForgeAPI.class]) {
+        if (errorMessage) *errorMessage = @"CurseForge returned an invalid dependency record.";
+        return NO;
+    }
+
+    NSString *visitKey = preferredFileID != nil
+        ? [NSString stringWithFormat:@"%@:%@", modID, preferredFileID]
+        : modID.stringValue;
+    if ([visited containsObject:visitKey]) return YES;
+    if (visited.count >= 128) {
+        if (errorMessage) *errorMessage = @"This CurseForge dependency graph is too large to install safely (limit: 128 mods).";
+        return NO;
+    }
+    [visited addObject:visitKey];
+
+    NSString *filename = [file[@"filename"] isKindOfClass:NSString.class]
+        ? [file[@"filename"] lastPathComponent] : @"";
+    NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
+    NSString *sha1 = [hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : @"";
+    NSArray<NSString *> *gameVersions = [file[@"game_versions"] isKindOfClass:NSArray.class]
+        ? file[@"game_versions"] : @[];
+    if (filename.length == 0 || [filename isEqualToString:@"."] || [filename isEqualToString:@".."] ||
+        [filename rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        ![filename.pathExtension.lowercaseString isEqualToString:@"jar"] ||
+        sha1.length != 40 || gameVersion.length == 0 || ![gameVersions containsObject:gameVersion]) {
+        if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ has no safe JAR file matching Minecraft %@.", title ?: @"A CurseForge mod", gameVersion ?: @"the selected version"];
+        return NO;
+    }
+
+    NSString *gameDirectory = targetDirectory.stringByDeletingLastPathComponent;
+    NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
+    if (![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory) ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory)) {
+        if (errorMessage) *errorMessage = @"A CurseForge dependency destination is outside the selected profile or crosses a symbolic link.";
+        return NO;
+    }
+
+    NSMutableDictionary *downloadableFile = [file mutableCopy];
+    NSArray *dependencies = [downloadableFile[@"dependencies"] isKindOfClass:NSArray.class]
+        ? downloadableFile[@"dependencies"] : @[];
+    for (id candidate in dependencies) {
+        if (![candidate isKindOfClass:NSDictionary.class]) continue;
+        NSNumber *dependencyModID = [candidate[@"modId"] isKindOfClass:NSNumber.class]
+            ? candidate[@"modId"] : nil;
+        NSNumber *dependencyFileID = [candidate[@"fileId"] isKindOfClass:NSNumber.class]
+            ? candidate[@"fileId"] : nil;
+        if (dependencyModID == nil || dependencyModID.longLongValue <= 0 ||
+            dependencyModID.longLongValue > 2147483647LL ||
+            (dependencyFileID != nil && dependencyFileID.longLongValue <= 0)) {
+            if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ declares a required dependency with an invalid ID.", title ?: @"A CurseForge mod"];
+            return NO;
+        }
+
+        NSDictionary *dependencyFile = [resolver loadCompatibleFileForModID:dependencyModID
+                                                              preferredFileID:dependencyFileID
+                                                                  gameVersion:gameVersion
+                                                                       loader:loader];
+        if (![dependencyFile isKindOfClass:NSDictionary.class]) {
+            if (errorMessage) *errorMessage = resolver.lastError.localizedDescription ?: [NSString stringWithFormat:@"No compatible file was found for required CurseForge dependency #%@.", dependencyModID];
+            return NO;
+        }
+        NSString *dependencyTitle = [NSString stringWithFormat:@"CurseForge dependency #%@", dependencyModID];
+        if (![self appendCurseForgeFileToInstallPlan:dependencyFile
+                                               modID:dependencyModID
+                                      preferredFileID:dependencyFileID
+                                               title:dependencyTitle
+                                         gameVersion:gameVersion
+                                              loader:loader
+                                             resolver:resolver
+                                      targetDirectory:targetDirectory
+                                             visited:visited
+                                                plan:plan
+                                       errorMessage:errorMessage]) {
+            return NO;
+        }
+    }
+
+    for (NSDictionary *plannedEntry in plan) {
+        if ([plannedEntry[@"targetPath"] isEqualToString:targetPath]) {
+            NSDictionary *plannedFile = [plannedEntry[@"file"] isKindOfClass:NSDictionary.class]
+                ? plannedEntry[@"file"] : @{};
+            NSDictionary *plannedHashes = [plannedFile[@"hashes"] isKindOfClass:NSDictionary.class]
+                ? plannedFile[@"hashes"] : @{};
+            NSString *plannedSHA1 = [plannedHashes[@"sha1"] isKindOfClass:NSString.class]
+                ? plannedHashes[@"sha1"] : @"";
+            if (plannedSHA1.length > 0 &&
+                [plannedSHA1 caseInsensitiveCompare:sha1] == NSOrderedSame) return YES;
+            if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Two CurseForge dependencies use the same filename (%@) but publish different file contents.", filename];
+            return NO;
+        }
+    }
+
+    if ([NSFileManager.defaultManager fileExistsAtPath:targetPath] &&
+        [self verifyDownloadedFileAtPath:targetPath hashes:@{@"sha1":sha1} error:nil]) {
+        return YES;
+    }
+
+    NSString *downloadURLString = [downloadableFile[@"url"] isKindOfClass:NSString.class]
+        ? downloadableFile[@"url"] : @"";
+    if (downloadURLString.length == 0) {
+        NSNumber *fileID = [downloadableFile[@"fileId"] isKindOfClass:NSNumber.class]
+            ? downloadableFile[@"fileId"] : nil;
+        downloadURLString = [resolver downloadURLForModID:modID fileID:fileID] ?: @"";
+    }
+    NSURL *downloadURL = [NSURL URLWithString:downloadURLString];
+    if (downloadURL == nil || ![downloadURL.scheme.lowercaseString isEqualToString:@"https"] ||
+        downloadURL.host.length == 0 || downloadURL.user.length > 0 || downloadURL.password.length > 0) {
+        if (errorMessage) *errorMessage = resolver.lastError.localizedDescription ?: [NSString stringWithFormat:@"%@ has no distributable HTTPS file URL.", title ?: filename];
+        return NO;
+    }
+    downloadableFile[@"url"] = downloadURLString;
+
+    [plan addObject:@{
+        @"file": downloadableFile,
+        @"title": title ?: filename,
+        @"targetPath": targetPath
+    }];
+    return YES;
+}
+
 - (void)confirmInstallCurseForgeFile:(NSDictionary *)file
                                project:(NSDictionary *)project
-                                version:(NSDictionary *)version {
-    NSString *filename = [file[@"filename"] isKindOfClass:NSString.class] ? [file[@"filename"] lastPathComponent] : @"";
-    if (filename.length == 0 || [filename isEqualToString:@"."] || [filename isEqualToString:@".."] ||
-        ![filename.pathExtension.lowercaseString isEqualToString:@"jar"] ||
-        [filename rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
-        [self showError:@"CurseForge returned an invalid JAR filename. The file was not installed."];
+                               version:(NSDictionary *)version {
+    (void)version;
+    if (self.isResolvingDependencyPlan || self.installingDependencyPlan ||
+        self.activeDownloadTask != nil || self.downloadAlert != nil) {
+        [self showError:@"Finish the current installation before starting another CurseForge install."];
+        return;
+    }
+
+    NSDictionary *searchFilters = [project[@"zlauncher.searchFilters"] isKindOfClass:NSDictionary.class]
+        ? project[@"zlauncher.searchFilters"] : @{};
+    NSString *gameVersion = [searchFilters[@"mcVersion"] isKindOfClass:NSString.class]
+        ? searchFilters[@"mcVersion"] : @"";
+    NSString *loader = [searchFilters[@"loader"] isKindOfClass:NSString.class]
+        ? searchFilters[@"loader"] : @"";
+    NSString *rawProjectID = [project[@"id"] isKindOfClass:NSString.class] ? project[@"id"] : @"";
+    if ([rawProjectID hasPrefix:@"curseforge:"]) {
+        rawProjectID = [rawProjectID substringFromIndex:@"curseforge:".length];
+    }
+    NSCharacterSet *digits = NSCharacterSet.decimalDigitCharacterSet;
+    NSNumber *modID = rawProjectID.length > 0 &&
+        [rawProjectID rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound
+        ? @((long long)rawProjectID.longLongValue) : nil;
+
+    if (gameVersion.length == 0 || loader.length == 0 ||
+        ![@[@"fabric", @"forge", @"neoforge", @"quilt"] containsObject:loader.lowercaseString] ||
+        modID == nil || modID.longLongValue <= 0 || modID.longLongValue > 2147483647LL) {
+        [self showError:@"Before installing from CurseForge, choose an exact Minecraft version and loader in the catalog filters. This prevents installing a mod for the wrong game profile."];
         return;
     }
 
@@ -1802,31 +1992,54 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         [self showError:@"The selected installation game-data directory is unavailable."];
         return;
     }
-    NSString *targetDirectory = [gameDirectory stringByAppendingPathComponent:@"mods"];
-    NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
+    NSString *targetDirectory = [[gameDirectory stringByAppendingPathComponent:@"mods"] stringByStandardizingPath];
     if (![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:gameDirectory] ||
-        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
-        ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory) ||
-        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory)) {
+        ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory)) {
         [self showError:@"The CurseForge mod destination is outside the selected installation or crosses a symbolic link."];
         return;
     }
 
-    NSArray *requiredDependencies = [version[@"dependencies"] isKindOfClass:NSArray.class] ? version[@"dependencies"] : @[];
-    NSString *dependencyNote = requiredDependencies.count > 0
-        ? [NSString stringWithFormat:@"\n\nThis file lists %lu required CurseForge dependency item(s). Z Launcher installs this JAR only; install those dependencies separately before launching.", (unsigned long)requiredDependencies.count]
-        : @"";
-    BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:targetPath];
-    NSString *title = exists ? @"Replace existing mod?" : @"Install CurseForge mod?";
-    NSString *message = [NSString stringWithFormat:@"%@\n\nDestination: %@%@", filename, targetDirectory, dependencyNote];
-    UIAlertController *confirmation = [UIAlertController alertControllerWithTitle:title
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [confirmation addAction:[UIAlertAction actionWithTitle:exists ? @"Replace" : @"Install"
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [self beginDownloadFile:file toPath:targetPath project:project gameDirectory:gameDirectory];
-        }]];
-    [self presentViewController:confirmation animated:YES completion:nil];
+    self.isResolvingDependencyPlan = YES;
+    self.navigationItem.prompt = @"Resolving required CurseForge dependencies…";
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CurseForgeAPI *resolver = [CurseForgeAPI new];
+        NSMutableArray<NSDictionary *> *plan = [NSMutableArray new];
+        NSMutableSet<NSString *> *visited = [NSMutableSet new];
+        NSString *dependencyError = nil;
+        BOOL resolved = [weakSelf appendCurseForgeFileToInstallPlan:file
+                                                              modID:modID
+                                                     preferredFileID:nil
+                                                              title:project[@"title"] ?: @"Selected CurseForge mod"
+                                                        gameVersion:gameVersion
+                                                             loader:loader
+                                                            resolver:resolver
+                                                     targetDirectory:targetDirectory
+                                                            visited:visited
+                                                               plan:plan
+                                                      errorMessage:&dependencyError];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.isResolvingDependencyPlan = NO;
+            strongSelf.navigationItem.prompt = nil;
+            if (strongSelf.viewIfLoaded.window == nil) return;
+            NSString *currentGameDirectory = [strongSelf gameDirectoryForSelectedProfile];
+            if (![currentGameDirectory isEqualToString:gameDirectory]) {
+                [strongSelf showError:@"The active installation changed while CurseForge dependencies were being resolved. Nothing was installed; open the intended profile and try again."];
+                return;
+            }
+            if (!resolved) {
+                [strongSelf showError:dependencyError ?: @"Could not resolve this CurseForge mod's required dependencies."];
+                return;
+            }
+            if (plan.count == 0) {
+                [strongSelf showMessage:@"Already installed" message:@"The selected CurseForge mod and all required dependencies are already installed and passed SHA-1 verification."];
+                return;
+            }
+            [strongSelf presentInstallPlan:plan targetDirectory:targetDirectory];
+        });
+    });
 }
 
 - (void)confirmInstallFile:(NSDictionary *)file

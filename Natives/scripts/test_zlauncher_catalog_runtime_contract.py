@@ -19,6 +19,7 @@ assert 'NSMutableArray<NSString *> *javaList = [NSMutableArray arrayWithObject:@
 assert "sortedJavaKeys" in profile
 assert 'javaList[0] = @"(default)"' not in profile
 assert "self.selectedRuntimes[majorVer.stringValue]" in runtime
+assert "return [@(right.integerValue) compare:@(left.integerValue)];" in profile
 assert "Java 8, 17, 21 and 25 packages" in runtime
 
 # CurseForge uses the official API and stores the user-supplied key in Keychain,
@@ -35,10 +36,27 @@ assert 'getEndpoint:@"mods/search"' in curse_api
 assert 'sortMode isEqualToString:@"downloads"] ? 6' in curse_api
 assert 'sortMode isEqualToString:@"updated"] ? 3' in curse_api
 assert 'params[@"modLoaderType"] = loaderType' in curse_api
-assert 'loaderType && filters[@"mcVersion"].length > 0' in curse_api
-assert 'NSDictionary *searchFilters = [self.lastSearchFilters copy]' in curse_api
+assert "NSString *minecraftVersion = [safeFilters[@\"mcVersion\"] isKindOfClass:NSString.class]" in curse_api
+assert "NSString *loaderName = [safeFilters[@\"loader\"] isKindOfClass:NSString.class]" in curse_api
+assert 'loaderType != nil && minecraftVersion.length > 0' in curse_api
+assert 'filters[@"mcVersion"].length' not in curse_api
+assert 'filters[@"loader"].length' not in curse_api
+assert 'searchFilters[@"mcVersion"].length' not in curse_api
+assert 'self.lastSearchFilters[@"mcVersion"].length' not in curse_api
+assert 'NSDictionary *searchFilters = [item[@"zlauncher.searchFilters"] isKindOfClass:NSDictionary.class]' in curse_api
+assert '(self.lastSearchFilters ?: @{})' in curse_api
 assert 'mods/%@/files' in curse_api
+assert "downloadURLForModID" in curse_api
+assert "loadCompatibleFileForModID" in curse_api
+assert "preferredFileID:(NSNumber *)preferredFileID" in curse_api
+assert "dependencyFileID" in library
+assert "preferredFileID:dependencyFileID" in library
+assert "normalizedFileFromResponse" in curse_api
 assert 'hashes[@"sha1"]' in curse_api
+assert "requiredDependencies" in curse_api
+assert "dependencyFileID = [dependency[@\"fileId\"] isKindOfClass:NSNumber.class]" in curse_api
+assert 'requiredDependency[@"fileId"] = dependencyFileID' in curse_api
+assert "relationType" in curse_api
 assert "NSUserDefaults" not in curse_api
 assert "NSLog" not in curse_api
 
@@ -50,6 +68,16 @@ assert "promptForCurseForgeAPIKey" in library
 assert "apiKeyButtonItem" in library
 assert "CurseForge requires a Minecraft version together with a loader filter." in library
 assert "loadDetailsOfMod:item" in library
+assert "CurseForgeAPI *detailAPI = [CurseForgeAPI new]" in library
+assert '@"zlauncher.searchFilters"' in library
+assert "appendCurseForgeFileToInstallPlan" in library
+assert "loadCompatibleFileForModID:dependencyModID" in library
+assert "CurseForgeAPI *resolver = [CurseForgeAPI new]" in library
+assert "zlauncher.pending-mod-install" in library
+assert "zlauncher.pending-modrinth-install" in library
+assert "setEnabled:!self.showingCurseForge forSegmentAtIndex:" in library
+assert "isResolvingDependencyPlan" in library
+assert "!self.isResolvingDependencyPlan && self.activeDownloadTask == nil" in library
 assert "confirmInstallCurseForgeFile" in library
 assert 'project[@"apiSource"] integerValue] == 2' in library
 assert "ZLauncherContentPathContainsSymlink" in library
@@ -63,6 +91,8 @@ assert "puzzlepiece.extension.fill" in library
 assert "cell.imageView.image = placeholder" in library
 assert "imageURL.scheme.lowercaseString" in library
 assert "ZLThemeAccentColor()" in home
+assert "javaRuntimeStatusLabel" in home
+assert "Installed: %@" in home
 
 # Renderer names remain capability-gated by actual bundled iOS binaries.
 assert "ZLRendererIsSelectableOnIOS" in preferences
@@ -70,5 +100,6 @@ assert "fileExistsAtPath:libraryPath" in preferences
 assert 'if ([rendererKey isEqualToString:@ RENDERER_NAME_VK_ZINK]) return NO;' in preferences
 assert '"-framework Security"' in cmake
 assert "python3 Natives/scripts/test_zlauncher_catalog_runtime_contract.py" in workflow
+assert "cancel-in-progress: false" in workflow
 
 print("All Z Launcher catalog, Java runtime and renderer identity contracts passed.")
