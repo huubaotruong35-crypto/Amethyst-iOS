@@ -25,12 +25,15 @@ checks = {
         '@\"key\": @\"renderer_configuration\"' not in pref_vc,
     "picker accessory renders an actionable gear control":
         "settingsClass" in pref_table and "gearshape.2" in pref_table and "openAccessoryChildPane:" in pref_table,
+    "gear accessory itself supports the preference table enabled-state contract":
+        "UIButton *settingsButton" in pref_table and "cell.accessoryView = settingsButton" in pref_table,
     "gear opens the attached settings controller through navigation":
         "pushViewController:child" in pref_table and "ZLRendererSettingsClassAssociationKey" in pref_table,
     "OpenGL error handling has no duplicate normal-check choice":
         '@\"value\": @1' not in error_row and "Automatic / normal checks" in error_row,
     "legacy no-error mode is migrated to the canonical value":
-        'integerValue] == 1' in migration and 'self.configuration[@\"enableNoError\"] = @0' in migration,
+        'integerValue] == 1' in migration and 'self.configuration[@\"enableNoError\"] = @0' in migration
+        and '@\"enableNoError\"' in migration.split("integerBooleanKeys", 1)[1].split("];", 1)[0],
     "safe preset explicitly resets timer queries, cache, FSR, DSA, and GL level":
         all(token in preset for token in (
             'configuration[@\"enableExtTimerQuery\"] = @0',

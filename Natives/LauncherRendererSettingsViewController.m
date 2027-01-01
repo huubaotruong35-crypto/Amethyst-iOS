@@ -494,7 +494,8 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         NSArray<NSString *> *integerBooleanKeys = @[
             @"enableExtComputeShader",
             @"enableExtTimerQuery",
-            @"enableExtDirectStateAccess"
+            @"enableExtDirectStateAccess",
+            @"enableNoError"
         ];
         for (NSString *key in integerBooleanKeys) {
             id value = self.configuration[key];

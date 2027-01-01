@@ -236,19 +236,31 @@ static char ZLRendererSettingsClassAssociationKey;
 
         Class settingsClass = item[@"settingsClass"];
         if (settingsClass && [settingsClass isSubclassOfClass:UIViewController.class]) {
-            UIView *accessory = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 80.0, 44.0)];
-            accessory.backgroundColor = UIColor.clearColor;
-
-            UIButton *settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
-            settingsButton.frame = CGRectMake(0.0, 0.0, 44.0, 44.0);
+            // Use one UIButton as the accessory view. The preference table applies
+            // setEnabled: to accessoryView when a row is unavailable; a plain UIView
+            // here would crash with an unrecognized selector.
+            UIButton *settingsButton = [UIButton buttonWithType:UIButtonTypeCustom];
+            settingsButton.frame = CGRectMake(0.0, 0.0, 80.0, 44.0);
             settingsButton.backgroundColor = ZLThemePrimaryContainerColor();
             settingsButton.layer.cornerRadius = 12.0;
             settingsButton.layer.cornerCurve = kCACornerCurveContinuous;
             settingsButton.clipsToBounds = YES;
             settingsButton.tintColor = ZLThemePrimaryColor();
-            [settingsButton setImage:[UIImage systemImageNamed:@"gearshape.2"] forState:UIControlStateNormal];
             settingsButton.accessibilityLabel = @"Renderer settings";
             settingsButton.accessibilityHint = @"Open advanced renderer configuration";
+
+            UIImageView *gearIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"gearshape.2"]];
+            gearIcon.frame = CGRectMake(12.0, 11.0, 22.0, 22.0);
+            gearIcon.contentMode = UIViewContentModeScaleAspectFit;
+            gearIcon.tintColor = ZLThemePrimaryColor();
+            [settingsButton addSubview:gearIcon];
+
+            UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+            chevron.frame = CGRectMake(62.0, 15.0, 8.0, 14.0);
+            chevron.contentMode = UIViewContentModeScaleAspectFit;
+            chevron.tintColor = ZLThemeSecondaryTextColor();
+            [settingsButton addSubview:chevron];
+
             objc_setAssociatedObject(settingsButton,
                                      &ZLRendererSettingsClassAssociationKey,
                                      settingsClass,
@@ -256,16 +268,9 @@ static char ZLRendererSettingsClassAssociationKey;
             [settingsButton addTarget:weakSelf
                                action:@selector(openAccessoryChildPane:)
                      forControlEvents:UIControlEventTouchUpInside];
-            [accessory addSubview:settingsButton];
-
-            UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
-            chevron.frame = CGRectMake(62.0, 15.0, 8.0, 14.0);
-            chevron.contentMode = UIViewContentModeScaleAspectFit;
-            chevron.tintColor = ZLThemeSecondaryTextColor();
-            [accessory addSubview:chevron];
 
             cell.accessoryType = UITableViewCellAccessoryNone;
-            cell.accessoryView = accessory;
+            cell.accessoryView = settingsButton;
         } else {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.accessoryView = nil;
