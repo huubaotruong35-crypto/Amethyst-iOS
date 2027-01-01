@@ -109,6 +109,11 @@ assert "isfinite" in calculate
 validation = function_body(layout_source, "BOOL convertLayoutIfNecessary(NSMutableDictionary* dict)")
 assert "ZLIsValidControlLayoutStructure(dict)" in validation
 assert validation.index("ZLIsValidControlLayoutStructure(dict)") < validation.index("switch (version)")
+assert 'dict[@"scaledAt"] = @(100);' in validation
+
+preprocess = function_body(button_source, "- (void)preProcessProperties")
+assert "currentScale <= 0" in preprocess
+assert "savedScale <= 0" in preprocess
 
 load_file = function_body(control_layout_source, "- (void)loadControlFile:(NSString *)name")
 assert load_file.index("parseJSONFromFile") < load_file.index("convertLayoutIfNecessary") 
