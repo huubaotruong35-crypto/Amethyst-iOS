@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "SurfaceViewController.h"
+#import "ZLauncherFPSMonitor.h"
 
 #include <dlfcn.h>
 #include "environ.h"
@@ -26,7 +27,9 @@ void dlsym_OSMesa() {
 }
 
 bool osm_init() {
+    ZLSetFPSCaptureAvailable(NO);
     dlsym_OSMesa();
+    ZLSetFPSCaptureAvailable(handle.OSMesaMakeCurrent != NULL && handle.glFinish != NULL);
     return true; // no more specific initialization required
 }
 
@@ -82,6 +85,7 @@ void osm_swap_buffers() {
     CGDataProviderRef bitmapProvider = CGDataProviderCreateWithData(NULL, bundle.buffer, windowWidth * windowHeight * 4, NULL);
     CGImageRef bitmap = CGImageCreate(windowWidth, windowHeight, 8, 32, 4 * windowWidth, bundle.color_space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, bitmapProvider, NULL, FALSE, kCGRenderingIntentDefault);
     SurfaceViewController.surface.layer.contents = (__bridge id)bitmap;
+    ZLRecordPresentedFrame();
     CGImageRelease(bitmap);
     CGDataProviderRelease(bitmapProvider);
     });

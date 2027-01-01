@@ -18,6 +18,8 @@
 #import "PLProfiles.h"
 #import "SurfaceViewController.h"
 #import "ZLauncherSDL3Bridge.h"
+#import "ZLauncherFPSMonitor.h"
+#import "ZLauncherFPSOverlayView.h"
 #import "ZLauncherGameDataUtils.h"
 #import "TrackedTextField.h"
 #import "UIKit+hook.h"
@@ -274,6 +276,11 @@ static GameSurfaceView* pojavWindow;
 
 @property(nonatomic) UIImpactFeedbackGenerator *lightHaptic;
 @property(nonatomic) UIImpactFeedbackGenerator *mediumHaptic;
+@property(nonatomic, strong) CADisplayLink *gameTickDisplayLink;
+@property(nonatomic, strong) ZLauncherFPSMonitor *fpsMonitor;
+@property(nonatomic, strong) ZLauncherFPSOverlayView *fpsOverlayView;
+@property(nonatomic, copy) NSArray<NSLayoutConstraint *> *fpsOverlayConstraints;
+- (void)updateFPSOverlay;
 
 @end
 
@@ -313,7 +320,9 @@ static GameSurfaceView* pojavWindow;
         [self setNeedsUpdateOfHomeIndicatorAutoHidden];
     }
 
-    // Perform Gamepad joystick ticking, while also controlling frame rate?
+    ZLSetFPSCaptureAvailable(NO);
+    self.fpsMonitor = [ZLauncherFPSMonitor new];
+    // DisplayLink drives input and UI sampling; FPS values come only from successful renderer submissions.
     __weak typeof(self) weakSelf = self;
     id tickInput = ^{
         [GyroInput tick];
@@ -322,16 +331,19 @@ static GameSurfaceView* pojavWindow;
         if (strongSelf && ZLSDL3IsActive()) {
             ZLSDL3AdoptUIKitWindowIntoView(strongSelf.surfaceView);
         }
+        if (strongSelf && [strongSelf.fpsMonitor refreshIfNeededIncludingProcessMemory:getPrefBool(@"video.fps_overlay_show_memory")]) {
+            [strongSelf updateFPSOverlay];
+        }
     };
-    CADisplayLink *displayLink = [CADisplayLink displayLinkWithTarget:tickInput selector:@selector(invoke)];
+    self.gameTickDisplayLink = [CADisplayLink displayLinkWithTarget:tickInput selector:@selector(invoke)];
     if (@available(iOS 15.0, tvOS 15.0, *)) {
         if(getPrefBool(@"video.max_framerate")) {
-            displayLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 120, 120);
+            self.gameTickDisplayLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 120, 120);
         } else {
-            displayLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
+            self.gameTickDisplayLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
         }
     }
-    [displayLink addToRunLoop:NSRunLoop.currentRunLoop forMode:NSRunLoopCommonModes];
+    [self.gameTickDisplayLink addToRunLoop:NSRunLoop.currentRunLoop forMode:NSRunLoopCommonModes];
 
     CGFloat screenScale = UIScreen.mainScreen.scale;
 
@@ -361,6 +373,10 @@ static GameSurfaceView* pojavWindow;
 
     [self.rootView addSubview:self.touchView];
     [self.rootView addSubview:self.ctrlView];
+
+    self.fpsOverlayView = [[ZLauncherFPSOverlayView alloc] initWithFrame:CGRectZero];
+    [self attachFPSOverlayToView:self.rootView];
+    [self updateFPSOverlay];
 
     [self performSelector:@selector(setupCategory_Navigation)];
 
@@ -1292,6 +1308,42 @@ int touchesMovedCount;
 {
     [super touchesCancelled:touches withEvent:event];
     [self touchesEndedGlobal:touches withEvent:event];
+}
+
+- (void)attachFPSOverlayToView:(UIView *)container {
+    if (!container || !self.fpsOverlayView) return;
+    [NSLayoutConstraint deactivateConstraints:self.fpsOverlayConstraints ?: @[]];
+    self.fpsOverlayConstraints = @[];
+    [self.fpsOverlayView removeFromSuperview];
+    self.fpsOverlayView.translatesAutoresizingMaskIntoConstraints = NO;
+    [container addSubview:self.fpsOverlayView];
+    self.fpsOverlayConstraints = @[
+        [self.fpsOverlayView.centerXAnchor constraintEqualToAnchor:container.centerXAnchor],
+        [self.fpsOverlayView.topAnchor constraintEqualToAnchor:container.safeAreaLayoutGuide.topAnchor constant:8.0]
+    ];
+    [NSLayoutConstraint activateConstraints:self.fpsOverlayConstraints];
+}
+
+- (void)updateFPSOverlay {
+    if (!self.fpsOverlayView || !self.fpsMonitor) return;
+    BOOL enabled = getPrefBool(@"video.fps_overlay_enabled");
+    self.fpsOverlayView.hidden = !enabled;
+    if (!enabled) return;
+
+    NSString *modeValue = getPrefObject(@"video.fps_overlay_mode");
+    ZLauncherFPSOverlayMode mode = [modeValue isEqualToString:@"chart"]
+        ? ZLauncherFPSOverlayModeChart : ZLauncherFPSOverlayModeNumber;
+    CGFloat opacity = getPrefFloat(@"video.fps_overlay_opacity") / 100.0;
+    [self.fpsOverlayView updateWithFPS:(self.fpsMonitor.hasSample ? self.fpsMonitor.framesPerSecond : -1)
+                               history:self.fpsMonitor.frameHistory
+                    processMemoryBytes:self.fpsMonitor.processMemoryBytes
+                            showMemory:getPrefBool(@"video.fps_overlay_show_memory")
+                                  mode:mode
+                               opacity:opacity];
+}
+
+- (void)dealloc {
+    [self.gameTickDisplayLink invalidate];
 }
 
 + (BOOL)isRunning {

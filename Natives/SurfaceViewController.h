@@ -25,6 +25,7 @@ CGPoint lastVirtualMousePoint;
 - (void)sendTouchPoint:(CGPoint)location withEvent:(int)event;
 - (void)updateSavedResolution;
 - (void)updateGrabState;
+- (void)attachFPSOverlayToView:(UIView *)container;
 
 + (GameSurfaceView *)surface;
 + (BOOL)isRunning;

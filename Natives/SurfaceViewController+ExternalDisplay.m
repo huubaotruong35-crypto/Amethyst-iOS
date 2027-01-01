@@ -20,6 +20,7 @@
     secondWindow.rootViewController = [[UIViewController alloc] init];
     [secondWindow.rootViewController.view addSubview:self.surfaceView]; 
     [secondWindow.rootViewController.view addSubview:self.mousePointerView];
+    [self attachFPSOverlayToView:secondWindow.rootViewController.view];
 
     secondWindow.hidden = NO;
     [self updateSavedResolution];
@@ -35,6 +36,7 @@
     [self.touchView.subviews[0] removeFromSuperview];
     [self.touchView addSubview:self.surfaceView]; 
     [self.touchView addSubview:self.mousePointerView];
+    [self attachFPSOverlayToView:self.rootView];
     [self updateSavedResolution];
 }
 

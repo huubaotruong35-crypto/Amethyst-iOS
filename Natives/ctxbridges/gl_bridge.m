@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "SurfaceViewController.h"
+#import "ZLauncherFPSMonitor.h"
 
 #include <dlfcn.h>
 #include "bridge_tbl.h"
@@ -42,9 +43,11 @@ static bool gl_init() {
         return false;
     }
     if (!handle.eglInitialize(g_EglDisplay, NULL, NULL)) {
+        ZLSetFPSCaptureAvailable(NO);
         NSDebugLog(@"EGLBridge: Error eglInitialize() failed: 0x%x", handle.eglGetError());
         return false;
     }
+    ZLSetFPSCaptureAvailable(handle.eglSwapBuffers != NULL);
     return true;
 }
 
@@ -130,10 +133,16 @@ void gl_make_current(gl_render_window_t* bundle) {
 }
 
 void gl_swap_buffers() {
-    if (!handle.eglSwapBuffers(g_EglDisplay, currentBundle->gl.surface) && handle.eglGetError() == EGL_BAD_SURFACE) {
-        NSLog(@"eglSwapBuffers error 0x%x", handle.eglGetError());
-        //stopSwapBuffers = true;
-        //closeGLFWWindow();
+    EGLBoolean didSwap = handle.eglSwapBuffers(g_EglDisplay, currentBundle->gl.surface);
+    if (didSwap == EGL_TRUE) {
+        ZLRecordPresentedFrame();
+    } else {
+        EGLint error = handle.eglGetError();
+        if (error == EGL_BAD_SURFACE) {
+            NSLog(@"eglSwapBuffers error 0x%x", error);
+            //stopSwapBuffers = true;
+            //closeGLFWWindow();
+        }
     }
 }
 

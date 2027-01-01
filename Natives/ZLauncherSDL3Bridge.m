@@ -1,4 +1,6 @@
 #import "ZLauncherSDL3Bridge.h"
+#import "ZLauncherFPSMonitor.h"
+#include "fishhook.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
@@ -110,6 +112,32 @@ typedef bool (*ZLSDLGetKeyFromScancodeFn)(int32_t, uint16_t, bool);
 typedef uint32_t (*ZLSDLKeyFromScancodeFn)(int32_t, uint16_t, bool);
 typedef void (*ZLSDLSetModStateFn)(uint16_t);
 typedef bool (*ZLSDLGetWindowRelativeMouseModeFn)(void *);
+
+typedef bool (*ZLSDLGLSwapWindowFunction)(void *window);
+static ZLSDLGLSwapWindowFunction g_originalSDLGLSwapWindow = NULL;
+
+static bool ZLTrackedSDLGLSwapWindow(void *window) {
+    if (!g_originalSDLGLSwapWindow) return false;
+    bool swapped = g_originalSDLGLSwapWindow(window);
+    if (swapped) ZLRecordPresentedFrame();
+    return swapped;
+}
+
+static BOOL ZLInstallSDL3FPSHook(void *handle) {
+    if (!handle || !dlsym(handle, "SDL_GL_SwapWindow")) return NO;
+
+    struct rebinding binding = {
+        .name = "SDL_GL_SwapWindow",
+        .replacement = (void *)ZLTrackedSDLGLSwapWindow,
+        .replaced = (void **)&g_originalSDLGLSwapWindow
+    };
+    int result = rebind_symbols(&binding, 1);
+    if (result != 0 || !g_originalSDLGLSwapWindow) {
+        NSLog(@"[ZLSDL3] FPS capture hook could not bind SDL_GL_SwapWindow.");
+        return NO;
+    }
+    return YES;
+}
 
 static struct {
     void *handle;
@@ -258,6 +286,7 @@ static BOOL ZLSDL3PushUTF8(const char *utf8) {
 
 BOOL ZLSDL3Prepare(NSString *libraryPath, NSError **error) {
     if (g_sdl3.active) return YES;
+    ZLSetFPSCaptureAvailable(NO);
     if (![libraryPath isKindOfClass:NSString.class] || libraryPath.length == 0 ||
         ![NSFileManager.defaultManager fileExistsAtPath:libraryPath]) {
         if (error) *error = ZLSDL3MakeError(1, @"The SDL3 iOS library is missing from this app build.");
@@ -310,9 +339,12 @@ BOOL ZLSDL3Prepare(NSString *libraryPath, NSError **error) {
         return NO;
     }
 
+    BOOL fpsHookInstalled = ZLInstallSDL3FPSHook(handle);
+    ZLSetFPSCaptureAvailable(fpsHookInstalled);
     g_sdl3.handle = handle;
     g_sdl3.active = YES;
-    NSLog(@"[ZLSDL3] Prepared SDL3 %@ with an app-owned UIKit lifecycle.", libraryPath.lastPathComponent);
+    NSLog(@"[ZLSDL3] Prepared SDL3 %@ with an app-owned UIKit lifecycle (FPS capture: %@).",
+          libraryPath.lastPathComponent, fpsHookInstalled ? @"available" : @"unsupported");
     return YES;
 }
 

@@ -144,6 +144,8 @@ add_executable(AngelAuraAmethyst
   DownloadProgressViewController.m
   FileListViewController.m
   GameSurfaceView.m
+  ZLauncherFPSMonitor.m
+  ZLauncherFPSOverlayView.m
   JavaGUIViewController.m
   LauncherMenuViewController.m
   LauncherContentLibraryViewController.m
