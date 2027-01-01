@@ -69,6 +69,14 @@ assert "-DGL4ES_COMPILE_FOR_USE_IN_SHARED_LIB" in build
 assert 'grep -Eq " _initialize_gl4es$"' in build
 assert 'grep -Eq " _close_gl4es$"' in build
 
+assert "Apple Clang does not support GCC's function alias attribute" in build
+assert '"$SOURCE_DIR/src/gl/directstate.c"' in build
+assert "AliasDecl(void,gl4es_glEnableClientStatei" in build
+assert "AliasDecl(void,gl4es_glDisableClientStatei" in build
+assert "gl4es_glEnableClientStateIndexed(array, index);" in build
+assert "gl4es_glDisableClientStateIndexed(array, index);" in build
+assert 'if "AliasDecl(" in source:' in build
+
 assert "Darwin does not support GCC alias attributes" in build
 assert "AliasDecl(void,gl4es_glEnableClientStatei" in build
 assert "AliasDecl(void,gl4es_glDisableClientStatei" in build

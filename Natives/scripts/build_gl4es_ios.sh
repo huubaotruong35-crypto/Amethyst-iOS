@@ -30,7 +30,43 @@ if version != expected:
 print(f"Verified GL4ES {'.'.join(map(str, version))}")
 PY
 
-cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
+# Apple Clang does not support GCC's function alias attribute. Keep GL4ES 1.1.7's
+# two legacy ClientStatei entry points as ordinary forwarding functions on iOS.
+python3 - "$SOURCE_DIR/src/gl/directstate.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text(encoding="utf-8")
+replacements = {
+    "AliasDecl(void,gl4es_glEnableClientStatei,(GLenum array, GLuint index),gl4es_glEnableClientStateIndexed);":
+        "void APIENTRY_GL4ES gl4es_glEnableClientStatei(GLenum array, GLuint index) {\\n"
+        "    gl4es_glEnableClientStateIndexed(array, index);\\n"
+        "}",
+    "AliasDecl(void,gl4es_glDisableClientStatei,(GLenum array, GLuint index),gl4es_glDisableClientStateIndexed);":
+        "void APIENTRY_GL4ES gl4es_glDisableClientStatei(GLenum array, GLuint index) {\\n"
+        "    gl4es_glDisableClientStateIndexed(array, index);\\n"
+        "}",
+}
+for old, new in replacements.items():
+    count = source.count(old)
+    if count != 1:
+        raise SystemExit(f"Expected exactly one GL4ES alias declaration in {path}, found {count}: {old}")
+    source = source.replace(old, new)
+
+if "AliasDecl(" in source:
+    raise SystemExit(f"Unpatched GL4ES alias declaration remains in {path}")
+for symbol in (
+    "gl4es_glEnableClientStatei(GLenum array, GLuint index)",
+    "gl4es_glDisableClientStatei(GLenum array, GLuint index)",
+):
+    if symbol not in source:
+        raise SystemExit(f"Darwin compatibility wrapper missing: {symbol}")
+path.write_text(source, encoding="utf-8")
+print("Applied Darwin-compatible GL4ES ClientStatei wrappers")
+PY
+
+cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \\
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_SYSTEM_PROCESSOR=arm64 \
