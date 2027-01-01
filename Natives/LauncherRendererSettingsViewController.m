@@ -290,7 +290,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         },
         @{
             @"title": @"OpenGL",
-            @"footer": @"A reported OpenGL version is a compatibility override only. It cannot add GPU capabilities. On this iOS build, value 0 uses MobileGlues' compiled default (OpenGL 4.0), not the device's highest supported version.",
+            @"footer": @"A reported OpenGL version is a compatibility override only. It does not add GPU features or turn unsupported functions into supported ones. On this iOS build, the driver default is MobileGlues' compiled OpenGL 4.0 setting, not the device's highest supported version.",
             @"rows": @[
                 @{
                     @"key": @"customGLVersion", @"title": @"Reported OpenGL version", @"type": @"choice",
