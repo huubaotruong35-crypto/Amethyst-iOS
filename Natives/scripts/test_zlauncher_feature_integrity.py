@@ -14,6 +14,7 @@ modpack_header = (ROOT / "installer" / "modpack" / "ModpackUtils.h").read_text(e
 modrinth = (ROOT / "installer" / "modpack" / "ModrinthAPI.m").read_text(encoding="utf-8")
 diagnostics = (ROOT / "LauncherDiagnosticsViewController.m").read_text(encoding="utf-8")
 home = (ROOT / "LauncherNewsViewController.m").read_text(encoding="utf-8")
+curseforge_api = (ROOT / "installer" / "modpack" / "CurseForgeAPI.m").read_text(encoding="utf-8")
 
 checks = {
     "download callback overload is declared in the task interface": "createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)(void))success" in download_header,
@@ -38,6 +39,7 @@ checks = {
     "home screen has a modern gradient Play-first hero": all(token in home for token in ("heroGradientLayer", "Your next world starts here.", "gamecontroller.fill")),
     "home screen groups core gameplay shortcuts into one compact row": all(token in home for token in ("worldTools", 'buttonWithTitle:@"Worlds"', 'buttonWithTitle:@"Files"', 'buttonWithTitle:@"Servers"')),
     "new isolated installation accurately describes per-profile game data": "version metadata, libraries, and assets" in profiles and "Downloads are stored separately for this installation." in profiles,
+    "CurseForge search item initializer is not duplicated": curseforge_api.count("NSMutableDictionary *item = [@{") == 1,
 }
 failed = [name for name, passed in checks.items() if not passed]
 for name, passed in checks.items():

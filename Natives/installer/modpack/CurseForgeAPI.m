@@ -314,8 +314,7 @@ static const NSInteger ZLCurseForgeMinecraftModsClassID = 6;
             NSString *name = [category[@"name"] isKindOfClass:NSString.class] ? category[@"name"] : nil;
             if (name.length > 0) [categoryNames addObject:name];
         }
-        NSMutableDictionary *item = [@{
-        NSMutableDictionary *item = [@{
+                NSMutableDictionary *item = [@{
             @"apiSource": @2,
             @"id": [NSString stringWithFormat:@"curseforge:%@", modID],
             @"title": [mod[@"name"] isKindOfClass:NSString.class] ? mod[@"name"] : @"Untitled CurseForge project",
