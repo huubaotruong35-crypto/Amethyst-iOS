@@ -6,6 +6,7 @@ be exercised by the Linux/macOS-independent C policy test. They are not a
 substitute for an Xcode build or on-device testing.
 """
 from pathlib import Path
+import plistlib
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,7 +57,7 @@ def main() -> int:
     renderer = read("Natives/LauncherRendererSettingsViewController.m")
     mobileglues_patch = read("Natives/scripts/patch_mobileglues_ios_config.py")
     app_main = read("Natives/main.m")
-    info_plist = read("Natives/Info.plist")
+    info_plist = plistlib.loads((ROOT / "Natives/Info.plist").read_bytes())
 
     local_flow = method_body(accounts, "- (void)actionLoginLocal:")
     login_body = method_body(local_auth, "- (void)loginWithCallback:")
