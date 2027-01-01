@@ -104,6 +104,7 @@ jobs:
           python3 Natives/scripts/test_control_layout_safety.py
           python3 Natives/scripts/test_ios_renderer_account_contract.py
           python3 Natives/scripts/test_zlauncher_visual_identity.py
+          python3 Natives/scripts/test_mobileglues_ios_compat.py
 
       - name: Build iOS arm64 IPA, slimmed IPA and TrollStore variants
         run: |
