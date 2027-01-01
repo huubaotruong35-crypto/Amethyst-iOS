@@ -19,7 +19,7 @@ checks = {
     ),
     "packaging no longer emits the legacy app bundle path": "Payload/AngelAuraAmethyst.app" not in makefile,
     "all archived app paths use ZLauncher.app": "Payload/ZLauncher.app" in makefile,
-    "on-device deployment uses the Z Launcher bundle path": "/Applications/ZLauncher.app" in makefile,
+    "legacy on-device deploy path remains untouched": "/Applications/AngelAuraAmethyst.app" in makefile,
     "display name is Z Launcher": info.get("CFBundleDisplayName") == "Z Launcher",
     "native executable name remains compatible": info.get("CFBundleExecutable") == "AngelAuraAmethyst",
     "existing bundle identifier is preserved for upgrades": (

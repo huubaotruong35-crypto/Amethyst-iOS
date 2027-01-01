@@ -138,7 +138,7 @@ jobs:
             unzip -t "$archive"
             unzip -Z1 "$archive" | grep -qx 'Payload/ZLauncher.app/AngelAuraAmethyst'
             unzip -Z1 "$archive" | grep -qx 'Payload/ZLauncher.app/Info.plist'
-            if unzip -Z1 "$archive" | grep -q '^Payload/AngelAuraAmethyst\\.app/'; then
+            if unzip -Z1 "$archive" | grep -q '^Payload/AngelAuraAmethyst[.]app/'; then
               echo "Legacy app bundle path found in $archive" >&2
               exit 1
             fi
