@@ -1,107 +1,144 @@
-# Angel Aura Amethyst (iOS)
-[![Development build](https://github.com/AngelAuraMC/Amethyst-iOS/actions/workflows/development.yml/badge.svg?branch=main)](https://github.com/AngelAuraMC/Amethyst-iOS/actions/workflows/development.yml)
-[![Crowdin](https://badges.crowdin.net/angelauramc/localized.svg)](https://crowdin.com/project/angelauramc)
-[![Discord](https://img.shields.io/discord/724163890803638273.svg?label=&logo=discord&logoColor=ffffff&color=7389D8&labelColor=6A7EC2)](https://discord.gg/5ptqkyZxEy)
+Z Launcher (iOS)
 
+<div align="center">
 
+A new way to experience Minecraft: Java Edition on iPhone and iPad.
 
-## Introduction
-Amethyst is a Minecraft: Java Edition launcher for Android, iOS, and iPadOS, based off of zhuowei's [Boardwalk](https://github.com/zhuowei/Boardwalk) project.
-* Supports most versions of Minecraft: Java Edition, from the very first beta to the newest snapshots.
-* Supports Forge, Fabric, OptiFine, and Quilt for you to customize the experience with supported mods.
-* Includes customizable on-screen controls, keyboard and mouse support, and game controller support.
-* Optimized for jailbroken and TrollStore devices to enable better capabilities.
-* Microsoft account and demo mode support for logging into Minecraft.
-* ...and much more!
+Native iOS · Multiple Graphics Backends · Modrinth · Custom Touch Controls
 
-This repository contains the code for our iOS and iPadOS port of Amethyst. Looking for [Android?](https://github.com/AngelAuraMC/Amethyst-Android)
+</div>
 
-## Getting started with Amethyst
-The [Amethyst wiki](https://wiki.angelauramc.dev/wiki/getting_started/INSTALL.html#ios) has extensive documentation on how to install, set up, and play! For those who wish to install quickly, here's the basics:
+Introduction
 
-### Requirements
-At the minimum, you'll need one of the following devices on **iOS 14.0** and later:
-- iPhone 6s and later
-- iPad (5th generation) and later
-- iPad Air (2nd generation) and later
-- iPad mini (4th generation) and later
-- iPad Pro (all models)
-- iPod touch (7th generation)
+Z Launcher is an independently developed Minecraft: Java Edition launcher for iOS and iPadOS, built with a focus on performance, compatibility, customization, and a modern mobile experience.
 
-However, we recommend one of the following devices on **iOS 14.0** and later:
-- iPhone XS and later, excluding iPhone XR and iPhone SE (2nd generation)
-- iPad (10th generation) and later
-- iPad Air (4th generation) and later
-- iPad mini (6th generation) and later
-- iPad Pro (all models, except for 9.7-inch)
+Designed specifically for Apple’s mobile platforms, Z Launcher aims to make managing and playing Minecraft Java Edition more convenient on iPhone and iPad.
 
-Recommended devices provide a smoother and more enjoyable gameplay experience compared to other supported devices.
-- iOS 17.x and iOS 18.x is supported. However, a computer is required. For more information, please check out [the official wiki](https://wiki.angelauramc.dev/wiki/faq/ios/JIT.html#what-are-the-methods-to-enable-jit)
+Key Features
 
-### Setting up to sideload
-Amethyst can be sideloaded in many ways. Our recommended solution is to install [TrollStore](https://github.com/opa334/TrollStore) if your iOS version supports it. Installing with TrollStore allows you to permanently sign the application, automatically enable JIT, and increase memory limits.
+* Java Runtime Management: Support for Java 8, 17, 21 and 25 runtime management.
+* Multiple Graphics Backends: GL4ES, MetalANGLE, MobileGlues and an SDL3/Vulkan-based graphics path.
+* Smart Renderer Selection: Renderer selection policies based on Minecraft versions and compatibility metadata.
+* Modrinth Integration: Browse and manage supported mods, modpacks, resource packs and shaders.
+* Touch Controls: Customizable on-screen layouts and touch interaction.
+* World Management: Import, export, duplicate, back up and restore Minecraft worlds.
+* Installation Management: Manage game installations, profiles and configuration.
+* Server Management: Import, export and inspect multiplayer server information.
+* Diagnostics: Log inspection, crash analysis suggestions and diagnostic reports.
 
-If you cannot, [AltStore](https://altstore.io) and [SideStore](https://sidestore.io) are your next best options.
-- Signing services that do not use your UDID (and use distribution certificates) are not supported, as Amethyst requires capabilities they do not allow. However, if you do managed to gain access to a Development certificate, due to it having the necessary entitlement (being com.apple.security.get-task-allow) to attach a debugger to the running process (enabling JIT), you may use a Development certificate.
-  
-- Only install sideloading software and Amethyst from trusted sources. We are not responsible for any harm caused by using unofficial software.
-- Jailbreaks also benefit from permenant signing, autoJIT, and increased memory limits. However, we do not recommend them on devices intended for regular use.
+Some features and graphics paths are still under development and may not work with every Minecraft version, mod loader or device.
 
-### Installing Amethyst
-#### Release build (TrollStore)
-1. Download an IPA of Amethyst in [Releases](https://github.com/AngelAuraMC/Amethyst-iOS/releases).
-2. Open the package in TrollStore using the share menu.
+Getting Started
 
-#### Release build (AltStore/SideStore trusted source)
-These builds will be available soon, stay tuned.
+Requirements
 
-#### Nightly builds
-*These builds can contain game-breaking bugs. Use with caution.*
-1. Download an IPA build of Amethyst in the [Actions tab](https://github.com/AngelAuraMC/Amethyst-iOS/actions).
-2. Open the downloaded IPA in your sideloading app to install.
+* An iPhone or iPad running iOS 14.0 or later for the base application.
+* iOS 15.0 or later is required for the SDL3/MoltenVK graphics path.
+* Sufficient available storage for Java runtimes, game files, mods and worlds.
+* A compatible installation and signing method.
 
-#### Nightly builds (AltStore/SideStore trusted sources)
-These builds will be available soon, stay tuned.
+Newer devices are recommended for a smoother gameplay experience.
 
-### Enabling JIT
-Amethyst makes use of **just-in-time compilation**, or JIT, to provide usable speeds for the end user. JIT is not supported on iOS without the application being debugged, so workarounds are required to enable it. You can use this chart to determine the best solution for you and your setup.
-| Application         | AltStore | SideStore | StikDebug | TrollStore | Jitterbug          | Jailbroken |
-|---------------------|----------|-----------|-----------|------------|--------------------|------------|
-| Requires ext-device | Yes      | Yes (#)   | Yes (#)   | No         | If VPN unavailable | No         |
-| Requires Wi-Fi      | Yes      | Yes (#)   | Yes (#)   | No         | Yes                | No         |
-| Auto enabled        | Yes (*)  | No        | Yes       | Yes        | No                 | Yes        |
+Installing Z Launcher
 
-(*) AltServer running on the local network is required.
-(#) Only the first time.
+Z Launcher is currently under active development. Development builds may contain unfinished features or compatibility issues.
 
-## Contributors
-Amethyst is amazing, and surprisingly stable, and it wouldn't be this way without the commmunity that helped and contribute to the project! Some notable names:
+Development Builds
 
-@crystall1nedev - Project manager, iOS port developer  
-@khanhduytran0 - iOS port developer  
-@artdeell  
-@Mathius-Boulay  
-@zhuowei  
-@jkcoxson   
-@Diatrus 
+1. Open the GitHub Actions page.
+2. Select a successful development workflow run.
+3. Download the appropriate IPA or TIPA artifact.
+4. Install it using a compatible installation method.
 
-## Third party components and their licenses
-- [Caciocavallo](https://github.com/PojavLauncherTeam/caciocavallo): [GNU GPLv2 License](https://github.com/PojavLauncherTeam/caciocavallo/blob/master/LICENSE).
-- [jsr305](https://code.google.com/p/jsr-305): [3-Clause BSD License](http://opensource.org/licenses/BSD-3-Clause).
-- [Boardwalk](https://github.com/zhuowei/Boardwalk): [Apache 2.0 License](https://github.com/zhuowei/Boardwalk/blob/master/LICENSE) 
-- [GL4ES](https://github.com/ptitSeb/gl4es) by @lunixbochs @ptitSeb: [MIT License](https://github.com/ptitSeb/gl4es/blob/master/LICENSE).
-- [Mesa 3D Graphics Library](https://gitlab.freedesktop.org/mesa/mesa): [MIT License](https://docs.mesa3d.org/license.html).
-- [MetalANGLE](https://github.com/khanhduytran0/metalangle) by @kakashidinho and ANGLE team: [BSD 2.0 License](https://github.com/kakashidinho/metalangle/blob/master/LICENSE).
-- [MoltenVK](https://github.com/KhronosGroup/MoltenVK): [Apache 2.0 License](https://github.com/KhronosGroup/MoltenVK/blob/master/LICENSE).
-- [openal-soft](https://github.com/kcat/openal-soft): [LGPLv2 License](https://github.com/kcat/openal-soft/blob/master/COPYING).
-- [Azul Zulu JDK](https://www.azul.com/downloads/?package=jdk): [GNU GPLv2 License](https://openjdk.java.net/legal/gplv2+ce.html).
-- [LWJGL3](https://github.com/PojavLauncherTeam/lwjgl3): [BSD-3 License](https://github.com/LWJGL/lwjgl3/blob/master/LICENSE.md).
-- [LWJGLX](https://github.com/PojavLauncherTeam/lwjglx) (LWJGL2 API compatibility layer for LWJGL3): unknown license.
-- [DBNumberedSlider](https://github.com/khanhduytran0/DBNumberedSlider): [Apache 2.0 License](https://github.com/immago/DBNumberedSlider/blob/master/LICENSE)
-- [fishhook](https://github.com/khanhduytran0/fishhook): [BSD-3 License](https://github.com/facebook/fishhook/blob/main/LICENSE).
-- [shaderc](https://github.com/khanhduytran0/shaderc) (used by Vulkan rendering mods): [Apache 2.0 License](https://github.com/google/shaderc/blob/main/LICENSE).
-- [NRFileManager](https://github.com/mozilla-mobile/firefox-ios/tree/b2f89ac40835c5988a1a3eb642982544e00f0f90/ThirdParty/NRFileManager): [MPL-2.0 License](https://www.mozilla.org/en-US/MPL/2.0)
-- [AltKit](https://github.com/rileytestut/AltKit)
-- [UnzipKit](https://github.com/abbeycode/UnzipKit): [BSD-2 License](https://github.com/abbeycode/UnzipKit/blob/master/LICENSE).
-- [DyldDeNeuralyzer](https://github.com/xpn/DyldDeNeuralyzer): bypasses Library Validation for loading external runtime
-- Thanks to [MCHeads](https://mc-heads.net) for providing Minecraft avatars.
+Only use artifacts from successful builds whose packaging and verification steps have completed.
+
+Sideloading
+
+Supported installation methods may include:
+
+* SideStore
+* AltStore
+* TrollStore, on compatible devices and iOS versions.
+
+JIT availability depends on the installation method, signing configuration, iOS version and device environment. Z Launcher cannot grant itself JIT permission.
+
+Java and Graphics Compatibility
+
+Z Launcher provides multiple Java runtime and graphics options. Compatibility depends on the Minecraft version, loader, installed mods and native libraries.
+
+The SDL3/Vulkan path is intended for newer Minecraft versions and requires its matching native runtime. Do not mix incompatible LWJGL versions or native libraries.
+
+Automatic renderer selection is a compatibility policy, not a guarantee that every modpack will work.
+
+Mod and Modpack Support
+
+Z Launcher integrates with Modrinth for supported content discovery and installation.
+
+Supported content includes:
+
+* Mods
+* Modpacks
+* Resource packs
+* Shaders
+
+Modpack imports validate archive contents and supported paths before installation.
+
+CurseForge API integration and complete Forge/NeoForge automation are not yet available for every workflow.
+
+Project Status
+
+Z Launcher is actively developed.
+
+The project is still working toward:
+
+* Broader Minecraft version compatibility.
+* More reliable renderer selection.
+* Improved mod loader and modpack support.
+* Better download recovery.
+* Full per-version game-directory isolation.
+* More extensive real-device testing.
+
+Successful compilation does not guarantee that every feature works on every iPhone or iPad.
+
+Upstream Acknowledgements
+
+Z Launcher builds upon existing open-source projects and technologies, including PojavLauncher, Amethyst and Boardwalk.
+
+We acknowledge the original developers and contributors whose work makes this project possible. Z Launcher is an independent project and is not an official Mojang or Microsoft product.
+
+Third-Party Components and Licenses
+
+The following projects and components are part of the project’s upstream foundations or dependencies:
+
+* Caciocavallo - GNU GPLv2.
+* jsr305 - 3-Clause BSD.
+* Boardwalk - Apache 2.0.
+* GL4ES - MIT.
+* Mesa 3D Graphics Library - MIT.
+* MetalANGLE - BSD 2.0.
+* MoltenVK - Apache 2.0.
+* openal-soft - LGPLv2.
+* Azul Zulu JDK - GNU GPLv2 with Classpath Exception.
+* LWJGL3 - BSD-3.
+* LWJGLX - LWJGL2 API compatibility layer.
+* DBNumberedSlider - Apache 2.0.
+* fishhook - BSD-3.
+* shaderc - Apache 2.0.
+* NRFileManager - MPL-2.0.
+* AltKit.
+* UnzipKit - BSD-2.
+* DyldDeNeuralyzer.
+
+See the repository’s LICENSE and individual upstream license notices for applicable terms.
+
+Thanks to MCHeads for Minecraft avatar assets.
+
+⸻
+
+<div align="center">
+
+Z Launcher
+
+Your next world starts here.
+
+</div>
