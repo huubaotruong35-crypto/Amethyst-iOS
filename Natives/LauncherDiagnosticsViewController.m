@@ -24,11 +24,18 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+    UIBarButtonItem *analyzeItem = [[UIBarButtonItem alloc]
+        initWithTitle:@"Analyze"
+                style:UIBarButtonItemStylePlain
+               target:self
+               action:@selector(analyzeLatestLog)];
+    analyzeItem.accessibilityLabel = @"Analyze latest Minecraft log";
+    UIBarButtonItem *shareItem = [[UIBarButtonItem alloc]
         initWithTitle:@"Share report"
                 style:UIBarButtonItemStyleDone
                target:self
                action:@selector(shareDiagnosticReport)];
+    self.navigationItem.rightBarButtonItems = @[shareItem, analyzeItem];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 64.0;
     self.tableView.tableFooterView = [UIView new];
@@ -230,6 +237,109 @@
                 gameRoot:self.gameDirectory
            isCrashReport:(indexPath.section == 1)];
     [self.navigationController pushViewController:viewer animated:YES];
+}
+
+
+- (void)analyzeLatestLog {
+    NSDictionary *entry = nil;
+    for (NSDictionary *candidate in self.logEntries) {
+        NSString *path = [candidate[@"path"] isKindOfClass:NSString.class] ? candidate[@"path"] : nil;
+        if (![path.pathExtension.lowercaseString isEqualToString:@"gz"]) {
+            entry = candidate;
+            break;
+        }
+    }
+    if (!entry) entry = self.crashEntries.firstObject;
+    NSString *path = [entry[@"path"] isKindOfClass:NSString.class] ? entry[@"path"] : nil;
+    if (path.length == 0 || ![ZLauncherGameDataUtils isPath:path insideDirectory:self.gameDirectory]) {
+        [self showDiagnosticsError:@"No readable game log or crash report was found for this installation."];
+        return;
+    }
+
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    unsigned long long fileSize = [attributes[NSFileSize] unsignedLongLongValue];
+    if (![attributes[NSFileType] isEqualToString:NSFileTypeRegular] ||
+        fileSize == 0 || fileSize > 25ULL * 1024ULL * 1024ULL) {
+        [self showDiagnosticsError:@"The latest log is empty, unavailable, or exceeds the 25 MB analysis limit."];
+        return;
+    }
+
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) {
+        [self showDiagnosticsError:@"Z Launcher could not open the latest log for analysis."];
+        return;
+    }
+    const unsigned long long maximumReadBytes = 5ULL * 1024ULL * 1024ULL;
+    if (fileSize > maximumReadBytes) [handle seekToFileOffset:fileSize - maximumReadBytes];
+    NSData *data = [handle readDataToEndOfFile];
+    [handle closeFile];
+    NSString *logText = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (logText.length == 0) {
+        [self showDiagnosticsError:@"The latest log is not readable UTF-8 text. Share the original file for manual review."];
+        return;
+    }
+    NSString *lower = logText.lowercaseString;
+    NSMutableArray<NSString *> *findings = [NSMutableArray array];
+
+    if ([lower containsString:@"outofmemoryerror"] ||
+        [lower containsString:@"java heap space"] ||
+        [lower containsString:@"could not reserve enough space for object heap"]) {
+        [findings addObject:@"Memory allocation: the log contains an out-of-memory marker. A smaller heap, fewer loaded mods, or more available device memory may help. Increasing the heap is not always safer on iOS."];
+    }
+    if ([lower containsString:@"unsupportedclassversionerror"] ||
+        [lower containsString:@"class file version"]) {
+        [findings addObject:@"Java compatibility: a class-version marker was found. Check that the selected Java runtime meets the Minecraft or mod loader requirement."];
+    }
+    if ([lower containsString:@"noclassdeffounderror"] ||
+        [lower containsString:@"classnotfoundexception"]) {
+        [findings addObject:@"Missing class or dependency: a required Java class could not be loaded. Check the mod loader, required libraries, and whether the mod matches this Minecraft version."];
+    }
+    if ([lower containsString:@"mixinapplyerror"] ||
+        [lower containsString:@"mixin apply failed"] ||
+        [lower containsString:@"modloadingexception"] ||
+        [lower containsString:@"failed to load mod"]) {
+        [findings addObject:@"Mod or loader initialization: the log contains a mod-loading or Mixin failure. Review the first reported mod and its required dependencies before removing anything."];
+    }
+    if ([lower containsString:@"glfwerror"] ||
+        [lower containsString:@"failed to create window"] ||
+        [lower containsString:@"sdl_init"] ||
+        [lower containsString:@"vk_error"]) {
+        [findings addObject:@"Graphics or window initialization: the log contains a GLFW, SDL, or Vulkan marker. Check the selected renderer/backend against this Minecraft version before changing multiple graphics settings."];
+    }
+    if ([lower containsString:@"exc_bad_access"] ||
+        [lower containsString:@"sigsegv"] ||
+        [lower containsString:@"segmentation fault"]) {
+        [findings addObject:@"Native crash: the log contains a low-level process failure. The marker alone cannot identify the faulty renderer, library, or mod. Keep the full log and compare against a known-good configuration."];
+    }
+    if ([lower containsString:@"checksum mismatch"] ||
+        [lower containsString:@"integrity verification failed"] ||
+        [lower containsString:@"failed to download"]) {
+        [findings addObject:@"Download or file integrity: a download/checksum failure was recorded. Retry the affected download and keep the existing installed file until the replacement verifies."];
+    }
+
+    NSMutableString *message = [NSMutableString string];
+    if (findings.count == 0) {
+        [message appendString:@"No common failure marker was recognized in the latest part of this log. That does not prove the log is clean. Open the log viewer and inspect the first error above the final crash summary."];
+    } else {
+        for (NSUInteger index = 0; index < MIN(findings.count, 4); index++) {
+            [message appendFormat:@"• %@%@", findings[index], index + 1 < MIN(findings.count, 4) ? @"\n\n" : @""];
+        }
+        [message appendString:@"\n\nThese are possible causes inferred from log text, not a guaranteed diagnosis. Check the surrounding lines before changing your installation."];
+    }
+
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Crash Detective"
+        message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Open log" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        LauncherLogViewerViewController *viewer = [[LauncherLogViewerViewController alloc]
+            initWithFilePath:path
+                    gameRoot:self.gameDirectory
+               isCrashReport:[self.crashEntries containsObject:entry]];
+        [self.navigationController pushViewController:viewer animated:YES];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)shareDiagnosticReport {

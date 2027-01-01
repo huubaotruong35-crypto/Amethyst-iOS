@@ -159,7 +159,7 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 
 // Add file to the queue. Downloads are staged beside the destination and only replace
 // the installed copy after the publisher's size/checksum metadata has been verified.
-- (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)())success {
+- (NSURLSessionDownloadTask *)createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)(void))success {
     NSURL *downloadURL = [NSURL URLWithString:url ?: @""];
     if (!downloadURL || ![@[@"https"] containsObject:downloadURL.scheme.lowercaseString]) {
         [self finishDownloadWithErrorString:[NSString stringWithFormat:@"Invalid HTTPS download URL for %@", altName ?: path.lastPathComponent]];
@@ -319,7 +319,7 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
                 self.metadata = inheritsFromDict;
             }
         }
-        [MinecraftResourceUtils tweakVersionJson:self.metadata];
+        [MinecraftResourceUtils tweakVersionJson:self.metadata gameDirectory:gameDirectory];
         success();
     };
 

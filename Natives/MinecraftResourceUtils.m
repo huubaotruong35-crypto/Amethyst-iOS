@@ -96,6 +96,12 @@
 }
 
 + (void)tweakVersionJson:(NSMutableDictionary *)json {
+    const char *globalDirectory = getenv("GAME_DIR");
+    NSString *gameDirectory = globalDirectory ? [NSString stringWithUTF8String:globalDirectory] : @"";
+    [self tweakVersionJson:json gameDirectory:gameDirectory];
+}
+
++ (void)tweakVersionJson:(NSMutableDictionary *)json gameDirectory:(NSString *)gameDirectory {
     if (![json isKindOfClass:NSMutableDictionary.class]) return;
 
     // Exclude some libraries, while tolerating incomplete legacy/custom metadata.
@@ -200,7 +206,7 @@
     json[@"arguments"] = mutableArguments;
     NSDictionary *varArgMap = @{
         @"${classpath_separator}": @":",
-        @"${library_directory}": [NSString stringWithFormat:@"%s/libraries", getenv("GAME_DIR") ?: ""],
+        @"${library_directory}": [NSString stringWithFormat:@"%@/libraries", gameDirectory ?: @""],
         @"${version_name}": json[@"id"] ?: @""
     };
 

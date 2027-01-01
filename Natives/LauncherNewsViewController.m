@@ -19,6 +19,7 @@
 @property(nonatomic, strong) UILabel *accountStatusLabel;
 @property(nonatomic, strong) UILabel *jitStatusLabel;
 @property(nonatomic, strong) UILabel *rendererStatusLabel;
+@property(nonatomic, strong) CAGradientLayer *heroGradientLayer;
 @end
 
 @implementation LauncherNewsViewController
@@ -121,18 +122,18 @@
     contentStack.alignment = UIStackViewAlignmentFill;
     [self.dashboardScrollView addSubview:contentStack];
 
-    UILabel *eyebrow = [self labelWithText:@"Z LAUNCHER  •  iOS"
-                                      size:12.0
+    UILabel *eyebrow = [self labelWithText:@"Z LAUNCHER  /  MINECRAFT JAVA"
+                                      size:11.0
                                     weight:UIFontWeightBold
-                                     color:ZLThemeSecondaryTextColor()];
-    UILabel *headline = [self labelWithText:@"Your Minecraft starts here."
+                                     color:[UIColor.whiteColor colorWithAlphaComponent:0.82]];
+    UILabel *headline = [self labelWithText:@"Your next world starts here."
                                        size:28.0
                                      weight:UIFontWeightBold
-                                      color:ZLThemeTextColor()];
-    UILabel *intro = [self labelWithText:@"Minecraft: Java Edition, built around your installations."
-                                    size:15.0
-                                  weight:UIFontWeightRegular
-                                   color:UIColor.secondaryLabelColor];
+                                      color:UIColor.whiteColor];
+    UILabel *intro = [self labelWithText:@"Choose an installation, hit Play, and get into Minecraft."
+                                    size:14.0
+                                  weight:UIFontWeightMedium
+                                   color:[UIColor.whiteColor colorWithAlphaComponent:0.88]];
 
     UIImageView *brandLogo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"AppLogo"]];
     brandLogo.translatesAutoresizingMaskIntoConstraints = NO;
@@ -150,9 +151,47 @@
     brandRow.spacing = 10.0;
 
     UIStackView *headerStack = [[UIStackView alloc] initWithArrangedSubviews:@[brandRow, headline, intro]];
+    headerStack.translatesAutoresizingMaskIntoConstraints = NO;
     headerStack.axis = UILayoutConstraintAxisVertical;
-    headerStack.spacing = 7.0;
-    [contentStack addArrangedSubview:headerStack];
+    headerStack.spacing = 8.0;
+
+    UIView *heroCard = [UIView new];
+    heroCard.translatesAutoresizingMaskIntoConstraints = NO;
+    heroCard.backgroundColor = ZLThemePrimaryColor();
+    heroCard.layer.cornerRadius = 27.0;
+    heroCard.layer.cornerCurve = kCACornerCurveContinuous;
+    heroCard.layer.borderWidth = 1.0;
+    heroCard.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.18].CGColor;
+    heroCard.clipsToBounds = YES;
+
+    self.heroGradientLayer = [CAGradientLayer layer];
+    self.heroGradientLayer.startPoint = CGPointMake(0.0, 0.0);
+    self.heroGradientLayer.endPoint = CGPointMake(1.0, 1.0);
+    self.heroGradientLayer.colors = @[
+        ZLThemePrimaryColor().CGColor,
+        ZLThemeAccentColor().CGColor,
+        [UIColor colorWithRed:0.10 green:0.17 blue:0.29 alpha:1.0].CGColor
+    ];
+    [heroCard.layer insertSublayer:self.heroGradientLayer atIndex:0];
+
+    UIImageView *heroMark = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"gamecontroller.fill"]];
+    heroMark.translatesAutoresizingMaskIntoConstraints = NO;
+    heroMark.contentMode = UIViewContentModeScaleAspectFit;
+    heroMark.tintColor = UIColor.whiteColor;
+    heroMark.alpha = 0.10;
+    [heroCard addSubview:heroMark];
+    [heroCard addSubview:headerStack];
+    [NSLayoutConstraint activateConstraints:@[
+        [headerStack.leadingAnchor constraintEqualToAnchor:heroCard.leadingAnchor constant:22.0],
+        [headerStack.trailingAnchor constraintEqualToAnchor:heroCard.trailingAnchor constant:-22.0],
+        [headerStack.topAnchor constraintEqualToAnchor:heroCard.topAnchor constant:22.0],
+        [headerStack.bottomAnchor constraintEqualToAnchor:heroCard.bottomAnchor constant:-22.0],
+        [heroMark.trailingAnchor constraintEqualToAnchor:heroCard.trailingAnchor constant:18.0],
+        [heroMark.centerYAnchor constraintEqualToAnchor:heroCard.centerYAnchor],
+        [heroMark.widthAnchor constraintEqualToConstant:124.0],
+        [heroMark.heightAnchor constraintEqualToConstant:124.0]
+    ]];
+    [contentStack addArrangedSubview:heroCard];
 
     UIImageView *installationIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"shippingbox.fill"]];
     installationIcon.translatesAutoresizingMaskIntoConstraints = NO;
@@ -230,23 +269,23 @@
     quickActions.distribution = UIStackViewDistributionFillEqually;
     [contentStack addArrangedSubview:quickActions];
 
-    UIButton *worldsButton = [self buttonWithTitle:@"Manage Worlds & Saves"
+    UIButton *worldsButton = [self buttonWithTitle:@"Worlds"
                                               symbol:@"globe.americas.fill"
                                              primary:NO
                                               action:@selector(openWorldManager:)];
-    [contentStack addArrangedSubview:worldsButton];
-
-     UIButton *filesButton = [self buttonWithTitle:@"File Manager"
-                                              symbol:@"folder.fill"
-                                             primary:NO
-                                              action:@selector(openFileManager:)];
-     [contentStack addArrangedSubview:filesButton];
-
-     UIButton *serversButton = [self buttonWithTitle:@"Multiplayer servers"
+    UIButton *filesButton = [self buttonWithTitle:@"Files"
+                                             symbol:@"folder.fill"
+                                            primary:NO
+                                             action:@selector(openFileManager:)];
+    UIButton *serversButton = [self buttonWithTitle:@"Servers"
                                                symbol:@"network"
                                               primary:NO
                                                action:@selector(openServerManager:)];
-     [contentStack addArrangedSubview:serversButton];
+    UIStackView *worldTools = [[UIStackView alloc] initWithArrangedSubviews:@[worldsButton, filesButton, serversButton]];
+    worldTools.axis = UILayoutConstraintAxisHorizontal;
+    worldTools.spacing = 8.0;
+    worldTools.distribution = UIStackViewDistributionFillEqually;
+    [contentStack addArrangedSubview:worldTools];
 
     UIImageView *libraryIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"]];
     libraryIcon.translatesAutoresizingMaskIntoConstraints = NO;
@@ -380,6 +419,16 @@
         (roundf(NSProcessInfo.processInfo.physicalMemory / 0x1000000) < 3900)) {
         [self showWarningAlert:@"limited_ram" hasPreference:YES exitWhenCompleted:NO];
     }
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.heroGradientLayer.frame = self.heroGradientLayer.superlayer.bounds;
+    self.heroGradientLayer.colors = @[
+        ZLThemePrimaryColor().CGColor,
+        ZLThemeAccentColor().CGColor,
+        [UIColor colorWithRed:0.10 green:0.17 blue:0.29 alpha:1.0].CGColor
+    ];
 }
 
 - (void)viewWillAppear:(BOOL)animated {

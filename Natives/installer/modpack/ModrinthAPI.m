@@ -3,6 +3,7 @@
 #import "MinecraftResourceDownloadTask.h"
 #import "ModrinthAPI.h"
 #import "PLProfiles.h"
+#import "LauncherPreferences.h"
 #import "ZLauncherGameDataUtils.h"
 
 static BOOL ZLauncherIsSafeVersionComponent(NSString *value) {
@@ -25,6 +26,80 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
         cursor = parent;
     }
     return YES;
+}
+
+
+static NSError *ZLRawModpackImportError(NSInteger code, NSString *message) {
+    return [NSError errorWithDomain:@"ZLauncherRawModpack"
+                               code:code
+                           userInfo:@{NSLocalizedDescriptionKey:message ?: @"The ZIP modpack could not be imported."}];
+}
+
+static BOOL ZLCopyRawPackVersionMetadata(NSString *sourceRoot,
+                                         NSString *destinationRoot,
+                                         NSString *versionID,
+                                         NSUInteger depth,
+                                         NSMutableSet<NSString *> *visited,
+                                         NSError **error) {
+    if (depth > 8 || !ZLauncherIsSafeVersionComponent(versionID) || [visited containsObject:versionID]) {
+        if (error) *error = ZLRawModpackImportError(1, @"The selected installation has invalid or cyclic version inheritance metadata.");
+        return NO;
+    }
+    [visited addObject:versionID];
+
+    NSString *relative = [NSString stringWithFormat:@"versions/%@/%@.json", versionID, versionID];
+    NSString *sourcePath = [[sourceRoot stringByAppendingPathComponent:relative] stringByStandardizingPath];
+    NSString *destinationPath = [[destinationRoot stringByAppendingPathComponent:relative] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:sourcePath insideDirectory:sourceRoot] ||
+        ![ZLauncherGameDataUtils isPath:destinationPath insideDirectory:destinationRoot] ||
+        ZLauncherModpackPathHasSymlink(sourcePath, sourceRoot) ||
+        ZLauncherModpackPathHasSymlink(sourcePath.stringByDeletingLastPathComponent, sourceRoot)) {
+        if (error) *error = ZLRawModpackImportError(2, [NSString stringWithFormat:@"Version metadata for %@ is missing or crosses an unsafe path.", versionID]);
+        return NO;
+    }
+
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:sourcePath error:nil];
+    if (![attributes[NSFileType] isEqualToString:NSFileTypeRegular] ||
+        [attributes[NSFileSize] unsignedLongLongValue] > 8ULL * 1024ULL * 1024ULL) {
+        if (error) *error = ZLRawModpackImportError(3, [NSString stringWithFormat:@"Version metadata for %@ is missing or exceeds the safe size limit.", versionID]);
+        return NO;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:sourcePath options:NSDataReadingMappedIfSafe error:error];
+    id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:error] : nil;
+    if (![parsed isKindOfClass:NSDictionary.class]) {
+        if (error && !*error) *error = ZLRawModpackImportError(4, [NSString stringWithFormat:@"Version metadata for %@ is not valid JSON.", versionID]);
+        return NO;
+    }
+
+    NSString *parentID = [parsed[@"inheritsFrom"] isKindOfClass:NSString.class] ? parsed[@"inheritsFrom"] : nil;
+    NSString *destinationDirectory = destinationPath.stringByDeletingLastPathComponent;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:destinationDirectory
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:error]) return NO;
+    if (![data writeToFile:destinationPath options:NSDataWritingAtomic error:error]) return NO;
+
+    if (parentID.length > 0) {
+        return ZLCopyRawPackVersionMetadata(sourceRoot, destinationRoot, parentID,
+                                            depth + 1, visited, error);
+    }
+    return YES;
+}
+
+static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
+    NSString *candidate = [filename stringByDeletingPathExtension];
+    NSMutableCharacterSet *allowed = [[NSCharacterSet alphanumericCharacterSet] mutableCopy];
+    [allowed addCharactersInString:@" _-()."];
+    NSMutableString *clean = [NSMutableString string];
+    for (NSUInteger index = 0; index < candidate.length; index++) {
+        unichar character = [candidate characterAtIndex:index];
+        if ([allowed characterIsMember:character]) [clean appendFormat:@"%C", character];
+        else [clean appendString:@" "];
+    }
+    NSString *trimmed = [clean stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    while ([trimmed containsString:@"  "]) trimmed = [trimmed stringByReplacingOccurrencesOfString:@"  " withString:@" "];
+    if (trimmed.length > 36) trimmed = [trimmed substringToIndex:36];
+    return trimmed.length > 0 ? [@"Imported · " stringByAppendingString:trimmed] : @"Imported ZIP";
 }
 
 @implementation ModrinthAPI
@@ -140,6 +215,118 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
     item[@"versionDetailsLoaded"] = @(YES);
 }
 
+
+- (void)installPlainGameArchiveAtPath:(NSString *)packagePath
+                      destinationPath:(NSString *)destPath
+                           downloader:(MinecraftResourceDownloadTask *)downloader {
+    NSError *workError = nil;
+    NSDictionary *selectedProfile = [PLProfiles.current.selectedProfile copy] ?: @{};
+    NSString *sourceGameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile error:&workError];
+    NSString *versionID = [selectedProfile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? selectedProfile[@"lastVersionId"] : nil;
+    if ([versionID isEqualToString:@"latest-release"]) versionID = getPrefObject(@"internal.latest_version.release");
+    else if ([versionID isEqualToString:@"latest-snapshot"]) versionID = getPrefObject(@"internal.latest_version.snapshot");
+
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    if (sourceGameDirectory.length == 0 || instancesBase.length == 0 ||
+        ![ZLauncherGameDataUtils isPath:sourceGameDirectory insideDirectory:instancesBase] ||
+        !ZLauncherIsSafeVersionComponent(versionID)) {
+        [NSFileManager.defaultManager removeItemAtPath:destPath error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [downloader finishDownloadWithErrorString:workError.localizedDescription ?: @"A plain ZIP uses the currently selected installation's Minecraft version and loader. Select a valid installed version first, then import again."];
+        return;
+    }
+
+    NSString *sourceVersionJSON = [[sourceGameDirectory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"versions/%@/%@.json", versionID, versionID]] stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:sourceVersionJSON insideDirectory:sourceGameDirectory] ||
+        ![NSFileManager.defaultManager fileExistsAtPath:sourceVersionJSON]) {
+        [NSFileManager.defaultManager removeItemAtPath:destPath error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The selected installation does not have metadata for %@ yet. Install that Minecraft version and its loader before importing a plain ZIP.", versionID]];
+        return;
+    }
+
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&workError];
+    if (!archive || workError) {
+        [NSFileManager.defaultManager removeItemAtPath:destPath error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [downloader finishDownloadWithErrorString:workError.localizedDescription ?: @"The ZIP archive could not be opened."];
+        return;
+    }
+
+    if (![NSFileManager.defaultManager createDirectoryAtPath:destPath
+                                withIntermediateDirectories:YES
+                                                 attributes:nil
+                                                      error:&workError]) {
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [downloader finishDownloadWithErrorString:workError.localizedDescription ?: @"Could not create an isolated installation for this ZIP."];
+        return;
+    }
+
+    [ModpackUtils archive:archive extractGameContentsToPath:destPath error:&workError];
+    if (!workError) {
+        NSMutableSet<NSString *> *visited = [NSMutableSet set];
+        if (!ZLCopyRawPackVersionMetadata(sourceGameDirectory, destPath, versionID, 0, visited, &workError) && !workError) {
+            workError = ZLRawModpackImportError(5, @"Could not copy the selected Minecraft version metadata into the new installation.");
+        }
+    }
+    if (workError) {
+        [NSFileManager.defaultManager removeItemAtPath:destPath error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [downloader finishDownloadWithErrorString:workError.localizedDescription ?: @"The ZIP import failed. No partial installation was kept."];
+        return;
+    }
+
+    NSString *standardBase = instancesBase.stringByStandardizingPath;
+    NSString *standardDestination = destPath.stringByStandardizingPath;
+    if (![ZLauncherGameDataUtils isPath:standardDestination insideDirectory:standardBase] ||
+        standardDestination.length <= standardBase.length + 1) {
+        [NSFileManager.defaultManager removeItemAtPath:destPath error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [downloader finishDownloadWithErrorString:@"The new ZIP installation path could not be made relative to the installations directory."];
+        return;
+    }
+
+    NSString *profileName = ZLSafeImportedPackProfileName(packagePath.lastPathComponent);
+    NSUInteger suffix = 2;
+    NSString *baseName = profileName;
+    while (PLProfiles.current.profiles[profileName] != nil) {
+        profileName = [NSString stringWithFormat:@"%@ (%lu)", baseName, (unsigned long)suffix++];
+        if (suffix > 10000) {
+            [NSFileManager.defaultManager removeItemAtPath:destPath error:nil];
+            [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+            [downloader finishDownloadWithErrorString:@"Too many installations already use imported ZIP names."];
+            return;
+        }
+    }
+
+    NSString *relativeGameDir = [standardDestination substringFromIndex:standardBase.length + 1];
+    if (![ModpackUtils isSafeRelativePath:relativeGameDir]) {
+        [NSFileManager.defaultManager removeItemAtPath:destPath error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [downloader finishDownloadWithErrorString:@"The imported ZIP installation path failed validation."];
+        return;
+    }
+
+    NSMutableDictionary *newProfile = [NSMutableDictionary dictionary];
+    for (NSString *key in @[@"javaVersion", @"renderer", @"defaultTouchCtrl", @"defaultGamepadCtrl", @"javaArgs"]) {
+        id value = selectedProfile[key];
+        if (value != nil) newProfile[key] = value;
+    }
+    newProfile[@"gameDir"] = relativeGameDir;
+    newProfile[@"name"] = profileName;
+    newProfile[@"lastVersionId"] = versionID;
+    PLProfiles.current.profiles[profileName] = newProfile;
+    PLProfiles.current.selectedProfileName = profileName;
+    [PLProfiles.current save];
+
+    [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+    NSLog(@"[ZLauncherModpack] Imported plain ZIP %@ using Minecraft %@ from the previously selected profile into isolated installation %@.",
+          packagePath.lastPathComponent, versionID, profileName);
+    [downloader completeModpackPreparation];
+}
+
 - (void)downloader:(MinecraftResourceDownloadTask *)downloader submitDownloadTasksFromPackage:(NSString *)packagePath toPath:(NSString *)destPath {
     NSError *error = nil;
     UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&error];
@@ -152,10 +339,17 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
     id parsedIndex = indexData ? [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error] : nil;
     if (error || ![parsedIndex isKindOfClass:NSDictionary.class]) {
         NSData *curseForgeManifest = [archive extractDataFromFile:@"manifest.json" error:nil];
-        NSString *message = curseForgeManifest.length > 0
-            ? @"This is a CurseForge export ZIP. Automatic downloads require the official CurseForge API and a user-configured API key, which is not set up yet. No files were installed."
-            : @"This ZIP does not contain a root modrinth.index.json manifest. Import a Modrinth .mrpack (or a ZIP exported in Modrinth format). Raw ZIPs need a Minecraft version and loader selection before they can be installed.";
-        [downloader finishDownloadWithErrorString:message];
+        if (curseForgeManifest.length > 0) {
+            [downloader finishDownloadWithErrorString:@"This is a CurseForge export ZIP. Automatic downloads of files referenced by its manifest still require the official CurseForge API and a user-configured API key. No files were installed."];
+        } else if (indexData.length > 0) {
+            [downloader finishDownloadWithErrorString:@"The ZIP contains modrinth.index.json, but the manifest is invalid or unsupported. The archive was not installed."];
+        } else {
+            // A plain game-folder ZIP is imported into a new isolated profile using the
+            // currently selected Minecraft version and loader. The version JSON chain is
+            // copied, while libraries and assets are downloaded/verified by the normal
+            // launcher path when that installation is first started.
+            [self installPlainGameArchiveAtPath:packagePath destinationPath:destPath downloader:downloader];
+        }
         return;
     }
 

@@ -207,6 +207,183 @@ static BOOL ZLauncherHasSymlinkInPath(NSString *path, NSString *root) {
     if (operationError && error) *error = operationError;
 }
 
+
++ (void)archive:(UZKArchive *)archive extractGameContentsToPath:(NSString *)path error:(NSError **)error {
+    if (error) *error = nil;
+    if (![archive isKindOfClass:UZKArchive.class] || ![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
+        if (error) *error = ZLauncherModpackArchiveError(30, @"The ZIP archive or installation destination is invalid.");
+        return;
+    }
+
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    BOOL isDirectory = NO;
+    NSError *operationError = nil;
+    if (instancesBase.length == 0 || ![ZLauncherGameDataUtils isPath:path insideDirectory:instancesBase] ||
+        [path.stringByStandardizingPath isEqualToString:instancesBase.stringByStandardizingPath]) {
+        if (error) *error = ZLauncherModpackArchiveError(31, @"The ZIP destination is outside the installations directory.");
+        return;
+    }
+    if (![manager fileExistsAtPath:path isDirectory:&isDirectory]) {
+        if (![manager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:&operationError]) {
+            if (error) *error = operationError ?: ZLauncherModpackArchiveError(32, @"Unable to create the installation folder.");
+            return;
+        }
+        isDirectory = YES;
+    }
+    NSDictionary *rootAttributes = [manager attributesOfItemAtPath:path error:&operationError];
+    if (!isDirectory || [rootAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink] ||
+        ZLauncherHasSymlinkInPath(path, instancesBase)) {
+        if (error) *error = operationError ?: ZLauncherModpackArchiveError(33, @"The ZIP destination is not a safe app-owned directory.");
+        return;
+    }
+
+    NSArray<UZKFileInfo *> *entries = [archive listFileInfo:&operationError];
+    if (![entries isKindOfClass:NSArray.class] || entries.count > 10000) {
+        if (error) *error = operationError ?: ZLauncherModpackArchiveError(34, @"The ZIP is unreadable or contains more than 10,000 entries.");
+        return;
+    }
+
+    NSSet<NSString *> *allowedRoots = [NSSet setWithArray:@[
+        @"mods", @"config", @"resourcepacks", @"shaderpacks",
+        @"defaultconfigs", @"kubejs", @"scripts"
+    ]];
+    NSSet<NSString *> *allowedRootFiles = [NSSet setWithArray:@[
+        @"options.txt", @"optionsof.txt", @"optionsshaders.txt"
+    ]];
+    NSMutableArray<NSDictionary *> *plan = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenFiles = [NSMutableSet set];
+    NSMutableSet<NSString *> *seenDirectories = [NSMutableSet set];
+    unsigned long long totalBytes = 0;
+    const unsigned long long maximumFileBytes = 256ULL * 1024ULL * 1024ULL;
+    const unsigned long long maximumTotalBytes = 1024ULL * 1024ULL * 1024ULL;
+
+    for (UZKFileInfo *entry in entries) {
+        NSString *archiveName = [entry.filename isKindOfClass:NSString.class] ? entry.filename : nil;
+        if (archiveName.length == 0) continue;
+        NSString *trimmed = archiveName;
+        while ([trimmed hasSuffix:@"/"]) trimmed = [trimmed substringToIndex:trimmed.length - 1];
+        if (trimmed.length == 0) continue;
+
+        NSArray<NSString *> *components = [trimmed componentsSeparatedByString:@"/"];
+        NSUInteger rootIndex = 0;
+        if (components.count > 0 &&
+            ![allowedRoots containsObject:components[0].lowercaseString] &&
+            ![allowedRootFiles containsObject:components[0].lowercaseString]) {
+            if (components.count < 2 ||
+                ![allowedRoots containsObject:components[1].lowercaseString] &&
+                ![allowedRootFiles containsObject:components[1].lowercaseString]) {
+                continue; // Ignore documentation and unrelated archive files.
+            }
+            rootIndex = 1; // Support ZIPs wrapped in one top-level pack folder or .minecraft/.
+        }
+
+        NSString *relative = [[components subarrayWithRange:NSMakeRange(rootIndex, components.count - rootIndex)] componentsJoinedByString:@"/"];
+        if (![self isSafeRelativePath:relative]) {
+            operationError = ZLauncherModpackArchiveError(35, [NSString stringWithFormat:@"Unsafe path in ZIP archive: %@", archiveName]);
+            break;
+        }
+        NSArray<NSString *> *relativeParts = [relative componentsSeparatedByString:@"/"];
+        NSString *topLevel = relativeParts.firstObject.lowercaseString;
+        BOOL isRootFile = relativeParts.count == 1 && [allowedRootFiles containsObject:topLevel];
+        if (![allowedRoots containsObject:topLevel] && !isRootFile) continue;
+        if (entry.isEncryptedWithPassword) {
+            operationError = ZLauncherModpackArchiveError(36, [NSString stringWithFormat:@"Password-protected ZIP entries are not supported: %@", relative]);
+            break;
+        }
+        if ((entry.posixPermissions & S_IFMT) == S_IFLNK) {
+            operationError = ZLauncherModpackArchiveError(37, [NSString stringWithFormat:@"Symbolic links are not allowed in ZIP imports: %@", relative]);
+            break;
+        }
+
+        NSString *canonical = [[relative precomposedStringWithCanonicalMapping] lowercaseString];
+        BOOL directoryEntry = entry.isDirectory || [archiveName hasSuffix:@"/"];
+        if (directoryEntry) {
+            if ([seenFiles containsObject:canonical]) {
+                operationError = ZLauncherModpackArchiveError(38, [NSString stringWithFormat:@"A directory conflicts with a file in the ZIP: %@", relative]);
+                break;
+            }
+            [seenDirectories addObject:canonical];
+        } else {
+            if ([seenFiles containsObject:canonical] || [seenDirectories containsObject:canonical]) {
+                operationError = ZLauncherModpackArchiveError(38, [NSString stringWithFormat:@"Duplicate ZIP path: %@", relative]);
+                break;
+            }
+            [seenFiles addObject:canonical];
+            if (entry.uncompressedSize > maximumFileBytes ||
+                totalBytes > maximumTotalBytes - entry.uncompressedSize) {
+                operationError = ZLauncherModpackArchiveError(39, @"The ZIP exceeds safe extraction limits (256 MB per file, 1 GB total).");
+                break;
+            }
+            totalBytes += entry.uncompressedSize;
+        }
+        [plan addObject:@{@"info":entry, @"relative":relative, @"directory":@(directoryEntry)}];
+    }
+
+    if (!operationError && plan.count == 0) {
+        operationError = ZLauncherModpackArchiveError(44, @"This ZIP contains no supported game content. Include mods, config, resourcepacks, shaderpacks, or a supported options file.");
+    }
+
+    if (!operationError) {
+        for (NSString *file in seenFiles) {
+            NSArray<NSString *> *parts = [file componentsSeparatedByString:@"/"];
+            NSMutableArray<NSString *> *parents = [NSMutableArray array];
+            for (NSUInteger index = 0; index + 1 < parts.count; index++) {
+                [parents addObject:parts[index]];
+                if ([seenFiles containsObject:[parents componentsJoinedByString:@"/"]]) {
+                    operationError = ZLauncherModpackArchiveError(40, [NSString stringWithFormat:@"A ZIP file conflicts with a child path: %@", file]);
+                    break;
+                }
+            }
+            if (operationError) break;
+
+            NSString *directoryPrefix = [file stringByAppendingString:@"/"];
+            for (NSString *directory in seenDirectories) {
+                if ([directory hasPrefix:directoryPrefix]) {
+                    operationError = ZLauncherModpackArchiveError(45, [NSString stringWithFormat:@"A ZIP file is also used as a parent directory: %@", file]);
+                    break;
+                }
+            }
+            if (operationError) break;
+        }
+    }
+    if (operationError) {
+        if (error) *error = operationError;
+        return;
+    }
+
+    for (NSDictionary *item in plan) {
+        NSString *relative = item[@"relative"];
+        NSString *target = [[path stringByAppendingPathComponent:relative] stringByStandardizingPath];
+        if (![ZLauncherGameDataUtils isPath:target insideDirectory:path] ||
+            ZLauncherHasSymlinkInPath(target, path) ||
+            ZLauncherHasSymlinkInPath(target.stringByDeletingLastPathComponent, path)) {
+            operationError = ZLauncherModpackArchiveError(41, [NSString stringWithFormat:@"A ZIP destination escaped the installation or crossed a symbolic link: %@", relative]);
+            break;
+        }
+        if ([item[@"directory"] boolValue]) {
+            if (![manager createDirectoryAtPath:target withIntermediateDirectories:YES attributes:nil error:&operationError]) break;
+            continue;
+        }
+
+        NSString *parent = target.stringByDeletingLastPathComponent;
+        if (![manager createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:&operationError]) break;
+        if (ZLauncherHasSymlinkInPath(parent, path)) {
+            operationError = ZLauncherModpackArchiveError(42, [NSString stringWithFormat:@"A ZIP destination contains a symbolic link: %@", relative]);
+            break;
+        }
+        UZKFileInfo *info = item[@"info"];
+        NSData *data = [archive extractData:info error:&operationError];
+        if (!data || data.length != info.uncompressedSize) {
+            if (!operationError) operationError = ZLauncherModpackArchiveError(43, [NSString stringWithFormat:@"Extracted size did not match ZIP metadata: %@", relative]);
+            break;
+        }
+        if (![data writeToFile:target options:NSDataWritingAtomic error:&operationError]) break;
+    }
+
+    if (operationError && error) *error = operationError;
+}
+
 + (NSDictionary *)infoForDependencies:(NSDictionary *)dependency {
     NSMutableDictionary *info = [NSMutableDictionary new];
     NSString *minecraftVersion = dependency[@"minecraft"];
