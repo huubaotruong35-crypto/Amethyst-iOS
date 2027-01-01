@@ -29,6 +29,11 @@ jobs:
           submodules: false
           fetch-depth: 1
 
+      - name: Run Z Launcher feature contract tests
+        run: |
+          set -euo pipefail
+          python3 Natives/scripts/test_zlauncher_feature_contract.py
+
       - name: Initialize required native dependencies
         run: |
           set -euo pipefail
