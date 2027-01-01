@@ -91,6 +91,7 @@ assert "openProjectWebsite:" in detail_ui
 assert "loadCategoriesForProjectType:" in modrinth_header
 assert 'getEndpoint:@"tag/category"' in modrinth_api
 assert 'categories:%@' in modrinth_api
+assert modrinth_api.count("- (NSMutableArray *)searchModWithFilters:") == 1
 assert "promptForCurseForgeAPIKey" in library
 assert "apiKeyButtonItem" in library
 assert "headers:requestHeaders" in library
