@@ -8,6 +8,9 @@ runtime = (root / "LauncherPrefManageJREViewController.m").read_text(encoding="u
 curse_api = (root / "installer/modpack/CurseForgeAPI.m").read_text(encoding="utf-8")
 curse_header = (root / "installer/modpack/CurseForgeAPI.h").read_text(encoding="utf-8")
 library = (root / "LauncherContentLibraryViewController.m").read_text(encoding="utf-8")
+modrinth_api = (root / "installer/modpack/ModrinthAPI.m").read_text(encoding="utf-8")
+modrinth_header = (root / "installer/modpack/ModrinthAPI.h").read_text(encoding="utf-8")
+detail_ui = (root / "LauncherModrinthProjectViewController.m").read_text(encoding="utf-8")
 home = (root / "LauncherNewsViewController.m").read_text(encoding="utf-8")
 preferences = (root / "LauncherPreferences.m").read_text(encoding="utf-8")
 cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -35,6 +38,10 @@ assert 'https://api.curseforge.com/v1' in curse_api
 assert 'getEndpoint:@"mods/search"' in curse_api
 assert 'sortMode isEqualToString:@"downloads"] ? 6' in curse_api
 assert 'sortMode isEqualToString:@"updated"] ? 3' in curse_api
+assert 'sortMode isEqualToString:@"newest"] ? 11' in curse_api
+assert 'sortMode isEqualToString:@"rating"] ? 12' in curse_api
+assert 'getEndpoint:@"categories"' in curse_api
+assert 'params[@"categoryId"] = @(categoryID)' in curse_api
 assert 'params[@"modLoaderType"] = loaderType' in curse_api
 assert "NSString *minecraftVersion = [safeFilters[@\"mcVersion\"] isKindOfClass:NSString.class]" in curse_api
 assert "NSString *loaderName = [safeFilters[@\"loader\"] isKindOfClass:NSString.class]" in curse_api
@@ -64,6 +71,16 @@ assert "NSLog" not in curse_api
 # the existing HTTPS/checksum/path-safe download pipeline.
 assert '@[@"Modrinth", @"CurseForge"]' in library
 assert "changeCatalogProvider:" in library
+assert "categoryFilterButton" in library
+assert "openCategoryFilter:" in library
+assert "categoryCache" in library
+assert 'filters[@"category"] = self.categoryFilterValue' in library
+assert "ZLModCatalogCell" in library
+assert "[self presentProjectDetails:item]" in library
+assert "isCurseForge" in detail_ui
+assert "loadCategoriesForProjectType:" in modrinth_header
+assert 'getEndpoint:@"tag/category"' in modrinth_api
+assert 'categories:%@' in modrinth_api
 assert "promptForCurseForgeAPIKey" in library
 assert "apiKeyButtonItem" in library
 assert "CurseForge requires a Minecraft version together with a loader filter." in library

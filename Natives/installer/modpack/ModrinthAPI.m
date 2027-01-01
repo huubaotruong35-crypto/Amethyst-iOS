@@ -108,6 +108,29 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
     return [super initWithURL:@"https://api.modrinth.com/v2"];
 }
 
+- (NSArray<NSDictionary *> *)loadCategoriesForProjectType:(NSString *)projectType {
+    self.lastError = nil;
+    NSArray *rawCategories = [self getEndpoint:@"tag/category" params:nil];
+    if (![rawCategories isKindOfClass:NSArray.class]) return nil;
+    NSMutableArray<NSDictionary *> *categories = [NSMutableArray new];
+    NSString *requestedType = [projectType isKindOfClass:NSString.class] ? projectType : @"mod";
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"];
+    for (id candidate in rawCategories) {
+        if (![candidate isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *raw = (NSDictionary *)candidate;
+        NSString *name = [raw[@"name"] isKindOfClass:NSString.class] ? raw[@"name"] : @"";
+        NSString *categoryType = [raw[@"project_type"] isKindOfClass:NSString.class] ? raw[@"project_type"] : @"";
+        if (name.length == 0 || (categoryType.length > 0 && ![categoryType isEqualToString:requestedType])) continue;
+        if ([name rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) continue;
+        [categories addObject:@{@"value":name, @"name":name, @"projectType":categoryType}];
+    }
+    [categories sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+    }];
+    return categories;
+}
+
+- (NSMutableArray *)searchModWithFilters:(NSDictionary<NSString *, NSString *> *)searchFilters previousPageResult:(NSMutableArray *)modrinthSearchResult
 - (NSMutableArray *)searchModWithFilters:(NSDictionary<NSString *, NSString *> *)searchFilters previousPageResult:(NSMutableArray *)modrinthSearchResult {
     int limit = 50;
     self.lastError = nil;
@@ -124,6 +147,11 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
     }
     if (searchFilters[@"loader"].length > 0) {
         [facetString appendFormat:@",[\"categories:%@\"]", searchFilters[@"loader"]];
+    }
+    NSString *category = [searchFilters[@"category"] isKindOfClass:NSString.class] ? searchFilters[@"category"] : @"";
+    NSCharacterSet *allowedCategoryCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"];
+    if (category.length > 0 && [category rangeOfCharacterFromSet:allowedCategoryCharacters.invertedSet].location == NSNotFound) {
+        [facetString appendFormat:@",[\"categories:%@\"]", category];
     }
     [facetString appendString:@"]"];
 
@@ -149,6 +177,7 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
             @"imageUrl": hit[@"icon_url"],
             @"downloads": hit[@"downloads"] ?: @0,
             @"author": hit[@"author"] ?: @"",
+            @"categories": [hit[@"categories"] isKindOfClass:NSArray.class] ? hit[@"categories"] : @[],
             @"projectType": hit[@"project_type"] ?: @"mod"
         }.mutableCopy];
     }

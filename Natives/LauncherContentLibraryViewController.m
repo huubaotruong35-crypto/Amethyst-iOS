@@ -34,6 +34,93 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     return YES;
 }
 
+@interface ZLModCatalogCell : UITableViewCell
+- (void)configureWithItem:(NSDictionary *)item provider:(NSString *)provider placeholderSymbol:(NSString *)placeholderSymbol;
+@end
+
+@implementation ZLModCatalogCell {
+    UIView *_cardView;
+    UIImageView *_imageView;
+    UILabel *_titleLabel;
+    UILabel *_summaryLabel;
+    UILabel *_metaLabel;
+}
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (!self) return nil;
+    self.backgroundColor = UIColor.clearColor;
+    self.contentView.backgroundColor = UIColor.clearColor;
+    _cardView = [UIView new];
+    _cardView.translatesAutoresizingMaskIntoConstraints = NO;
+    _cardView.backgroundColor = ZLThemeSurfaceColor();
+    _cardView.layer.cornerRadius = 18.0;
+    _cardView.layer.cornerCurve = kCACornerCurveContinuous;
+    _cardView.layer.borderWidth = 1.0;
+    _cardView.layer.borderColor = ZLThemeOutlineColor().CGColor;
+    [self.contentView addSubview:_cardView];
+    _imageView = [UIImageView new];
+    _imageView.translatesAutoresizingMaskIntoConstraints = NO;
+    _imageView.contentMode = UIViewContentModeScaleAspectFill;
+    _imageView.clipsToBounds = YES;
+    _imageView.layer.cornerRadius = 13.0;
+    _imageView.backgroundColor = ZLThemeSurfaceVariantColor();
+    _titleLabel = [UILabel new];
+    _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightBold];
+    _titleLabel.textColor = ZLThemeTextColor();
+    _titleLabel.numberOfLines = 2;
+    _summaryLabel = [UILabel new];
+    _summaryLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _summaryLabel.font = [UIFont systemFontOfSize:13.0];
+    _summaryLabel.textColor = ZLThemeSecondaryTextColor();
+    _summaryLabel.numberOfLines = 2;
+    _metaLabel = [UILabel new];
+    _metaLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _metaLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+    _metaLabel.textColor = ZLThemeAccentColor();
+    _metaLabel.numberOfLines = 1;
+    _metaLabel.adjustsFontSizeToFitWidth = YES;
+    _metaLabel.minimumScaleFactor = 0.8;
+    UIStackView *textStack = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _summaryLabel, _metaLabel]];
+    textStack.translatesAutoresizingMaskIntoConstraints = NO;
+    textStack.axis = UILayoutConstraintAxisVertical;
+    textStack.spacing = 4.0;
+    [_cardView addSubview:_imageView];
+    [_cardView addSubview:textStack];
+    [NSLayoutConstraint activateConstraints:@[
+        [_cardView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5.0],
+        [_cardView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:10.0],
+        [_cardView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-10.0],
+        [_cardView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5.0],
+        [_imageView.leadingAnchor constraintEqualToAnchor:_cardView.leadingAnchor constant:12.0],
+        [_imageView.centerYAnchor constraintEqualToAnchor:_cardView.centerYAnchor],
+        [_imageView.widthAnchor constraintEqualToConstant:58.0],
+        [_imageView.heightAnchor constraintEqualToConstant:58.0],
+        [textStack.leadingAnchor constraintEqualToAnchor:_imageView.trailingAnchor constant:12.0],
+        [textStack.trailingAnchor constraintEqualToAnchor:_cardView.trailingAnchor constant:-14.0],
+        [textStack.topAnchor constraintGreaterThanOrEqualToAnchor:_cardView.topAnchor constant:11.0],
+        [textStack.bottomAnchor constraintLessThanOrEqualToAnchor:_cardView.bottomAnchor constant:-11.0],
+        [textStack.centerYAnchor constraintEqualToAnchor:_cardView.centerYAnchor]
+    ]];
+    return self;
+}
+- (void)prepareForReuse { [super prepareForReuse]; _imageView.image = [UIImage systemImageNamed:@"shippingbox.fill"]; }
+- (void)configureWithItem:(NSDictionary *)item provider:(NSString *)provider placeholderSymbol:(NSString *)placeholderSymbol {
+    _titleLabel.text = [item[@"title"] isKindOfClass:NSString.class] ? item[@"title"] : @"Untitled project";
+    _summaryLabel.text = [item[@"description"] isKindOfClass:NSString.class] ? item[@"description"] : @"No description provided.";
+    NSString *author = [item[@"author"] isKindOfClass:NSString.class] ? item[@"author"] : @"Creator not listed";
+    NSNumber *downloads = [item[@"downloads"] isKindOfClass:NSNumber.class] ? item[@"downloads"] : @0;
+    NSString *downloadText = [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle];
+    _metaLabel.text = [NSString stringWithFormat:@"%@ · %@ downloads · %@", provider.uppercaseString, downloadText, author];
+    UIImage *placeholder = [UIImage systemImageNamed:placeholderSymbol] ?: [UIImage systemImageNamed:@"shippingbox.fill"];
+    _imageView.image = placeholder;
+    NSString *imageString = [item[@"imageUrl"] isKindOfClass:NSString.class] ? item[@"imageUrl"] : @"";
+    NSURL *imageURL = [NSURL URLWithString:imageString];
+    if ([imageURL.scheme.lowercaseString isEqualToString:@"https"] && imageURL.host.length > 0) [_imageView setImageWithURL:imageURL placeholderImage:placeholder];
+}
+@end
+
+@interface LauncherContentLibraryViewController ()
 @interface LauncherContentLibraryViewController ()
 @property(nonatomic, strong) UISearchController *searchController;
 @property(nonatomic, strong) UISegmentedControl *typeSelector;
@@ -41,6 +128,10 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 @property(nonatomic, strong) UIButton *gameVersionFilterButton;
 @property(nonatomic, strong) UIButton *loaderFilterButton;
 @property(nonatomic, strong) UIButton *sortButton;
+@property(nonatomic, strong) UIButton *categoryFilterButton;
+@property(nonatomic, copy) NSString *categoryFilterValue;
+@property(nonatomic, copy) NSString *categoryFilterName;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSDictionary *> *> *categoryCache;
 @property(nonatomic, copy) NSString *sortMode;
 @property(nonatomic, copy) NSString *gameVersionFilter;
 @property(nonatomic, copy) NSString *loaderFilter;
@@ -75,6 +166,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (NSMutableArray<NSMutableDictionary *> *)loadFavoriteProjects;
 - (void)saveFavoriteProjects;
 - (void)updateCatalogHeaderForCurrentMode;
+- (void)openCategoryFilter:(id)sender;
+- (void)showCategoryOptions:(NSArray<NSDictionary *> *)categories;
 - (void)reloadFavoriteProjects;
 - (void)refreshFavoriteProjectMetadataIfNeeded;
 - (void)toggleFavoriteFromCell:(UIButton *)sender;
@@ -156,6 +249,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
     self.gameVersionFilter = @"";
     self.loaderFilter = @"";
+    self.categoryFilterValue = @"";
+    self.categoryFilterName = @"Any";
+    self.categoryCache = [NSMutableDictionary new];
     self.sortMode = @"relevance";
 
     self.providerSelector = [[UISegmentedControl alloc] initWithItems:@[@"Modrinth", @"CurseForge"]];
@@ -191,7 +287,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.gameVersionFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.loaderFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.sortButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    for (UIButton *filterButton in @[self.gameVersionFilterButton, self.loaderFilterButton, self.sortButton]) {
+    self.categoryFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    for (UIButton *filterButton in @[self.gameVersionFilterButton, self.loaderFilterButton, self.sortButton, self.categoryFilterButton]) {
         filterButton.translatesAutoresizingMaskIntoConstraints = NO;
         filterButton.backgroundColor = ZLThemeSurfaceColor();
         filterButton.layer.cornerRadius = 15.0;
@@ -207,6 +304,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self.gameVersionFilterButton addTarget:self action:@selector(openGameVersionFilter:) forControlEvents:UIControlEventTouchUpInside];
     [self.loaderFilterButton addTarget:self action:@selector(openLoaderFilter:) forControlEvents:UIControlEventTouchUpInside];
     [self.sortButton addTarget:self action:@selector(openSortOptions:) forControlEvents:UIControlEventTouchUpInside];
+    [self.categoryFilterButton addTarget:self action:@selector(openCategoryFilter:) forControlEvents:UIControlEventTouchUpInside];
     [NSLayoutConstraint activateConstraints:@[
         [self.providerSelector.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
         [self.providerSelector.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
@@ -227,8 +325,15 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         [self.sortButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
         [self.sortButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
         [self.sortButton.topAnchor constraintEqualToAnchor:self.gameVersionFilterButton.bottomAnchor constant:6.0],
-        [self.sortButton.heightAnchor constraintEqualToConstant:34.0]
+        [self.sortButton.heightAnchor constraintEqualToConstant:34.0],
+        [self.categoryFilterButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
+        [self.categoryFilterButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
+        [self.categoryFilterButton.topAnchor constraintEqualToAnchor:self.sortButton.bottomAnchor constant:6.0],
+        [self.categoryFilterButton.heightAnchor constraintEqualToConstant:34.0]
     ]];
+    CGRect catalogHeaderFrame = header.frame;
+    catalogHeaderFrame.size.height = 224.0;
+    header.frame = catalogHeaderFrame;
     [self updateFilterButtonTitles];
     [self updateSortButtonTitle];
     self.tableView.tableHeaderView = header;
@@ -267,6 +372,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.showingInstalledContent = NO;
     self.favoritesButtonItem.enabled = !self.showingCurseForge;
     self.favoritesButtonItem.tintColor = nil;
+    self.categoryFilterValue = @"";
+    self.categoryFilterName = @"Any";
+    [self updateFilterButtonTitles];
     [self updateCatalogHeaderForCurrentMode];
     self.searchGeneration += 1;
     [self.results removeAllObjects];
@@ -369,8 +477,11 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     NSString *loaderTitle = self.loaderFilter.length > 0
         ? [NSString stringWithFormat:@"Loader: %@", self.loaderFilter.capitalizedString]
         : @"Loader: Any";
+    NSString *categoryTitle = self.categoryFilterName.length > 0 && ![self.categoryFilterName isEqualToString:@"Any"]
+        ? [NSString stringWithFormat:@"Category: %@", self.categoryFilterName] : @"Category: Any";
     [self.gameVersionFilterButton setTitle:versionTitle forState:UIControlStateNormal];
     [self.loaderFilterButton setTitle:loaderTitle forState:UIControlStateNormal];
+    [self.categoryFilterButton setTitle:categoryTitle forState:UIControlStateNormal];
 }
 
 - (void)updateSortButtonTitle {
@@ -379,14 +490,22 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         @"downloads": @"Most downloads",
         @"follows": @"Most follows",
         @"newest": @"Newest",
-        @"updated": @"Recently updated"
+        @"updated": @"Recently updated",
+        @"rating": @"Highest rated",
+        @"name": @"Name"
     };
     NSString *title = titles[self.sortMode] ?: @"Relevance";
     [self.sortButton setTitle:[NSString stringWithFormat:@"Sort: %@", title] forState:UIControlStateNormal];
 }
 
 - (void)openSortOptions:(id)sender {
-    NSArray<NSDictionary *> *options = @[
+    NSArray<NSDictionary *> *options = self.showingCurseForge ? @[
+        @{@"title": @"Popularity", @"value": @"relevance"},
+        @{@"title": @"Most downloads", @"value": @"downloads"},
+        @{@"title": @"Recently updated", @"value": @"updated"},
+        @{@"title": @"Newest releases", @"value": @"newest"},
+        @{@"title": @"Highest rated", @"value": @"rating"}
+    ] : @[
         @{@"title": @"Relevance", @"value": @"relevance"},
         @{@"title": @"Most downloads", @"value": @"downloads"},
         @{@"title": @"Most follows", @"value": @"follows"},
@@ -394,8 +513,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         @{@"title": @"Recently updated", @"value": @"updated"}
     ];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Sort projects"
-                                                                    message:@"Choose how Modrinth search results should be ordered."
-                                                             preferredStyle:UIAlertControllerStyleActionSheet];
+        message:[NSString stringWithFormat:@"Choose how %@ results should be ordered.", self.showingCurseForge ? @"CurseForge" : @"Modrinth"]
+        preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSDictionary *option in options) {
         NSString *value = option[@"value"];
         NSString *title = [value isEqualToString:self.sortMode]
@@ -414,6 +533,71 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+- (void)openCategoryFilter:(id)sender {
+    if (self.showingInstalledContent || self.showingFavorites) return;
+    BOOL curseForge = self.showingCurseForge;
+    NSString *projectType = self.projectType ?: @"mod";
+    NSString *cacheKey = [NSString stringWithFormat:@"%@:%@", curseForge ? @"curseforge" : @"modrinth", projectType];
+    NSArray<NSDictionary *> *cached = self.categoryCache[cacheKey];
+    if (cached.count > 0) { [self showCategoryOptions:cached]; return; }
+    self.navigationItem.prompt = [NSString stringWithFormat:@"Loading %@ categories…", curseForge ? @"CurseForge" : @"Modrinth"];
+    self.categoryFilterButton.enabled = NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray<NSDictionary *> *loaded = nil;
+        NSError *loadError = nil;
+        if (curseForge) {
+            CurseForgeAPI *api = [CurseForgeAPI new];
+            loaded = [api loadCategories];
+            loadError = api.lastError;
+        } else {
+            ModrinthAPI *api = [ModrinthAPI new];
+            loaded = [api loadCategoriesForProjectType:projectType];
+            loadError = api.lastError;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.categoryFilterButton.enabled = YES;
+            if (self.showingCurseForge != curseForge || ![self.projectType isEqualToString:projectType] ||
+                self.viewIfLoaded.window == nil) return;
+            self.navigationItem.prompt = nil;
+            if (![loaded isKindOfClass:NSArray.class] || loaded.count == 0) {
+                [self showError:loadError.localizedDescription ?: @"No categories are available for this content type."];
+                return;
+            }
+            self.categoryCache[cacheKey] = loaded;
+            [self showCategoryOptions:loaded];
+        });
+    });
+}
+
+- (void)showCategoryOptions:(NSArray<NSDictionary *> *)categories {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Browse categories"
+        message:@"Choose a category to narrow the catalog. Select Any category to clear the filter."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Any category" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        self.categoryFilterValue = @"";
+        self.categoryFilterName = @"Any";
+        [self updateFilterButtonTitles];
+        [self loadSearchResultsWithPreviousPage:NO];
+    }]];
+    for (NSDictionary *category in categories) {
+        NSString *value = [category[@"value"] isKindOfClass:NSString.class] ? category[@"value"] : @"";
+        NSString *name = [category[@"name"] isKindOfClass:NSString.class] ? category[@"name"] : @"";
+        if (value.length == 0 || name.length == 0) continue;
+        NSString *title = [value isEqualToString:self.categoryFilterValue] ? [NSString stringWithFormat:@"✓ %@", name] : name;
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            self.categoryFilterValue = value;
+            self.categoryFilterName = name;
+            [self updateFilterButtonTitles];
+            [self loadSearchResultsWithPreviousPage:NO];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.categoryFilterButton;
+    sheet.popoverPresentationController.sourceRect = self.categoryFilterButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)openGameVersionFilter:(id)sender {
 - (void)openGameVersionFilter:(id)sender {
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:@"Minecraft version"
@@ -557,12 +741,13 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.gameVersionFilterButton.hidden = compact;
     self.loaderFilterButton.hidden = compact;
     self.sortButton.hidden = compact;
+    self.categoryFilterButton.hidden = compact;
     for (NSInteger index = 1; index < self.typeSelector.numberOfSegments; index++) {
         [self.typeSelector setEnabled:!self.showingCurseForge forSegmentAtIndex:index];
     }
 
     CGRect frame = self.catalogHeader.frame;
-    frame.size.height = compact ? 4.0 : 184.0;
+    frame.size.height = compact ? 4.0 : 224.0;
     self.catalogHeader.frame = frame;
     self.tableView.tableHeaderView = self.catalogHeader;
 }
@@ -874,6 +1059,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     } mutableCopy];
     if (self.gameVersionFilter.length > 0) filters[@"mcVersion"] = self.gameVersionFilter;
     if (self.loaderFilter.length > 0) filters[@"loader"] = self.loaderFilter;
+    if (self.categoryFilterValue.length > 0) filters[@"category"] = self.categoryFilterValue;
     NSMutableArray *previousResults = previousPage ? self.results.mutableCopy : nil;
     self.isLoading = YES;
     [self updateEmptyState];
@@ -969,44 +1155,13 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         return installedCell;
     }
 
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZLibraryItem"];
-    if (cell == nil) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ZLibraryItem"];
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        cell.backgroundColor = ZLThemeSurfaceColor();
-        cell.contentView.backgroundColor = ZLThemeSurfaceColor();
-        cell.textLabel.textColor = ZLThemeTextColor();
-        cell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
-        cell.layer.cornerRadius = 14.0;
-        cell.layer.cornerCurve = kCACornerCurveContinuous;
-        cell.clipsToBounds = YES;
-        cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
-        cell.imageView.clipsToBounds = YES;
-        cell.imageView.layer.cornerRadius = 9.0;
-        cell.detailTextLabel.numberOfLines = 2;
-        cell.textLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
-    }
-
+    ZLModCatalogCell *cell = (ZLModCatalogCell *)[tableView dequeueReusableCellWithIdentifier:@"ZLModCatalogCard"];
+    if (cell == nil) cell = [[ZLModCatalogCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZLModCatalogCard"];
     NSDictionary *item = self.results[indexPath.row];
-    cell.textLabel.text = item[@"title"] ?: @"Untitled project";
-    NSString *description = item[@"description"] ?: @"";
-    NSNumber *downloads = item[@"downloads"] ?: @0;
-    if ([item[@"isUnavailable"] boolValue]) {
-        cell.detailTextLabel.text = @"Unavailable on Modrinth";
-    } else {
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@ downloads",
-            description, [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle]];
-    }
-
     NSString *placeholderSymbol = [self.projectType isEqualToString:@"resourcepack"] ? @"paintpalette.fill" :
         ([self.projectType isEqualToString:@"shader"] ? @"sparkles" : @"puzzlepiece.extension.fill");
-    UIImage *placeholder = [UIImage systemImageNamed:placeholderSymbol] ?: [UIImage systemImageNamed:@"shippingbox"];
-    cell.imageView.image = placeholder;
-    NSString *imageString = [item[@"imageUrl"] isKindOfClass:NSString.class] ? item[@"imageUrl"] : @"";
-    NSURL *imageURL = [NSURL URLWithString:imageString];
-    if ([imageURL.scheme.lowercaseString isEqualToString:@"https"] && imageURL.host.length > 0) {
-        [cell.imageView setImageWithURL:imageURL placeholderImage:placeholder];
-    }
+    [cell configureWithItem:item provider:(self.showingCurseForge ? @"CurseForge" : @"Modrinth") placeholderSymbol:placeholderSymbol];
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 
     BOOL favorited = !self.showingCurseForge && [self isFavoriteProjectID:item[@"id"]];
     UIButton *favoriteButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -1186,7 +1341,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
                     [self showError:fileError.localizedDescription ?: @"CurseForge did not return downloadable files for this project."];
                     return;
                 }
-                [self showVersionChoicesForProject:item];
+                [self presentProjectDetails:item];
             });
         });
         return;
@@ -1228,10 +1383,11 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
 - (void)presentProjectDetails:(NSMutableDictionary *)item {
     LauncherModrinthProjectViewController *detail = [[LauncherModrinthProjectViewController alloc] initWithProject:item];
-    detail.isFavorite = [self isFavoriteProjectID:item[@"id"]];
+    BOOL canFavorite = [item[@"apiSource"] integerValue] != 2;
+    detail.isFavorite = canFavorite && [self isFavoriteProjectID:item[@"id"]];
     __weak typeof(self) weakSelf = self;
     detail.onFavoriteToggle = ^(NSDictionary *project) {
-        [weakSelf toggleFavoriteProject:project];
+        if ([project[@"apiSource"] integerValue] != 2) [weakSelf toggleFavoriteProject:project];
     };
     detail.onChooseVersions = ^(NSDictionary *project) {
         if ([project[@"versionDetailsLoaded"] boolValue]) {

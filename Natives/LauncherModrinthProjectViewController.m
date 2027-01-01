@@ -88,6 +88,8 @@
     content.spacing = 14.0;
     [scroll addSubview:content];
 
+    BOOL isCurseForge = [self.project[@"apiSource"] integerValue] == 2;
+    NSString *providerName = isCurseForge ? @"CurseForge" : @"Modrinth";
     NSDictionary *details = [self.project[@"projectDetails"] isKindOfClass:NSDictionary.class] ? self.project[@"projectDetails"] : @{};
     UIImageView *icon = [UIImageView new];
     icon.translatesAutoresizingMaskIntoConstraints = NO;
@@ -104,7 +106,8 @@
 
     UILabel *title = [self labelWithText:self.project[@"title"] ?: @"Untitled project"
                                     size:24.0 weight:UIFontWeightBold color:ZLThemeTextColor()];
-    UILabel *author = [self labelWithText:[NSString stringWithFormat:@"by %@", self.project[@"author"] ?: @"Unknown author"]
+    NSString *authorName = [self.project[@"author"] isKindOfClass:NSString.class] ? self.project[@"author"] : @"Unknown creator";
+    UILabel *author = [self labelWithText:[NSString stringWithFormat:@"by %@", authorName]
                                      size:14.0 weight:UIFontWeightMedium color:ZLThemeSecondaryTextColor()];
     UIStackView *titleStack = [[UIStackView alloc] initWithArrangedSubviews:@[title, author]];
     titleStack.axis = UILayoutConstraintAxisVertical;
@@ -121,13 +124,16 @@
 
     NSNumber *downloads = details[@"downloads"] ?: self.project[@"downloads"] ?: @0;
     NSNumber *followers = details[@"followers"] ?: @0;
-    NSString *stats = [NSString stringWithFormat:@"%@ downloads   •   %@ followers",
-        [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle],
-        [NSNumberFormatter localizedStringFromNumber:followers numberStyle:NSNumberFormatterDecimalStyle]];
+    NSString *stats = isCurseForge
+        ? [NSString stringWithFormat:@"%@ downloads · %@", [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle], providerName]
+        : [NSString stringWithFormat:@"%@ downloads   •   %@ followers",
+            [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle],
+            [NSNumberFormatter localizedStringFromNumber:followers numberStyle:NSNumberFormatterDecimalStyle]];
     [content addArrangedSubview:[self sectionWithTitle:@"POPULARITY"
                                                content:[self labelWithText:stats size:15.0 weight:UIFontWeightMedium color:ZLThemeTextColor()]]];
 
-    NSArray *categories = [details[@"categories"] isKindOfClass:NSArray.class] ? details[@"categories"] : @[];
+    NSArray *categories = [details[@"categories"] isKindOfClass:NSArray.class] ? details[@"categories"] :
+        ([self.project[@"categories"] isKindOfClass:NSArray.class] ? self.project[@"categories"] : @[]);
     NSString *categoryText = categories.count > 0 ? [categories componentsJoinedByString:@" · "] : @"Not provided by the project";
     [content addArrangedSubview:[self sectionWithTitle:@"CATEGORIES"
                                                content:[self labelWithText:categoryText size:14.0 weight:UIFontWeightRegular color:ZLThemeTextColor()]]];
@@ -151,13 +157,20 @@
     compatibility.spacing = 7.0;
     [content addArrangedSubview:[self sectionWithTitle:@"COMPATIBILITY" content:compatibility]];
 
-    NSDictionary *license = [details[@"license"] isKindOfClass:NSDictionary.class] ? details[@"license"] : @{};
-    NSString *licenseName = license[@"name"] ?: @"License not listed";
-    NSString *clientSide = details[@"client_side"] ?: @"unknown";
-    NSString *serverSide = details[@"server_side"] ?: @"unknown";
-    NSString *meta = [NSString stringWithFormat:@"License: %@\nClient: %@  •  Server: %@", licenseName, clientSide, serverSide];
-    [content addArrangedSubview:[self sectionWithTitle:@"PROJECT INFORMATION"
+    if (isCurseForge) {
+        NSString *website = [self.project[@"websiteUrl"] isKindOfClass:NSString.class] ? self.project[@"websiteUrl"] : @"";
+        NSString *meta = [NSString stringWithFormat:@"Source: %@\nProject page: %@", providerName, website.length > 0 ? website : @"Not provided"];
+        [content addArrangedSubview:[self sectionWithTitle:@"PROJECT INFORMATION"
+            content:[self labelWithText:meta size:14.0 weight:UIFontWeightRegular color:ZLThemeTextColor()]]];
+    } else {
+        NSDictionary *license = [details[@"license"] isKindOfClass:NSDictionary.class] ? details[@"license"] : @{};
+        NSString *licenseName = license[@"name"] ?: @"License not listed";
+        NSString *clientSide = details[@"client_side"] ?: @"unknown";
+        NSString *serverSide = details[@"server_side"] ?: @"unknown";
+        NSString *meta = [NSString stringWithFormat:@"License: %@\nClient: %@  •  Server: %@", licenseName, clientSide, serverSide];
+        [content addArrangedSubview:[self sectionWithTitle:@"PROJECT INFORMATION"
                                                content:[self labelWithText:meta size:14.0 weight:UIFontWeightRegular color:ZLThemeTextColor()]]];
+    }
 
     NSString *body = [details[@"body"] isKindOfClass:NSString.class] ? details[@"body"] : @"";
     if (body.length > 0) {
@@ -174,16 +187,20 @@
         [content addArrangedSubview:[self sectionWithTitle:@"DESCRIPTION" content:descriptionView]];
     }
 
-    self.favoriteButton = [self buttonWithTitle:@"" symbol:@"star" primary:NO action:@selector(toggleFavorite:)];
     self.versionsButton = [self buttonWithTitle:@"Choose version" symbol:@"arrow.down.circle.fill" primary:YES action:@selector(chooseVersion:)];
     self.versionsButton.enabled = [self.project[@"versionDetailsLoaded"] boolValue] && versions.count > 0;
     self.versionsButton.alpha = self.versionsButton.enabled ? 1.0 : 0.45;
-    UIStackView *actions = [[UIStackView alloc] initWithArrangedSubviews:@[self.favoriteButton, self.versionsButton]];
-    actions.axis = UILayoutConstraintAxisHorizontal;
-    actions.spacing = 10.0;
-    actions.distribution = UIStackViewDistributionFillEqually;
-    [content addArrangedSubview:actions];
-    [self refreshFavoriteButton];
+    if (isCurseForge) {
+        [content addArrangedSubview:self.versionsButton];
+    } else {
+        self.favoriteButton = [self buttonWithTitle:@"" symbol:@"star" primary:NO action:@selector(toggleFavorite:)];
+        UIStackView *actions = [[UIStackView alloc] initWithArrangedSubviews:@[self.favoriteButton, self.versionsButton]];
+        actions.axis = UILayoutConstraintAxisHorizontal;
+        actions.spacing = 10.0;
+        actions.distribution = UIStackViewDistributionFillEqually;
+        [content addArrangedSubview:actions];
+        [self refreshFavoriteButton];
+    }
 
     [NSLayoutConstraint activateConstraints:@[
         [scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],

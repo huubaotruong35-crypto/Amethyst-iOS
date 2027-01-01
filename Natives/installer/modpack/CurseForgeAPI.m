@@ -218,6 +218,30 @@ static const NSInteger ZLCurseForgeMinecraftModsClassID = 6;
     return normalized;
 }
 
+- (NSArray<NSDictionary *> *)loadCategories {
+    self.lastError = nil;
+    NSDictionary *response = [self getEndpoint:@"categories" params:@{
+        @"gameId": @(ZLCurseForgeMinecraftGameID), @"classId": @(ZLCurseForgeMinecraftModsClassID)
+    }];
+    NSArray *rawCategories = [response isKindOfClass:NSDictionary.class] &&
+        [response[@"data"] isKindOfClass:NSArray.class] ? response[@"data"] : nil;
+    if (rawCategories == nil) return nil;
+    NSMutableArray<NSDictionary *> *categories = [NSMutableArray new];
+    for (id candidate in rawCategories) {
+        if (![candidate isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *raw = (NSDictionary *)candidate;
+        NSNumber *categoryID = [raw[@"id"] isKindOfClass:NSNumber.class] ? raw[@"id"] : nil;
+        NSString *name = [raw[@"name"] isKindOfClass:NSString.class] ? raw[@"name"] : @"";
+        if (categoryID.longLongValue <= 0 || name.length == 0) continue;
+        [categories addObject:@{@"value":categoryID.stringValue, @"name":name}];
+    }
+    [categories sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+    }];
+    return categories;
+}
+
+- (NSMutableArray *)searchModWithFilters:(NSDictionary<NSString *,NSString *> *)filters
 - (NSMutableArray *)searchModWithFilters:(NSDictionary<NSString *,NSString *> *)filters
                       previousPageResult:(NSMutableArray *)previousResult {
     NSDictionary *safeFilters = [filters isKindOfClass:NSDictionary.class] ? [filters copy] : @{};
@@ -247,8 +271,16 @@ static const NSInteger ZLCurseForgeMinecraftModsClassID = 6;
         @"sortOrder": @"desc"
     } mutableCopy];
     NSInteger sortField = [sortMode isEqualToString:@"downloads"] ? 6 :
-        ([sortMode isEqualToString:@"updated"] ? 3 : 2);
+        ([sortMode isEqualToString:@"updated"] ? 3 :
+         ([sortMode isEqualToString:@"newest"] ? 11 :
+          ([sortMode isEqualToString:@"rating"] ? 12 :
+           ([sortMode isEqualToString:@"name"] ? 4 : 2))));
     params[@"sortField"] = @(sortField);
+    NSString *categoryValue = [safeFilters[@"category"] isKindOfClass:NSString.class] ? safeFilters[@"category"] : @"";
+    NSScanner *categoryScanner = [NSScanner scannerWithString:categoryValue];
+    long long categoryID = 0;
+    if (categoryValue.length > 0 && [categoryScanner scanLongLong:&categoryID] &&
+        categoryScanner.isAtEnd && categoryID > 0) params[@"categoryId"] = @(categoryID);
     if (query.length > 0) params[@"searchFilter"] = query;
     if (minecraftVersion.length > 0) params[@"gameVersion"] = minecraftVersion;
     NSNumber *loaderType = [self modLoaderTypeForName:loaderName];
@@ -267,12 +299,31 @@ static const NSInteger ZLCurseForgeMinecraftModsClassID = 6;
         if (modID == nil || modID.longLongValue <= 0) continue;
         NSDictionary *logo = [mod[@"logo"] isKindOfClass:NSDictionary.class] ? mod[@"logo"] : @{};
         NSDictionary *links = [mod[@"links"] isKindOfClass:NSDictionary.class] ? mod[@"links"] : @{};
+        NSArray *rawAuthors = [mod[@"authors"] isKindOfClass:NSArray.class] ? mod[@"authors"] : @[];
+        NSString *authorName = @"CurseForge";
+        for (id author in rawAuthors) {
+            if ([author isKindOfClass:NSDictionary.class] &&
+                [author[@"name"] isKindOfClass:NSString.class] && [author[@"name"] length] > 0) {
+                authorName = author[@"name"];
+                break;
+            }
+        }
+        NSArray *rawCategories = [mod[@"categories"] isKindOfClass:NSArray.class] ? mod[@"categories"] : @[];
+        NSMutableArray<NSString *> *categoryNames = [NSMutableArray new];
+        for (id category in rawCategories) {
+            if (![category isKindOfClass:NSDictionary.class]) continue;
+            NSString *name = [category[@"name"] isKindOfClass:NSString.class] ? category[@"name"] : nil;
+            if (name.length > 0) [categoryNames addObject:name];
+        }
+        NSMutableDictionary *item = [@{
         NSMutableDictionary *item = [@{
             @"apiSource": @2,
             @"id": [NSString stringWithFormat:@"curseforge:%@", modID],
             @"title": [mod[@"name"] isKindOfClass:NSString.class] ? mod[@"name"] : @"Untitled CurseForge project",
             @"description": [mod[@"summary"] isKindOfClass:NSString.class] ? mod[@"summary"] : @"",
             @"downloads": [mod[@"downloadCount"] isKindOfClass:NSNumber.class] ? mod[@"downloadCount"] : @0,
+            @"author": authorName,
+            @"categories": categoryNames,
             @"imageUrl": [logo[@"url"] isKindOfClass:NSString.class] ? logo[@"url"] :
                 ([logo[@"thumbnailUrl"] isKindOfClass:NSString.class] ? logo[@"thumbnailUrl"] : @""),
             @"websiteUrl": [links[@"websiteUrl"] isKindOfClass:NSString.class] ? links[@"websiteUrl"] : @"",
