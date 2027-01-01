@@ -118,8 +118,8 @@ jobs:
           find artifacts -maxdepth 2 -type f -print
           test -n "$(find artifacts -maxdepth 1 -name '*.ipa' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name '*trollstore.tipa' -print -quit)"
-          test -n "$(find artifacts -maxdepth 1 -name 'org.angelauramc.amethyst.slimmed-*-ios.ipa' -print -quit)"
-          test -n "$(find artifacts -maxdepth 1 -name 'org.angelauramc.amethyst.slimmed-*-ios-trollstore.tipa' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'ZLauncher-slimmed-*-ios.ipa' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'ZLauncher-slimmed-*-ios-trollstore.tipa' -print -quit)"
           test -d artifacts/AngelAuraAmethyst.dSYM
           for archive in artifacts/*.ipa artifacts/*.tipa; do unzip -t "$archive"; done
 
