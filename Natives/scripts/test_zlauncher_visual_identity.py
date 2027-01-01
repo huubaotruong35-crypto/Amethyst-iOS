@@ -47,6 +47,14 @@ assert "ZLThemePrimaryColor()" in home
 assert "ZLThemeSurfaceColor()" in home
 assert "colorWithRed:0.38 green:0.28 blue:0.84" not in home
 
+# CAGradientLayer.colors is an Objective-C object array. Resolve dynamic
+# UIColors against the current traits and bridge every CGColor explicitly.
+assert "- (NSArray *)heroGradientColors" in home
+assert "resolvedColorWithTraitCollection:self.traitCollection" in home
+assert "(__bridge id)" in home
+assert home.count("self.heroGradientLayer.colors = [self heroGradientColors];") == 2
+assert "ZLThemePrimaryColor().CGColor" not in home
+
 # Theme, appearance and language are user-facing persistent settings.
 for key in ('@"theme"', '@"appearance"', '@"language"'):
     assert key in prefs
@@ -82,4 +90,11 @@ assert "ZLThemePrimaryColor()" in renderer
 assert "ZLThemeSurfaceColor()" in content_library
 assert "ZLThemePrimaryColor()" in project_detail
 
-print("Z Launcher visual identity, theme, settings and landscape contracts passed")
+# The repository landing page must identify Z Launcher while preserving legal attribution.
+readme = (root.parent / "README.md").read_text(encoding="utf-8")
+assert readme.startswith("# Z Launcher\n\n**Minecraft: Java Edition, reimagined for iPhone and iPad.**")
+assert "Angel Aura Amethyst (iOS)" not in readme
+assert "upstream" in readme.lower()
+assert "GPL-3.0" in readme
+
+print("Z Launcher visual identity, theme, README and landscape contracts passed")

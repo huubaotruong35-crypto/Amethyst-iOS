@@ -1,87 +1,92 @@
-# Z Launcher for iOS
+# Z Launcher
 
-[![iOS development build](https://github.com/huubaotruong35-crypto/Amethyst-iOS/actions/workflows/development.yml/badge.svg?branch=z-launcher/phase-1-branding)](https://github.com/huubaotruong35-crypto/Amethyst-iOS/actions/workflows/development.yml)
+**Minecraft: Java Edition, reimagined for iPhone and iPad.**
 
-Z Launcher is an independent Minecraft: Java Edition launcher for iPhone and iPad. The Z Launcher project direction, UIKit interface, renderer integration, profile tooling and iOS-specific improvements are maintained in this repository by its owner.
+[![Z Launcher iOS development build](https://github.com/huubaotruong35-crypto/Amethyst-iOS/actions/workflows/development.yml/badge.svg?branch=z-launcher/phase-1-branding)](https://github.com/huubaotruong35-crypto/Amethyst-iOS/actions/workflows/development.yml)
 
-The iOS runtime foundation is derived from the Amethyst/PojavLauncher and Boardwalk projects. Their original authorship notices, GPL-3.0 obligations and third-party component licenses remain applicable. Z Launcher is not an official Amethyst or PojavLauncher release.
+Z Launcher is an independent, iOS-first Minecraft: Java Edition launcher. It combines a native iPhone/iPad interface with Java runtime management, graphics backends, mod discovery and practical tools for managing installations and worlds.
 
-## Project status
+> **Project status:** active development. Features listed below describe the current source tree. They are not a promise that every Minecraft version, mod, renderer or device combination has been tested.
 
-This is an active development fork, not a promise that every Minecraft version, mod loader or renderer works on every iPhone. Source-level features are not considered release-ready until the iOS arm64 workflow builds and verifies the IPA/TIPA archives, and device testing confirms runtime behavior.
+---
 
-**Use only a successful development workflow run as a build candidate.** A queued, cancelled or failed Actions run does not produce a verified release. The workflow separates ordinary sideload IPA artifacts, TrollStore TIPA artifacts and debug/runtime artifacts.
+## ✦ What is in Z Launcher
 
-## What is implemented in the source
+| Area | Current capabilities |
+|---|---|
+| **Home & profiles** | Z-branded dashboard, installation/profile selection, launch preflight and isolated installation folders. |
+| **Java & JIT** | Java 8, 17, 21 and 25 runtime management; JIT readiness/status guidance. JIT still depends on the device, signing method and a compatible helper. |
+| **Graphics** | GL4ES, MetalANGLE and MobileGlues configuration, per-version overrides and a compatibility-based Auto policy. |
+| **SDL3 / Vulkan** | Dedicated iOS SDL3 + LWJGL 3.4.3 + MoltenVK build path for newer Minecraft versions. Treat this path as experimental until its IPA passes CI and is tested on a real device. |
+| **Mod library** | Modrinth discovery for supported mods, resource packs, shaders and modpacks, with version filters and staged installation. |
+| **Modpack imports** | Modrinth `.mrpack` imports and guarded raw ZIP imports for supported game folders. Unsupported formats are rejected rather than reported as installed. |
+| **Worlds & files** | World browsing, backup, restore, duplicate, rename and export, plus a file manager and text editor. |
+| **Multiplayer** | Server bookmarks, import/export, connection checks and MOTD display. |
+| **Touch controls** | Native layout editor, import/export, undo and safety checks for the inherited control-layout format. |
+| **Diagnostics** | Log and crash-report viewer, redacted report tools and Crash Detective hints based on recent log output. |
 
-- Landscape-first iPhone/iPad interface with installation/profile selection, account state, JIT readiness and launch actions.
-- Profile-aware installation folders, world management, server bookmarks, file tools, diagnostics and installation snapshots.
-- Microsoft sign-in using the inherited iOS authentication integration and Keychain token storage, plus local/offline profiles subject to the launcher's existing account rules.
-- Java runtime selection and management for Java 8, 17, 21 and 25. Actual runtime availability and JIT behavior depend on the device, iOS version, signing method and helper.
-- A Modrinth content library for supported mods, resource packs, shaders and modpacks, with version filters, publisher metadata/checksum validation and staged installation.
-- A customizable touch-control editor with guarded legacy Amethyst/Pojav JSON import, export, undo and layout safety checks.
-- Renderer selection and per-version overrides, with MobileGlues settings, a version-aware Auto policy and preflight checks.
-- Progress and cancellation for active download batches. A persistent cross-subsystem queue with automatic recovery, pause/resume and per-file retry is still future work.
+Z Launcher also includes profile/installation snapshots and resumable download handling. Some larger workflows remain under development; see **Known gaps** below.
 
-## Graphics and Minecraft version compatibility
+## Graphics and compatibility
 
-The launcher reads the installed version's resolved JSON, including inherited metadata, and checks the requested LWJGL/window backend before launching. It does not combine Java classes and native libraries from unrelated LWJGL releases.
+Renderer choice is version- and mod-dependent. The Auto option is a compatibility heuristic, not a guarantee. A renderer appearing in Settings does not mean every game version or modpack will work with it.
 
-| Graphics path | Intended use in the current source | Important limits |
+| Backend | Intended role | Notes |
 |---|---|---|
-| GL4ES 1.1.7 | Legacy OpenGL compatibility | Built from a pinned upstream source revision for iOS arm64. |
-| MetalANGLE | OpenGL translation through Metal | Separate iOS renderer; not the Android ANGLE loader inside MobileGlues. |
-| MobileGlues 2.0.1 | Modern OpenGL and graphics-heavy mod stacks | The iOS build does not bundle SFPEW; the current Auto/preflight policy requires Minecraft 1.17 or newer. |
-| SDL3 + LWJGL 3.4.3 + MoltenVK 1.4.2 | Minecraft 26.3+ SDL3/Vulkan path | Source includes a dedicated iOS build/package path. Treat it as unavailable until the matching IPA passes CI and device tests. |
-| Zink / Android GPU drivers | Not offered as iOS renderer choices | Android .so drivers such as Turnip, Freedreno and Panfrost are not iOS libraries. |
+| **GL4ES 1.1.7** | Legacy OpenGL compatibility | Pinned upstream source built for iOS arm64. |
+| **MetalANGLE** | OpenGL translation through Metal | Separate iOS graphics path. |
+| **MobileGlues 2.0.1** | Modern OpenGL and graphics-heavy mod stacks | iOS-specific build; compatibility checks apply. |
+| **SDL3 + LWJGL 3.4.3 + MoltenVK 1.4.2** | Newer SDL3/Vulkan launch path | Experimental until the matching package and on-device launch are verified. |
 
-Minecraft 26.2 declares a separate LWJGL 3.4.1 requirement. The matching iOS runtime is not bundled by this source configuration, so preflight refuses that combination rather than mixing incompatible Java/native components. The normal older GLFW/LWJGL path remains separate from the SDL3 path.
+The launcher reads the selected Minecraft version's resolved metadata and checks the expected Java/LWJGL/backend combination before launch. It deliberately avoids mixing Java classes and native libraries from unrelated LWJGL releases.
 
-Auto renderer choice is a compatibility heuristic, not a guarantee for every modpack. Users can select a per-version override for testing, but a renderer being visible does not mean every Minecraft version or mod is supported.
+Android GPU drivers and `.so` files are not iOS renderer plug-ins. Z Launcher does not offer Android-only drivers such as Turnip, Freedreno or Panfrost as iOS options.
 
-## Mod loaders and modpacks
+## Known gaps
 
-Fabric, Quilt, OptiFine and other loader paths depend on the selected Minecraft version and the matching installer implementation. Full Forge/NeoForge installation automation is not complete. The current modpack importer intentionally refuses combinations it cannot install reliably instead of creating a profile that cannot launch.
+These areas are not represented as finished features:
 
-CurseForge API integration is not enabled. It requires a supported API credential flow; private API keys must not be committed to the repository or embedded in the app.
+- Full Forge and NeoForge installation automation.
+- CurseForge API integration. It needs a supported credential flow; API keys must never be committed or embedded in the app.
+- Separate `.minecraft` game directories for every Minecraft version inside one installation. Current isolation is profile/installation-level.
+- A complete in-game FPS/frame-time monitoring dashboard.
+- Verified gameplay coverage across every renderer, loader, modpack and iPhone model.
 
-## Touch-control format compatibility
+When an import or compatibility path is unsupported, the launcher should say so rather than silently produce a broken profile.
 
-The current iOS editor retains the legacy Amethyst/Pojav control-layout format (versions 0–8). Newer Android launcher formats with layered layouts, text widgets, joystick styles or richer event graphs are not interchangeable JSON schemas. They need a real converter with explicit unsupported-feature reporting before they can be imported safely.
+## Build and install
 
-## iOS-specific limitations
+**Use only artifacts from a successful GitHub Actions run.** A queued, cancelled or failed build does not produce a verified IPA/TIPA.
 
-- Renderer libraries are native code bundled and signed with the app. They cannot be treated as freely downloadable Android-style driver plugins.
-- JIT is not granted by an ordinary iOS app itself. Availability depends on signing, entitlements, iOS version and a compatible external helper or supported installation method.
-- A 60 Hz iPhone display cannot show more than 60 unique display frames per second, even if a game-side FPS setting offers a higher target.
-- A green CI build proves compilation and package checks, not successful gameplay on every device. Renderer, account, mod-loader, world and control behavior still needs real-device testing.
-- TrollStore is available only on compatible device/iOS combinations. Do not assume every iPhone or iOS version can install a TIPA.
+1. Open the [Z Launcher iOS development workflow](https://github.com/huubaotruong35-crypto/Amethyst-iOS/actions/workflows/development.yml).
+2. Select a successful run for the branch or commit you want.
+3. Confirm that build, archive verification and artifact upload steps all succeeded.
+4. Download the matching artifact:
+   - **Sideload IPA:** SideStore, AltStore or another compatible signer.
+   - **TrollStore TIPA:** only for devices and iOS versions supported by TrollStore.
+   - **Debug/runtime bundle:** diagnostic symbols and bundled runtime files.
+5. Install using a trusted tool and follow its signing/JIT requirements.
 
-## Getting started
+### Build environment
 
-### Building from source
+The development workflow currently uses:
 
-1. Fork or clone this repository and initialize the dependency submodules listed in the development workflow.
-2. Use the supported macOS Intel build environment and JDK 8 configured by the workflow.
-3. Run the development workflow from a branch or pull request.
-4. Download an IPA or TIPA artifact only after the build and archive-verification steps succeed.
-5. Install with a compatible sideloading method. JIT may require an external helper depending on the signing and iOS setup.
+- macOS 15 Intel runner.
+- JDK 8 for the legacy build toolchain.
+- iOS arm64 SDK and the repository's pinned native dependencies.
+- Script/contract checks before the native app and package build.
 
-The workflow has a 45-minute job limit. It builds the iOS arm64 app, validates expected package outputs and uploads separate sideload, TrollStore and debug/runtime artifacts.
+The base app targets iOS 14.0 or later. The SDL3/MoltenVK path requires iOS 15.0 or later. Actual gameplay also depends on memory, CPU/GPU capability, Java runtime, Minecraft version, renderer, mods and JIT availability.
 
-### Device requirements
+## Project identity and upstream work
 
-The base app targets iOS 14.0 or later. The SDL3/MoltenVK 1.4.2 path requires iOS 15.0 or later. Actual gameplay compatibility also depends on available memory, CPU/GPU capability, Java version, Minecraft version, renderer and JIT availability.
+Z Launcher is maintained as an independent project and fork. Its iOS interface, project direction and launcher-specific improvements are maintained here. The runtime foundation includes code and components from **Amethyst/PojavLauncher** and **Boardwalk**; their original authors retain credit for their work.
 
-### Installation notes
+Z Launcher is **not** an official Amethyst, PojavLauncher, Mojang or Microsoft release. Minecraft is a trademark of Microsoft/Mojang; this project is not affiliated with or endorsed by them.
 
-- **SideStore/AltStore:** use the ordinary IPA artifact and follow the signing/JIT requirements of the chosen app.
-- **TrollStore:** use only the TIPA artifact on a device/iOS combination that TrollStore officially supports.
-- Do not install unofficial repackaged builds or assume a TIPA will work on an unsupported iOS version.
+The repository retains the upstream GPL-3.0 license and the individual licenses/notices required by bundled third-party components. See [LICENSE](LICENSE) and the component list below.
 
-## Project ownership and upstream acknowledgements
-
-Z Launcher is developed and maintained as an independent fork in this repository. Amethyst/PojavLauncher and Boardwalk are technical foundations, and their upstream authors retain credit for their original code. Their work is not represented as Z Launcher-authored code.
+---
 
 ## Third party components and their licenses
 - [Caciocavallo](https://github.com/PojavLauncherTeam/caciocavallo): [GNU GPLv2 License](https://github.com/PojavLauncherTeam/caciocavallo/blob/master/LICENSE).
@@ -103,3 +108,4 @@ Z Launcher is developed and maintained as an independent fork in this repository
 - [UnzipKit](https://github.com/abbeycode/UnzipKit): [BSD-2 License](https://github.com/abbeycode/UnzipKit/blob/master/LICENSE).
 - [DyldDeNeuralyzer](https://github.com/xpn/DyldDeNeuralyzer): bypasses Library Validation for loading external runtime
 - Thanks to [MCHeads](https://mc-heads.net) for providing Minecraft avatars.
+

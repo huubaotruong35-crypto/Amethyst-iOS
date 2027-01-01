@@ -97,6 +97,19 @@
     return button;
 }
 
+- (NSArray *)heroGradientColors {
+    UIColor *primaryColor = [ZLThemePrimaryColor() resolvedColorWithTraitCollection:self.traitCollection];
+    UIColor *accentColor = [ZLThemeAccentColor() resolvedColorWithTraitCollection:self.traitCollection];
+    UIColor *depthColor = [[UIColor colorWithRed:0.10 green:0.17 blue:0.29 alpha:1.0]
+        resolvedColorWithTraitCollection:self.traitCollection];
+
+    return @[
+        (__bridge id)primaryColor.CGColor,
+        (__bridge id)accentColor.CGColor,
+        (__bridge id)depthColor.CGColor
+    ];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
 
@@ -167,11 +180,7 @@
     self.heroGradientLayer = [CAGradientLayer layer];
     self.heroGradientLayer.startPoint = CGPointMake(0.0, 0.0);
     self.heroGradientLayer.endPoint = CGPointMake(1.0, 1.0);
-    self.heroGradientLayer.colors = @[
-        ZLThemePrimaryColor().CGColor,
-        ZLThemeAccentColor().CGColor,
-        [UIColor colorWithRed:0.10 green:0.17 blue:0.29 alpha:1.0].CGColor
-    ];
+    self.heroGradientLayer.colors = [self heroGradientColors];
     [heroCard.layer insertSublayer:self.heroGradientLayer atIndex:0];
 
     UIImageView *heroMark = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"gamecontroller.fill"]];
@@ -424,11 +433,7 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.heroGradientLayer.frame = self.heroGradientLayer.superlayer.bounds;
-    self.heroGradientLayer.colors = @[
-        ZLThemePrimaryColor().CGColor,
-        ZLThemeAccentColor().CGColor,
-        [UIColor colorWithRed:0.10 green:0.17 blue:0.29 alpha:1.0].CGColor
-    ];
+    self.heroGradientLayer.colors = [self heroGradientColors];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
