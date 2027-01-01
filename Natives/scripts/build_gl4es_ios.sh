@@ -66,9 +66,9 @@ path.write_text(source, encoding="utf-8")
 print("Applied Darwin-compatible GL4ES ClientStatei wrappers")
 PY
 
-# GL4ES excludes Apple from its normal AliasExport visibility branch. With
-# -fvisibility=hidden that leaves glGetString and the other GL entry points
-# absent from the dylib's export table. Export the public API on iOS explicitly.
+# GL4ES disables ELF alias attributes on Apple. Create Mach-O branch trampolines
+# from the public GL names to the hidden gl4es_* implementations, and explicitly
+# export direct API functions that do not use AliasExport.
 python3 - "$SOURCE_DIR/src/gl/attributes.h" <<'PY'
 from pathlib import Path
 import sys
@@ -101,12 +101,22 @@ old_aliases = """  #define AliasExport(RET,NAME,X,DEF)       RET NAME##X DEF
   #define AliasExport_V(RET,NAME)           AliasExport(RET,NAME,,(void))
   #define NonAliasExportDecl(RET,NAME,DEF)  RET NAME DEF
 """
-new_aliases = """  #define AliasExport(RET,NAME,X,DEF)       EXPORT RET NAME##X DEF
-  #define AliasExport_A(RET,NAME,X,DEF,INM) AliasExport(RET,NAME,X,DEF)
-  #define AliasExport_D(RET,NAME,X,DEF)     AliasExport(RET,NAME,X,DEF)
-  #define AliasExport_D_1(RET,NAME,X,DEF)   AliasExport(RET,NAME,X,DEF)
-  #define AliasExport_M(RET,NAME,X,DEF,SUF) AliasExport(RET,NAME,X,DEF)
-  #define AliasExport_V(RET,NAME)           AliasExport(RET,NAME,,(void))
+new_aliases = """  #define _AliasExport_(RET,ENM,DEF,INM,SUF) \\
+      __asm__(\\".globl _\\" #ENM \\"\\\\n\\" \\
+              \\"_\\" #ENM \\":\\\\n\\" \\
+              \\"b _gl4es_\\" #INM \\"\\\\n\\")
+  #define AliasExport(RET,NAME,X,DEF) \\
+      _AliasExport_(RET,NAME##X,DEF,NAME,_SUFF(DEF))
+  #define AliasExport_A(RET,NAME,X,DEF,INM) \\
+      _AliasExport_(RET,NAME##X,DEF,INM,_SUFF(DEF))
+  #define AliasExport_D(RET,NAME,X,DEF) \\
+      _AliasExport_(RET,NAME##X,DEF,NAME,_SU2F(DEF))
+  #define AliasExport_D_1(RET,NAME,X,DEF) \\
+      _AliasExport_(RET,NAME##X,DEF,NAME,_S2F1(DEF))
+  #define AliasExport_M(RET,NAME,X,DEF,SUF) \\
+      _AliasExport_(RET,NAME##X,DEF,NAME,_STR(SUF))
+  #define AliasExport_V(RET,NAME) \\
+      _AliasExport_(RET,NAME,(void),NAME,\\"0\\")
   #define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF
 """
 if source.count(old_aliases) != 1:
@@ -116,13 +126,16 @@ source = source.replace(old_aliases, new_aliases, 1)
 for required in (
     "/* ZLAUNCHER_IOS_DEFAULT_VISIBILITY */",
     '#define EXPORT __attribute__((visibility("default")))',
-    "#define AliasExport(RET,NAME,X,DEF)       EXPORT RET NAME##X DEF",
+    "#define _AliasExport_(RET,ENM,DEF,INM,SUF)",
+    '"b _gl4es_" #INM',
+    "_AliasExport_(RET,NAME##X,DEF,NAME,_SUFF(DEF))",
+    "_AliasExport_(RET,NAME##X,DEF,INM,_SUFF(DEF))",
     "#define NonAliasExportDecl(RET,NAME,DEF)  EXPORT RET NAME DEF",
 ):
     if required not in source:
-        raise SystemExit(f"GL4ES iOS public API export patch incomplete: {required}")
+        raise SystemExit(f"GL4ES iOS Mach-O symbol trampoline patch incomplete: {required}")
 path.write_text(source, encoding="utf-8")
-print("Applied iOS default-visibility to GL4ES API aliases")
+print("Applied iOS Mach-O branch trampolines for GL4ES API aliases")
 PY
 
 # GL4ES is compiled with hidden visibility. These lifecycle functions are looked up
