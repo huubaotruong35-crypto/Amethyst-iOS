@@ -14,7 +14,6 @@
 - (void)loadControlLayout:(NSMutableDictionary *)layoutDictionary {
     self.layoutDictionary = layoutDictionary;
 
-    CGFloat currentScale = [self.layoutDictionary[@"scaledAt"] floatValue];
     CGFloat savedScale = getPrefFloat(@"control.button_scale");
     loadControlObject(self, self.layoutDictionary);
 
@@ -22,15 +21,38 @@
 }
 
 - (void)loadControlFile:(NSString *)name {
-    [self removeAllButtons];
-
-    NSString *controlFilePath = [NSString stringWithFormat:@"%s/controlmap/%@", getenv("AME_HOME"), name];
-
-    self.layoutDictionary = parseJSONFromFile(controlFilePath);
-    if (self.layoutDictionary[@"NSErrorObject"] != nil) {
-        showDialog(localize(@"Error", nil), [NSString stringWithFormat:@"Could not open %@: %@", controlFilePath, [self.layoutDictionary[@"NSErrorObject"] localizedDescription]]);
+    if (![name isKindOfClass:NSString.class] || name.length == 0 ||
+        ![name.lastPathComponent isEqualToString:name] ||
+        [name containsString:@"/"] || [name containsString:@"\\"] ||
+        ![[name.pathExtension lowercaseString] isEqualToString:@"json"]) {
+        showDialog(localize(@"Error", nil), @"Choose a valid control layout JSON file.");
         return;
     }
+
+    const char *homePath = getenv("AME_HOME");
+    if (!homePath) {
+        showDialog(localize(@"Error", nil), @"The launcher data directory is unavailable.");
+        return;
+    }
+    NSString *controlDirectory = [[NSString stringWithUTF8String:homePath]
+        stringByAppendingPathComponent:@"controlmap"];
+    NSString *controlFilePath = [controlDirectory stringByAppendingPathComponent:name];
+
+    NSMutableDictionary *newLayout = parseJSONFromFile(controlFilePath);
+    if (![newLayout isKindOfClass:NSMutableDictionary.class] ||
+        newLayout[@"NSErrorObject"] != nil) {
+        id parseError = [newLayout isKindOfClass:NSDictionary.class] ? newLayout[@"NSErrorObject"] : nil;
+        showDialog(localize(@"Error", nil),
+                   [NSString stringWithFormat:@"Could not open %@: %@",
+                    controlFilePath, [parseError localizedDescription] ?: @"Invalid JSON layout."]);
+        return;
+    }
+
+    // Validate and migrate before discarding the currently working controls.
+    if (!convertLayoutIfNecessary(newLayout)) return;
+
+    [self removeAllButtons];
+    self.layoutDictionary = newLayout;
     [self loadControlLayout:self.layoutDictionary];
 }
 

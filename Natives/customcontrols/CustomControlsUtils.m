@@ -196,7 +196,48 @@ void convertV1Layout(NSMutableDictionary* dict) {
     convertV2Layout(dict);
 }
 
+static BOOL ZLIsDictionaryArray(id value, NSUInteger maximumCount, BOOL required) {
+    if (value == nil) return !required;
+    if (![value isKindOfClass:NSArray.class] || [value count] > maximumCount) return NO;
+    for (id entry in (NSArray *)value) {
+        if (![entry isKindOfClass:NSDictionary.class]) return NO;
+    }
+    return YES;
+}
+
+static BOOL ZLIsValidControlLayoutStructure(NSMutableDictionary *dict) {
+    if (![dict isKindOfClass:NSMutableDictionary.class]) return NO;
+
+    id versionObject = dict[@"version"];
+    if (versionObject && ![versionObject isKindOfClass:NSNumber.class]) return NO;
+    NSInteger version = versionObject ? [versionObject integerValue] : 0;
+    if (version < 0 || version > 8) return NO;
+
+    if (!ZLIsDictionaryArray(dict[@"mControlDataList"], 512, YES)) {
+        return NO;
+    }
+    if (!ZLIsDictionaryArray(dict[@"mDrawerDataList"], 256, NO) ||
+        !ZLIsDictionaryArray(dict[@"mJoystickDataList"], 256, NO)) {
+        return NO;
+    }
+    if (dict[@"scaledAt"] && ![dict[@"scaledAt"] isKindOfClass:NSNumber.class]) return NO;
+
+    NSArray *drawers = [dict[@"mDrawerDataList"] isKindOfClass:NSArray.class]
+        ? dict[@"mDrawerDataList"] : @[];
+    for (NSDictionary *drawer in drawers) {
+        id subButtons = drawer[@"buttonProperties"];
+        if (subButtons == nil) continue;
+        if (!ZLIsDictionaryArray(subButtons, 256, YES)) return NO;
+    }
+    return YES;
+}
+
 BOOL convertLayoutIfNecessary(NSMutableDictionary* dict) {
+    if (!ZLIsValidControlLayoutStructure(dict)) {
+        showDialog(localize(@"custom_controls.control_menu.save.error.json", nil),
+                   @"The control layout has an invalid structure or exceeds supported item limits.");
+        return NO;
+    }
     int version = [dict[@"version"] intValue];
     switch (version) {
         case 0:
