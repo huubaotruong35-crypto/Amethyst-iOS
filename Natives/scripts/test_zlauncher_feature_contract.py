@@ -79,7 +79,7 @@ def main() -> int:
         ("rename refuses to overwrite an existing account file, including a symlink",
          "lstat(newPath.fileSystemRepresentation" in local_auth[local_auth.find("+ (BOOL)renameSavedAccount:"):]),
         ("account list exposes a local-account edit action",
-         "accessoryButtonTappedForRowAtIndexPath" in accounts),
+         "accessoryButtonTappedForRowWithIndexPath" in accounts),
         ("renaming keeps the in-memory selected authenticator in sync",
          "BaseAuthenticator.current" in accounts),
     ])
