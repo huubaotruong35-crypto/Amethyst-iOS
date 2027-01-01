@@ -94,7 +94,7 @@ path.write_text(source, encoding="utf-8")
 print("Marked GL4ES lifecycle functions as exported for dlsym")
 PY
 
-cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \\
+cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_SYSTEM_PROCESSOR=arm64 \

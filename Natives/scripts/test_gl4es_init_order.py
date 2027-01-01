@@ -77,6 +77,11 @@ assert 'grep -Eq " _close_gl4es$"' in build
 assert "Apple Clang does not support GCC's function alias attribute" in build
 
 assert "GL4ES is compiled with hidden visibility" in build
+assert "void initialize_gl4es() {" in build
+assert "void close_gl4es() {" in build
+assert "__attribute__((visibility(\\\"default\\\"))) void initialize_gl4es() {" in build
+assert "__attribute__((visibility(\\\"default\\\"))) void close_gl4es() {" in build
+assert "Marked GL4ES lifecycle functions as exported for dlsym" in build
 assert '"$SOURCE_DIR/src/gl/init.c"' in build
 assert 'visibility("default")' in build
 assert 'Expected exactly one GL4ES lifecycle definition' in build
