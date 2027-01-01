@@ -18,6 +18,7 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
 #import "ZLauncherGameDataUtils.h"
 
 #import <objc/runtime.h>
@@ -73,6 +74,9 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
 {
     [super viewDidLoad];
 
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applyZLauncherAppearance) name:ZLauncherThemeDidChangeNotification object:nil];
+    [self applyZLauncherAppearance];
+
     if ([self respondsToSelector:@selector(setNeedsUpdateOfScreenEdgesDeferringSystemGestures)]) {
         [self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
     }
@@ -88,7 +92,16 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
     }
     [self.versionTextField addTarget:self.versionTextField action:@selector(resignFirstResponder) forControlEvents:UIControlEventEditingDidEndOnExit];
     self.versionTextField.autoresizingMask = AUTORESIZE_MASKS;
-    self.versionTextField.placeholder = @"Specify version...";
+    self.versionTextField.placeholder = @"Choose installation";
+    self.versionTextField.backgroundColor = ZLThemeSurfaceColor();
+    self.versionTextField.textColor = ZLThemeTextColor();
+    self.versionTextField.tintColor = ZLThemePrimaryColor();
+    self.versionTextField.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+    self.versionTextField.layer.cornerRadius = 15.0;
+    self.versionTextField.layer.cornerCurve = kCACornerCurveContinuous;
+    self.versionTextField.layer.borderWidth = 1.0;
+    self.versionTextField.layer.borderColor = ZLThemeOutlineColor().CGColor;
+    self.versionTextField.clipsToBounds = YES;
     self.versionTextField.leftView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
     self.versionTextField.rightView = [[UIImageView alloc] initWithImage:[[UIImage imageNamed:@"SpinnerArrow"] _imageWithSize:CGSizeMake(30, 30)]];
     self.versionTextField.rightView.frame = CGRectMake(0, 0, self.versionTextField.frame.size.height * 0.9, self.versionTextField.frame.size.height * 0.9);
@@ -115,7 +128,7 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
                                                                  action:@selector(performInstallOrShowDetails:)];
         self.buttonInstallItem.enabled = NO;
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.buttonInstallItem.buttonGlassView.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:0.5];
+            self.buttonInstallItem.buttonGlassView.backgroundColor = [ZLThemePrimaryColor() colorWithAlphaComponent:0.24];
         });
         [textFieldContainer addSubview:self.versionTextField];
         UIBarButtonItem *textFieldItem = [[UIBarButtonItem alloc] initWithCustomView:textFieldContainer];
@@ -128,8 +141,11 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
         setButtonPointerInteraction(self.buttonInstall);
         [self.buttonInstall setTitle:localize(@"Play", nil) forState:UIControlStateNormal];
         self.buttonInstall.autoresizingMask = AUTORESIZE_MASKS;
-        self.buttonInstall.backgroundColor = [UIColor colorWithRed:121/255.0 green:56/255.0 blue:162/255.0 alpha:1.0];
-        self.buttonInstall.layer.cornerRadius = 5;
+        self.buttonInstall.backgroundColor = ZLThemePrimaryColor();
+        self.buttonInstall.layer.cornerRadius = 16.0;
+        self.buttonInstall.layer.cornerCurve = kCACornerCurveContinuous;
+        self.buttonInstall.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold];
+        self.buttonInstall.contentEdgeInsets = UIEdgeInsetsMake(0.0, 18.0, 0.0, 18.0);
         self.buttonInstall.frame = CGRectMake(self.toolbar.frame.size.width * 0.8, 4, self.toolbar.frame.size.width * 0.2, self.toolbar.frame.size.height - 8);
         self.buttonInstall.tintColor = UIColor.whiteColor;
         self.buttonInstall.enabled = NO;
@@ -644,6 +660,26 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
         [success addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
         [strongSelf presentViewController:success animated:YES completion:nil];
     }];
+}
+
+- (void)applyZLauncherAppearance {
+    ZLApplyThemeToViewController(self);
+    self.view.tintColor = ZLThemePrimaryColor();
+    self.versionTextField.backgroundColor = ZLThemeSurfaceColor();
+    self.versionTextField.textColor = ZLThemeTextColor();
+    self.versionTextField.tintColor = ZLThemePrimaryColor();
+    self.versionTextField.layer.borderColor = ZLThemeOutlineColor().CGColor;
+    if (self.buttonInstall) {
+        self.buttonInstall.backgroundColor = ZLThemePrimaryColor();
+        self.buttonInstall.tintColor = UIColor.whiteColor;
+    }
+    if (self.buttonInstallItem.buttonGlassView) {
+        self.buttonInstallItem.buttonGlassView.backgroundColor = [ZLThemePrimaryColor() colorWithAlphaComponent:0.24];
+    }
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:ZLauncherThemeDidChangeNotification object:nil];
 }
 
 - (void)launchFromHome {

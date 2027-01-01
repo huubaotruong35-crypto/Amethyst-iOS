@@ -287,3 +287,23 @@
 
 "jit.required.title" = "Cần JIT để khởi chạy Minecraft";
 "jit.required.game_launch" = "Hãy bật JIT cho Z Launcher bằng công cụ cài ứng dụng của bạn, rồi nhấn Chơi lần nữa. Bạn vẫn có thể mở launcher và chỉnh cài đặt khi chưa bật JIT.";
+
+
+"zlauncher.preference.theme.title" = "Màu giao diện";
+"zlauncher.preference.theme.detail" = "Chọn bảng màu nhấn cho launcher.";
+"zlauncher.preference.appearance.title" = "Sáng / tối";
+"zlauncher.preference.language.title" = "Ngôn ngữ";
+"zlauncher.theme.embermire" = "Cam đất";
+"zlauncher.theme.velvet_rose" = "Hồng nhung";
+"zlauncher.theme.mistwave" = "Sương lam";
+"zlauncher.theme.glacier" = "Băng hà";
+"zlauncher.theme.verdant_field" = "Xanh lá";
+"zlauncher.theme.urban_ash" = "Xám đô thị";
+"zlauncher.appearance.system" = "Theo hệ thống";
+"zlauncher.appearance.light" = "Sáng";
+"zlauncher.appearance.dark" = "Tối";
+"zlauncher.language.system" = "Theo hệ thống";
+"zlauncher.language.english" = "Tiếng Anh";
+"zlauncher.language.vietnamese" = "Tiếng Việt";
+"zlauncher.language.chinese_simplified" = "Tiếng Trung giản thể";
+"zlauncher.language.chinese_traditional" = "Tiếng Trung phồn thể";

@@ -10,6 +10,7 @@
 #import "ZLauncherGameDataUtils.h"
 #import "PLProfiles.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
 
 @interface LauncherNewsViewController ()
 @property(nonatomic, strong) UIScrollView *dashboardScrollView;
@@ -50,11 +51,15 @@
 - (UIView *)cardWithContent:(UIView *)content {
     UIView *card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    card.backgroundColor = ZLThemeSurfaceColor();
     card.layer.cornerRadius = 22.0;
+    card.layer.shadowColor = ZLThemeShadowColor().CGColor;
+    card.layer.shadowOpacity = 1.0;
+    card.layer.shadowRadius = 12.0;
+    card.layer.shadowOffset = CGSizeMake(0.0, 5.0);
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.layer.borderWidth = 1.0;
-    card.layer.borderColor = UIColor.separatorColor.CGColor;
+    card.layer.borderColor = ZLThemeOutlineColor().CGColor;
 
     content.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:content];
@@ -79,14 +84,14 @@
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
     button.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
     button.imageEdgeInsets = UIEdgeInsetsMake(0, -6, 0, 6);
-    button.layer.cornerRadius = 14.0;
+    button.layer.cornerRadius = 16.0;
     button.layer.cornerCurve = kCACornerCurveContinuous;
-    button.backgroundColor = primary
-        ? [UIColor colorWithRed:0.38 green:0.28 blue:0.84 alpha:1.0]
-        : UIColor.tertiarySystemGroupedBackgroundColor;
-    [button setTitleColor:primary ? UIColor.whiteColor : UIColor.labelColor forState:UIControlStateNormal];
-    button.tintColor = primary ? UIColor.whiteColor : UIColor.labelColor;
-    button.contentEdgeInsets = UIEdgeInsetsMake(13.0, 16.0, 13.0, 16.0);
+    button.backgroundColor = primary ? ZLThemePrimaryColor() : ZLThemeSurfaceVariantColor();
+    [button setTitleColor:primary ? UIColor.whiteColor : ZLThemeTextColor() forState:UIControlStateNormal];
+    button.tintColor = primary ? UIColor.whiteColor : ZLThemeTextColor();
+    button.contentEdgeInsets = UIEdgeInsetsMake(14.0, 17.0, 14.0, 17.0);
+    button.layer.borderWidth = primary ? 0.0 : 1.0;
+    button.layer.borderColor = ZLThemeOutlineColor().CGColor;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
 }
@@ -94,7 +99,8 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
 
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    ZLApplyThemeToViewController(self);
+    self.view.backgroundColor = ZLThemeBackgroundColor();
 
     UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
     LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
@@ -118,24 +124,39 @@
     UILabel *eyebrow = [self labelWithText:@"Z LAUNCHER  •  iOS"
                                       size:12.0
                                     weight:UIFontWeightBold
-                                     color:UIColor.secondaryLabelColor];
+                                     color:ZLThemeSecondaryTextColor()];
     UILabel *headline = [self labelWithText:@"Your Minecraft starts here."
                                        size:28.0
                                      weight:UIFontWeightBold
-                                      color:UIColor.labelColor];
+                                      color:ZLThemeTextColor()];
     UILabel *intro = [self labelWithText:@"Minecraft: Java Edition, built around your installations."
                                     size:15.0
                                   weight:UIFontWeightRegular
                                    color:UIColor.secondaryLabelColor];
 
-    UIStackView *headerStack = [[UIStackView alloc] initWithArrangedSubviews:@[eyebrow, headline, intro]];
+    UIImageView *brandLogo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"AppLogo"]];
+    brandLogo.translatesAutoresizingMaskIntoConstraints = NO;
+    brandLogo.contentMode = UIViewContentModeScaleAspectFit;
+    brandLogo.layer.cornerRadius = 9.0;
+    brandLogo.layer.cornerCurve = kCACornerCurveContinuous;
+    brandLogo.clipsToBounds = YES;
+    [NSLayoutConstraint activateConstraints:@[
+        [brandLogo.widthAnchor constraintEqualToConstant:32.0],
+        [brandLogo.heightAnchor constraintEqualToConstant:32.0]
+    ]];
+    UIStackView *brandRow = [[UIStackView alloc] initWithArrangedSubviews:@[brandLogo, eyebrow]];
+    brandRow.axis = UILayoutConstraintAxisHorizontal;
+    brandRow.alignment = UIStackViewAlignmentCenter;
+    brandRow.spacing = 10.0;
+
+    UIStackView *headerStack = [[UIStackView alloc] initWithArrangedSubviews:@[brandRow, headline, intro]];
     headerStack.axis = UILayoutConstraintAxisVertical;
     headerStack.spacing = 7.0;
     [contentStack addArrangedSubview:headerStack];
 
     UIImageView *installationIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"shippingbox.fill"]];
     installationIcon.translatesAutoresizingMaskIntoConstraints = NO;
-    installationIcon.tintColor = [UIColor colorWithRed:0.48 green:0.38 blue:0.94 alpha:1.0];
+    installationIcon.tintColor = ZLThemePrimaryColor();
     [NSLayoutConstraint activateConstraints:@[
         [installationIcon.widthAnchor constraintEqualToConstant:23.0],
         [installationIcon.heightAnchor constraintEqualToConstant:23.0]
@@ -262,7 +283,7 @@
 
     UIImageView *graphicsIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"cpu.fill"]];
     graphicsIcon.translatesAutoresizingMaskIntoConstraints = NO;
-    graphicsIcon.tintColor = [UIColor colorWithRed:0.22 green:0.62 blue:0.60 alpha:1.0];
+    graphicsIcon.tintColor = ZLThemeAccentColor();
     [NSLayoutConstraint activateConstraints:@[
         [graphicsIcon.widthAnchor constraintEqualToConstant:22.0],
         [graphicsIcon.heightAnchor constraintEqualToConstant:22.0]
@@ -363,6 +384,7 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    ZLApplyThemeToViewController(self);
     [self refreshDashboard];
     UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
     LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;

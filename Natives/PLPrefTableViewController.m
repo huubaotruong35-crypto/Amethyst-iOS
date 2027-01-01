@@ -10,6 +10,7 @@
 
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ZLauncherTheme.h"
 
 @interface PLPrefTableViewController()<UIContextMenuInteractionDelegate>{}
 @property(nonatomic) UIMenu* currentMenu;
@@ -31,6 +32,11 @@
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
+    self.tableView.tintColor = ZLThemePrimaryColor();
+    self.tableView.estimatedRowHeight = 68.0;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshZLauncherAppearance) name:ZLauncherThemeDidChangeNotification object:nil];
     if (self.prefSections) {
         self.prefSectionsVisibility = [[NSMutableArray<NSNumber *> alloc] initWithCapacity:self.prefSections.count];
         for (int i = 0; i < self.prefSections.count; i++) {
@@ -40,6 +46,17 @@
         // Display one singe section if prefSection is unspecified
         self.prefSectionsVisibility = (id)@[@YES];
     }
+}
+
+- (void)refreshZLauncherAppearance {
+    ZLApplyThemeToViewController(self);
+    self.tableView.backgroundColor = ZLThemeBackgroundColor();
+    self.tableView.separatorColor = ZLThemeOutlineColor();
+    [self.tableView reloadData];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:ZLauncherThemeDidChangeNotification object:nil];
 }
 
 - (UIBarButtonItem *)drawHelpButton {
@@ -117,14 +134,24 @@
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.accessoryView = nil;
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.textLabel.textColor = nil;
+    cell.textLabel.textColor = ZLThemeTextColor();
     cell.detailTextLabel.text = nil;
+    cell.detailTextLabel.textColor = ZLThemeSecondaryTextColor();
+    cell.backgroundColor = ZLThemeSurfaceColor();
+    cell.contentView.backgroundColor = ZLThemeSurfaceColor();
+    cell.layer.cornerRadius = 15.0;
+    cell.layer.cornerCurve = kCACornerCurveContinuous;
+    cell.clipsToBounds = YES;
 
     NSString *key = item[@"key"];
     if (indexPath.row == 0 && self.prefSections) {
         key = self.prefSections[indexPath.section];
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         cell.textLabel.text = localize(([NSString stringWithFormat:@"preference.section.%@", key]), nil);
+        cell.backgroundColor = ZLThemeSurfaceVariantColor();
+        cell.contentView.backgroundColor = ZLThemeSurfaceVariantColor();
+        cell.textLabel.textColor = ZLThemePrimaryColor();
+        cell.textLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightBold];
     } else {
         CreateView createView = item[@"type"];
         createView(cell, self.prefSections[indexPath.section], key, item);
@@ -139,7 +166,7 @@
 
     // Set general properties
     BOOL destructive = [item[@"destructive"] boolValue];
-    cell.imageView.tintColor = destructive ? UIColor.systemRedColor : nil;
+    cell.imageView.tintColor = destructive ? UIColor.systemRedColor : ZLThemeSecondaryTextColor();
     cell.imageView.image = [UIImage systemImageNamed:item[@"icon"]];
     
     if (cellStyle != UITableViewCellStyleValue1) {
@@ -172,7 +199,12 @@
     self.typeChildPane = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleGray;
-        cell.detailTextLabel.text = weakSelf.getPreference(section, key);
+        NSArray *pickKeys = item[@"pickKeys"];
+        NSArray *pickList = item[@"pickList"];
+        id selectedValue = weakSelf.getPreference(section, key);
+        NSUInteger selectedIndex = [pickKeys indexOfObject:selectedValue ?: @""];
+        cell.detailTextLabel.text = (selectedIndex != NSNotFound && selectedIndex < pickList.count)
+            ? pickList[selectedIndex] : [selectedValue description];
     };
 
     self.typeTextField = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
@@ -205,6 +237,7 @@
         DBNumberedSlider *view = [[DBNumberedSlider alloc] initWithFrame:CGRectMake(0, 0, cell.bounds.size.width / 2.1, cell.bounds.size.height)];
         [view addTarget:weakSelf action:@selector(sliderMoved:) forControlEvents:UIControlEventValueChanged];
         view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin;
+        view.tintColor = ZLThemePrimaryColor();
         view.minimumValue = [item[@"min"] intValue];
         view.maximumValue = [item[@"max"] intValue];
         view.continuous = YES;
@@ -214,6 +247,7 @@
 
     self.typeSwitch = ^void(UITableViewCell *cell, NSString *section, NSString *key, NSDictionary *item) {
         UISwitch *view = [[UISwitch alloc] init];
+        view.onTintColor = ZLThemePrimaryColor();
         NSArray *customSwitchValue = item[@"customSwitchValue"];
         if (customSwitchValue == nil) {
             [view setOn:[weakSelf.getPreference(section, key) boolValue] animated:NO];
@@ -366,7 +400,7 @@
             actionWithTitle:pickList[i]
             image:nil identifier:nil
             handler:^(UIAction *action) {
-                cell.detailTextLabel.text = pickKeys[i];
+                cell.detailTextLabel.text = pickList[i];
                 self.setPreference(self.prefSections[indexPath.section], item[@"key"], pickKeys[i]);
                 void(^invokeAction)(NSString *) = item[@"action"];
                 if (invokeAction) {
