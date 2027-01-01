@@ -73,17 +73,24 @@
     }
 
     NSDictionary *selected = self.accountList[indexPath.row];
-    // By default, display the saved username
+    // BaseAuthenticator uses expiresAt == 0 to identify LocalAuthenticator profiles.
+    BOOL isOfflineAccount = [selected[@"expiresAt"] longLongValue] == 0;
     cell.textLabel.text = selected[@"username"];
-    if ([selected[@"username"] hasPrefix:@"Demo."]) {
-        // Remove the prefix "Demo."
+    cell.detailTextLabel.text = nil;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+
+    if (isOfflineAccount) {
+        cell.detailTextLabel.text = @"Offline / Local profile · not Microsoft authenticated";
+        cell.accessoryType = UITableViewCellAccessoryDetailButton;
+    } else if ([selected[@"username"] hasPrefix:@"Demo."]) {
+        // Keep the Microsoft demo identity clearly distinguishable from Local accounts.
         cell.textLabel.text = [selected[@"username"] substringFromIndex:5];
         cell.detailTextLabel.text = localize(@"login.option.demo", nil);
-    } else if (selected[@"xboxGamertag"] == nil) {
-        cell.detailTextLabel.text = localize(@"login.option.local", nil);
-    } else {
-        // Display the Xbox gamertag for online accounts
+    } else if (selected[@"xboxGamertag"] != nil) {
+        // Display the Xbox gamertag for authenticated online accounts.
         cell.detailTextLabel.text = selected[@"xboxGamertag"];
+    } else {
+        cell.detailTextLabel.text = @"Microsoft account";
     }
 
     cell.imageView.contentMode = UIViewContentModeCenter;
@@ -111,6 +118,60 @@
         });
     };
     [[BaseAuthenticator loadSavedName:self.accountList[indexPath.row][@"username"]] refreshTokenWithCallback:callback];
+}
+
+- (void)tableView:(UITableView *)tableView accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.row >= self.accountList.count) return;
+    NSDictionary *account = self.accountList[indexPath.row];
+    if ([account[@"expiresAt"] longLongValue] != 0) return;
+
+    NSString *oldUsername = [account[@"username"] isKindOfClass:NSString.class] ? account[@"username"] : @"";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Rename offline profile"
+                                                                   message:@"Change the local player name. This does not create or modify a Microsoft/Xbox identity."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = oldUsername;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.spellCheckingType = UITextSpellCheckingTypeNo;
+        field.keyboardType = UIKeyboardTypeASCIICapable;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Save name"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        NSString *newUsername = [alert.textFields.firstObject.text
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (![LocalAuthenticator isValidOfflineUsername:newUsername]) {
+            showDialog(@"Invalid offline name",
+                       @"Use 3-16 characters: A-Z, a-z, 0-9, or underscore only.");
+            return;
+        }
+
+        NSError *error = nil;
+        if (![LocalAuthenticator renameSavedAccount:oldUsername toUsername:newUsername error:&error]) {
+            showDialog(@"Could not rename account",
+                       error.localizedDescription ?: @"The offline profile name was not changed.");
+            return;
+        }
+
+        NSMutableDictionary *updatedAccount = [account mutableCopy];
+        updatedAccount[@"username"] = newUsername;
+        self.accountList[indexPath.row] = updatedAccount;
+
+        id selectedAccount = getPrefObject(@"internal.selected_account");
+        if ([selectedAccount isKindOfClass:NSString.class] &&
+            [selectedAccount isEqualToString:oldUsername]) {
+            setPrefObject(@"internal.selected_account", newUsername);
+        }
+
+        [self.tableView reloadRowsAtIndexPaths:@[indexPath]
+                              withRowAnimation:UITableViewRowAnimationAutomatic];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -181,24 +242,10 @@
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-    if (![self hasPreviouslyAuthenticatedMicrosoftAccount]) {
-        UIAlertController *required = [UIAlertController
-            alertControllerWithTitle:@"Microsoft account required"
-            message:@"To create an offline profile, first sign in with a Microsoft account that owns Minecraft: Java Edition. After it is verified, the saved profile can be used when the device is offline."
-            preferredStyle:UIAlertControllerStyleAlert];
-        [required addAction:[UIAlertAction actionWithTitle:@"Sign in with Microsoft"
-                                                      style:UIAlertActionStyleDefault
-                                                    handler:^(UIAlertAction *action) {
-            [self actionLoginMicrosoft:(UITableViewCell *)sender];
-        }]];
-        [required addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
-                                                      style:UIAlertActionStyleCancel
-                                                    handler:nil]];
-        [self presentViewController:required animated:YES completion:nil];
-        return;
-    }
-
-    UIAlertController *controller = [UIAlertController alertControllerWithTitle:localize(@"Sign in", nil) message:localize(@"login.option.local", nil) preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *controller = [UIAlertController
+        alertControllerWithTitle:@"Create offline profile"
+        message:@"This creates a local Minecraft identity without Microsoft sign-in. It can be used for offline play and servers that explicitly allow offline-mode accounts. It does not authenticate with Microsoft/Xbox or grant access to online-mode servers."
+        preferredStyle:UIAlertControllerStyleAlert];
     [controller addTextFieldWithConfigurationHandler:^(UITextField *textField) {
         textField.placeholder = localize(@"login.alert.field.username", nil);
         textField.clearButtonMode = UITextFieldViewModeWhileEditing;
