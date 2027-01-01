@@ -40,12 +40,12 @@ path = Path(sys.argv[1])
 source = path.read_text(encoding="utf-8")
 replacements = {
     "AliasDecl(void,gl4es_glEnableClientStatei,(GLenum array, GLuint index),gl4es_glEnableClientStateIndexed);":
-        "void APIENTRY_GL4ES gl4es_glEnableClientStatei(GLenum array, GLuint index) {\\n"
-        "    gl4es_glEnableClientStateIndexed(array, index);\\n"
+        "void APIENTRY_GL4ES gl4es_glEnableClientStatei(GLenum array, GLuint index) {\n"
+        "    gl4es_glEnableClientStateIndexed(array, index);\n"
         "}",
     "AliasDecl(void,gl4es_glDisableClientStatei,(GLenum array, GLuint index),gl4es_glDisableClientStateIndexed);":
-        "void APIENTRY_GL4ES gl4es_glDisableClientStatei(GLenum array, GLuint index) {\\n"
-        "    gl4es_glDisableClientStateIndexed(array, index);\\n"
+        "void APIENTRY_GL4ES gl4es_glDisableClientStatei(GLenum array, GLuint index) {\n"
+        "    gl4es_glDisableClientStateIndexed(array, index);\n"
         "}",
 }
 for old, new in replacements.items():

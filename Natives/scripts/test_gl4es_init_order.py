@@ -75,6 +75,10 @@ assert "AliasDecl(void,gl4es_glEnableClientStatei" in build
 assert "AliasDecl(void,gl4es_glDisableClientStatei" in build
 assert "gl4es_glEnableClientStateIndexed(array, index);" in build
 assert "gl4es_glDisableClientStateIndexed(array, index);" in build
+assert r'gl4es_glEnableClientStatei(GLenum array, GLuint index) {\n' in build
+assert r'gl4es_glDisableClientStatei(GLenum array, GLuint index) {\n' in build
+assert r'gl4es_glEnableClientStateIndexed(array, index);\n' in build
+assert r'gl4es_glDisableClientStateIndexed(array, index);\n' in build
 assert 'if "AliasDecl(" in source:' in build
 
 assert "Darwin does not support GCC alias attributes" in build
