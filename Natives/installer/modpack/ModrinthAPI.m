@@ -122,7 +122,7 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
         NSString *categoryType = [raw[@"project_type"] isKindOfClass:NSString.class] ? raw[@"project_type"] : @"";
         if (name.length == 0 || (categoryType.length > 0 && ![categoryType isEqualToString:requestedType])) continue;
         if ([name rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) continue;
-        [categories addObject:@{@"value":name, @"name":name, @"projectType":categoryType}];
+        [categories addObject:@{@"value":name, @"name":name.capitalizedString, @"projectType":categoryType}];
     }
     [categories sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];

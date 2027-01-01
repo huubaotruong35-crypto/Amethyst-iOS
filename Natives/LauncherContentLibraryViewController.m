@@ -121,7 +121,6 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 @end
 
 @interface LauncherContentLibraryViewController ()
-@interface LauncherContentLibraryViewController ()
 @property(nonatomic, strong) UISearchController *searchController;
 @property(nonatomic, strong) UISegmentedControl *typeSelector;
 @property(nonatomic, strong) UISegmentedControl *providerSelector;
@@ -374,7 +373,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.favoritesButtonItem.tintColor = nil;
     self.categoryFilterValue = @"";
     self.categoryFilterName = @"Any";
+    self.sortMode = @"relevance";
     [self updateFilterButtonTitles];
+    [self updateSortButtonTitle];
     [self updateCatalogHeaderForCurrentMode];
     self.searchGeneration += 1;
     [self.results removeAllObjects];
@@ -452,6 +453,10 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         case 3: self.projectType = @"shader"; break;
         default: self.projectType = @"mod"; break;
     }
+    self.loaderFilter = @"";
+    self.categoryFilterValue = @"";
+    self.categoryFilterName = @"Any";
+    [self updateFilterButtonTitles];
 
     self.searchController.searchBar.placeholder = self.showingInstalledContent
         ? [NSString stringWithFormat:@"Search installed %@", self.targetFolderName]
@@ -556,9 +561,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             self.categoryFilterButton.enabled = YES;
-            if (self.showingCurseForge != curseForge || ![self.projectType isEqualToString:projectType] ||
-                self.viewIfLoaded.window == nil) return;
+            if (self.viewIfLoaded.window == nil) return;
             self.navigationItem.prompt = nil;
+            if (self.showingCurseForge != curseForge || ![self.projectType isEqualToString:projectType]) return;
             if (![loaded isKindOfClass:NSArray.class] || loaded.count == 0) {
                 [self showError:loadError.localizedDescription ?: @"No categories are available for this content type."];
                 return;
