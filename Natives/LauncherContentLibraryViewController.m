@@ -13,6 +13,7 @@
 #import "ZLauncherTheme.h"
 #import "installer/ModpackInstallViewController.h"
 #import "installer/modpack/ModrinthAPI.h"
+#import "installer/modpack/CurseForgeAPI.h"
 
 static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) {
     if (path.length == 0 || root.length == 0) return YES;
@@ -33,6 +34,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 @interface LauncherContentLibraryViewController ()
 @property(nonatomic, strong) UISearchController *searchController;
 @property(nonatomic, strong) UISegmentedControl *typeSelector;
+@property(nonatomic, strong) UISegmentedControl *providerSelector;
 @property(nonatomic, strong) UIButton *gameVersionFilterButton;
 @property(nonatomic, strong) UIButton *loaderFilterButton;
 @property(nonatomic, strong) UIButton *sortButton;
@@ -40,12 +42,15 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 @property(nonatomic, copy) NSString *gameVersionFilter;
 @property(nonatomic, copy) NSString *loaderFilter;
 @property(nonatomic, strong) ModrinthAPI *modrinth;
+@property(nonatomic, strong) CurseForgeAPI *curseforge;
+@property(nonatomic) BOOL showingCurseForge;
 @property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *results;
 @property(nonatomic, strong) NSURLSessionDownloadTask *activeDownloadTask;
 @property(nonatomic, copy) NSString *activeDownloadIdentifier;
 @property(nonatomic, copy) NSString *pendingInstallIdentifier;
 @property(nonatomic, strong) UIAlertController *downloadAlert;
 @property(nonatomic, strong) UIBarButtonItem *accountButtonItem;
+@property(nonatomic, strong) UIBarButtonItem *apiKeyButtonItem;
 @property(nonatomic, strong) UIBarButtonItem *installedContentButtonItem;
 @property(nonatomic, strong) UIBarButtonItem *favoritesButtonItem;
 @property(nonatomic, strong) UIView *catalogHeader;
@@ -115,15 +120,21 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
                                                                        target:self
                                                                        action:@selector(toggleInstalledContent:)];
     self.installedContentButtonItem.accessibilityLabel = @"Installed content";
+    self.apiKeyButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"key.fill"]
+                                                             style:UIBarButtonItemStylePlain
+                                                            target:self
+                                                            action:@selector(promptForCurseForgeAPIKey)];
+    self.apiKeyButtonItem.accessibilityLabel = @"Manage CurseForge API key";
     self.favoritesButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"star"]
                                                                 style:UIBarButtonItemStylePlain
                                                                target:self
                                                                action:@selector(toggleFavorites:)];
     self.favoritesButtonItem.accessibilityLabel = @"Favorite projects";
-    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.favoritesButtonItem, self.installedContentButtonItem];
+    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.apiKeyButtonItem, self.favoritesButtonItem, self.installedContentButtonItem];
     self.navigationItem.leftItemsSupplementBackButton = YES;
 
     self.modrinth = [ModrinthAPI new];
+    self.curseforge = [CurseForgeAPI new];
     self.results = [NSMutableArray new];
     self.installedEntries = [NSMutableArray new];
     self.favoriteProjects = [self loadFavoriteProjects];
@@ -142,6 +153,17 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.loaderFilter = @"";
     self.sortMode = @"relevance";
 
+    self.providerSelector = [[UISegmentedControl alloc] initWithItems:@[@"Modrinth", @"CurseForge"]];
+    self.providerSelector.selectedSegmentIndex = 0;
+    self.providerSelector.selectedSegmentTintColor = ZLThemePrimaryContainerColor();
+    [self.providerSelector setTitleTextAttributes:@{NSForegroundColorAttributeName: ZLThemeSecondaryTextColor(),
+                                                    NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold]}
+                                          forState:UIControlStateNormal];
+    [self.providerSelector setTitleTextAttributes:@{NSForegroundColorAttributeName: ZLThemePrimaryColor(),
+                                                    NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightBold]}
+                                          forState:UIControlStateSelected];
+    [self.providerSelector addTarget:self action:@selector(changeCatalogProvider:) forControlEvents:UIControlEventValueChanged];
+
     self.typeSelector = [[UISegmentedControl alloc] initWithItems:@[@"Mods", @"Modpacks", @"Resource packs", @"Shaders"]];
     self.typeSelector.selectedSegmentIndex = 0;
     self.typeSelector.selectedSegmentTintColor = ZLThemePrimaryContainerColor();
@@ -153,10 +175,12 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
                                       forState:UIControlStateSelected];
     [self.typeSelector addTarget:self action:@selector(changeContentType:) forControlEvents:UIControlEventValueChanged];
 
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 146.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 184.0)];
     header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.catalogHeader = header;
+    self.providerSelector.translatesAutoresizingMaskIntoConstraints = NO;
     self.typeSelector.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:self.providerSelector];
     [header addSubview:self.typeSelector];
 
     self.gameVersionFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -179,16 +203,20 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self.loaderFilterButton addTarget:self action:@selector(openLoaderFilter:) forControlEvents:UIControlEventTouchUpInside];
     [self.sortButton addTarget:self action:@selector(openSortOptions:) forControlEvents:UIControlEventTouchUpInside];
     [NSLayoutConstraint activateConstraints:@[
+        [self.providerSelector.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
+        [self.providerSelector.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
+        [self.providerSelector.topAnchor constraintEqualToAnchor:header.topAnchor constant:6.0],
+        [self.providerSelector.heightAnchor constraintEqualToConstant:30.0],
         [self.typeSelector.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
         [self.typeSelector.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
-        [self.typeSelector.topAnchor constraintEqualToAnchor:header.topAnchor constant:8.0],
+        [self.typeSelector.topAnchor constraintEqualToAnchor:self.providerSelector.bottomAnchor constant:6.0],
         [self.typeSelector.heightAnchor constraintEqualToConstant:32.0],
         [self.gameVersionFilterButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
         [self.gameVersionFilterButton.trailingAnchor constraintEqualToAnchor:header.centerXAnchor constant:-5.0],
-        [self.gameVersionFilterButton.topAnchor constraintEqualToAnchor:self.typeSelector.bottomAnchor constant:8.0],
+        [self.gameVersionFilterButton.topAnchor constraintEqualToAnchor:self.typeSelector.bottomAnchor constant:6.0],
         [self.loaderFilterButton.leadingAnchor constraintEqualToAnchor:header.centerXAnchor constant:5.0],
         [self.loaderFilterButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
-        [self.loaderFilterButton.topAnchor constraintEqualToAnchor:self.typeSelector.bottomAnchor constant:8.0],
+        [self.loaderFilterButton.topAnchor constraintEqualToAnchor:self.typeSelector.bottomAnchor constant:6.0],
         [self.gameVersionFilterButton.heightAnchor constraintEqualToConstant:40.0],
         [self.loaderFilterButton.heightAnchor constraintEqualToConstant:40.0],
         [self.sortButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
@@ -215,10 +243,87 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     UINavigationController *masterNavigation = self.splitViewController.viewControllers.firstObject;
     LauncherMenuViewController *menu = (LauncherMenuViewController *)masterNavigation.viewControllers.firstObject;
     self.accountButtonItem = [menu drawAccountButton];
-    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.favoritesButtonItem, self.installedContentButtonItem];
+    self.navigationItem.rightBarButtonItems = @[self.accountButtonItem, self.apiKeyButtonItem, self.favoritesButtonItem, self.installedContentButtonItem];
+}
+
+- (void)changeCatalogProvider:(UISegmentedControl *)sender {
+    self.showingCurseForge = sender.selectedSegmentIndex == 1;
+    if (self.showingCurseForge) {
+        self.typeSelector.selectedSegmentIndex = 0;
+        self.projectType = @"mod";
+        NSSet *curseForgeLoaders = [NSSet setWithArray:@[@"", @"fabric", @"forge", @"neoforge", @"quilt"]];
+        if (self.gameVersionFilter.length == 0 || ![curseForgeLoaders containsObject:self.loaderFilter ?: @""]) {
+            self.loaderFilter = @"";
+        }
+        [self updateFilterButtonTitles];
+    }
+    self.showingFavorites = NO;
+    self.showingInstalledContent = NO;
+    self.favoritesButtonItem.enabled = !self.showingCurseForge;
+    self.favoritesButtonItem.tintColor = nil;
+    self.searchGeneration += 1;
+    [self.results removeAllObjects];
+
+    self.searchController.searchBar.placeholder = self.showingCurseForge
+        ? @"Search Minecraft mods on CurseForge" : @"Search mods on Modrinth";
+    if (self.showingCurseForge && ![CurseForgeAPI hasAPIKey]) {
+        [self promptForCurseForgeAPIKey];
+        [self updateEmptyState];
+        return;
+    }
+    [self loadSearchResultsWithPreviousPage:NO];
+}
+
+- (void)promptForCurseForgeAPIKey {
+    BOOL hadSavedKey = [CurseForgeAPI hasAPIKey];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:(hadSavedKey ? @"Manage CurseForge API key" : @"Connect CurseForge")
+        message:@"CurseForge requires an approved API key. Z Launcher stores the key in the iOS Keychain and sends it only to api.curseforge.com. Use a key you are authorized to use."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"CurseForge API key";
+        field.secureTextEntry = YES;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        if (!hadSavedKey) {
+            self.providerSelector.selectedSegmentIndex = 0;
+            self.showingCurseForge = NO;
+            self.favoritesButtonItem.enabled = YES;
+            self.searchController.searchBar.placeholder = @"Search mods on Modrinth";
+            [self loadSearchResultsWithPreviousPage:NO];
+        }
+    }]];
+    if (hadSavedKey) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"Remove saved key" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [CurseForgeAPI removeAPIKey];
+            self.providerSelector.selectedSegmentIndex = 0;
+            self.showingCurseForge = NO;
+            self.favoritesButtonItem.enabled = YES;
+            self.searchController.searchBar.placeholder = @"Search mods on Modrinth";
+            [self loadSearchResultsWithPreviousPage:NO];
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:@"Save securely" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSError *error = nil;
+        if (![CurseForgeAPI saveAPIKey:alert.textFields.firstObject.text ?: @"" error:&error]) {
+            [self showError:error.localizedDescription ?: @"The API key could not be saved."];
+            return;
+        }
+        if (self.showingCurseForge) [self loadSearchResultsWithPreviousPage:NO];
+        else [self showMessage:@"CurseForge key saved" message:@"The API key is stored in the iOS Keychain. Choose CurseForge in the catalog source selector to browse mods."];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)changeContentType:(UISegmentedControl *)sender {
+    if (self.showingCurseForge && sender.selectedSegmentIndex != 0) {
+        sender.selectedSegmentIndex = 0;
+        self.projectType = @"mod";
+        [self showError:@"CurseForge browsing currently supports Minecraft mods. Modpacks, resource packs and shaders remain on Modrinth until their separate install paths are implemented."];
+        return;
+    }
     if (sender.selectedSegmentIndex == 1) {
         sender.selectedSegmentIndex = 0;
         [self presentModpackBrowser];
@@ -233,9 +338,10 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
     self.searchController.searchBar.placeholder = self.showingInstalledContent
         ? [NSString stringWithFormat:@"Search installed %@", self.targetFolderName]
-        : [NSString stringWithFormat:@"Search %@ on Modrinth",
+        : [NSString stringWithFormat:@"Search %@ on %@",
         sender.selectedSegmentIndex == 2 ? @"resource packs" :
-        sender.selectedSegmentIndex == 3 ? @"shaders" : @"mods"];
+        sender.selectedSegmentIndex == 3 ? @"shaders" : @"mods",
+        self.showingCurseForge ? @"CurseForge" : @"Modrinth"];
 
     self.gameVersionFilterButton.hidden = self.showingInstalledContent;
     self.loaderFilterButton.hidden = self.showingInstalledContent;
@@ -314,12 +420,14 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         self.gameVersionFilter = @"";
+        if (self.showingCurseForge) self.loaderFilter = @"";
         [self updateFilterButtonTitles];
         [self loadSearchResultsWithPreviousPage:NO];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Apply" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSString *version = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         self.gameVersionFilter = version ?: @"";
+        if (self.showingCurseForge && self.gameVersionFilter.length == 0) self.loaderFilter = @"";
         [self updateFilterButtonTitles];
         [self loadSearchResultsWithPreviousPage:NO];
     }]];
@@ -327,7 +435,17 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 }
 
 - (void)openLoaderFilter:(id)sender {
-    NSArray<NSDictionary *> *options = @[
+    if (self.showingCurseForge && self.gameVersionFilter.length == 0) {
+        [self showError:@"CurseForge requires a Minecraft version together with a loader filter. Choose a game version first."];
+        return;
+    }
+    NSArray<NSDictionary *> *options = self.showingCurseForge ? @[
+        @{@"title": @"Any loader", @"value": @""},
+        @{@"title": @"Fabric", @"value": @"fabric"},
+        @{@"title": @"Forge", @"value": @"forge"},
+        @{@"title": @"NeoForge", @"value": @"neoforge"},
+        @{@"title": @"Quilt", @"value": @"quilt"}
+    ] : @[
         @{@"title": @"Any loader", @"value": @""},
         @{@"title": @"Fabric", @"value": @"fabric"},
         @{@"title": @"Forge", @"value": @"forge"},
@@ -338,7 +456,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     ];
     UIAlertController *sheet = [UIAlertController
         alertControllerWithTitle:@"Mod loader"
-        message:@"Filter projects by the loader category on Modrinth."
+        message:(self.showingCurseForge
+            ? @"Filter CurseForge mods by a loader for the selected Minecraft version."
+            : @"Filter projects by the loader category on Modrinth.")
         preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSDictionary *option in options) {
         [sheet addAction:[UIAlertAction actionWithTitle:option[@"title"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -374,6 +494,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 }
 
 - (void)toggleFavorites:(id)sender {
+    if (self.showingCurseForge) return;
     self.showingFavorites = !self.showingFavorites;
     self.showingInstalledContent = NO;
     self.searchGeneration += 1;
@@ -411,9 +532,10 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         self.gameVersionFilterButton.hidden = NO;
         self.loaderFilterButton.hidden = NO;
         self.navigationItem.prompt = nil;
-        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search %@ on Modrinth",
+        self.searchController.searchBar.placeholder = [NSString stringWithFormat:@"Search %@ on %@",
             [self.projectType isEqualToString:@"resourcepack"] ? @"resource packs" :
-            [self.projectType isEqualToString:@"shader"] ? @"shaders" : @"mods"];
+            [self.projectType isEqualToString:@"shader"] ? @"shaders" : @"mods",
+            self.showingCurseForge ? @"CurseForge" : @"Modrinth"];
         [self.tableView reloadData];
         [self loadSearchResultsWithPreviousPage:NO];
     }
@@ -421,13 +543,14 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
 - (void)updateCatalogHeaderForCurrentMode {
     BOOL compact = self.showingInstalledContent || self.showingFavorites;
+    self.providerSelector.hidden = compact;
     self.typeSelector.hidden = compact;
     self.gameVersionFilterButton.hidden = compact;
     self.loaderFilterButton.hidden = compact;
     self.sortButton.hidden = compact;
 
     CGRect frame = self.catalogHeader.frame;
-    frame.size.height = compact ? 4.0 : 146.0;
+    frame.size.height = compact ? 4.0 : 184.0;
     self.catalogHeader.frame = frame;
     self.tableView.tableHeaderView = self.catalogHeader;
 }
@@ -726,7 +849,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     if (!previousPage) {
         self.searchGeneration += 1;
         generation = self.searchGeneration;
-    } else if (self.isLoading || self.modrinth.reachedLastPage || self.results.count == 0) {
+    } else if (self.isLoading ||
+               (self.showingCurseForge ? self.curseforge.reachedLastPage : self.modrinth.reachedLastPage) ||
+               self.results.count == 0) {
         return;
     }
 
@@ -742,8 +867,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self updateEmptyState];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSMutableArray *loaded = [self.modrinth searchModWithFilters:filters previousPageResult:previousResults];
-        NSError *requestError = self.modrinth.lastError;
+        ModpackAPI *activeAPI = self.showingCurseForge ? (ModpackAPI *)self.curseforge : (ModpackAPI *)self.modrinth;
+        NSMutableArray *loaded = [activeAPI searchModWithFilters:filters previousPageResult:previousResults];
+        NSError *requestError = activeAPI.lastError;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self.searchGeneration) return;
 
@@ -753,7 +879,9 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
                 [self.tableView reloadData];
             } else {
                 [self updateEmptyState];
-                [self showError:requestError.localizedDescription ?: @"Modrinth could not return search results."];
+                [self showError:requestError.localizedDescription ?: (self.showingCurseForge
+                    ? @"CurseForge could not return search results."
+                    : @"Modrinth could not return search results.")];
             }
             [self updateEmptyState];
         });
@@ -776,7 +904,10 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         ? @"No installed content was found in this profile's folder."
         : self.showingFavorites
             ? @"No saved favorites. Tap the star on a Modrinth project to save it here."
-            : self.isLoading ? @"Searching Modrinth…" : @"Search for a mod, resource pack or shader.";
+            : self.isLoading ? [NSString stringWithFormat:@"Searching %@…", self.showingCurseForge ? @"CurseForge" : @"Modrinth"]
+            : (self.showingCurseForge
+                ? ([CurseForgeAPI hasAPIKey] ? @"Search Minecraft mods on CurseForge." : @"Connect an approved CurseForge API key to browse the catalog.")
+                : @"Search for a mod, resource pack or shader.");
     self.tableView.backgroundView = message;
 }
 
@@ -848,11 +979,17 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             description, [NSNumberFormatter localizedStringFromNumber:downloads numberStyle:NSNumberFormatterDecimalStyle]];
     }
 
-    UIImage *placeholder = [UIImage systemImageNamed:@"shippingbox"];
-    [cell.imageView setImageWithURL:[NSURL URLWithString:item[@"imageUrl"] ?: @""]
-                   placeholderImage:placeholder];
+    NSString *placeholderSymbol = [self.projectType isEqualToString:@"resourcepack"] ? @"paintpalette.fill" :
+        ([self.projectType isEqualToString:@"shader"] ? @"sparkles" : @"puzzlepiece.extension.fill");
+    UIImage *placeholder = [UIImage systemImageNamed:placeholderSymbol] ?: [UIImage systemImageNamed:@"shippingbox"];
+    cell.imageView.image = placeholder;
+    NSString *imageString = [item[@"imageUrl"] isKindOfClass:NSString.class] ? item[@"imageUrl"] : @"";
+    NSURL *imageURL = [NSURL URLWithString:imageString];
+    if ([imageURL.scheme.lowercaseString isEqualToString:@"https"] && imageURL.host.length > 0) {
+        [cell.imageView setImageWithURL:imageURL placeholderImage:placeholder];
+    }
 
-    BOOL favorited = [self isFavoriteProjectID:item[@"id"]];
+    BOOL favorited = !self.showingCurseForge && [self isFavoriteProjectID:item[@"id"]];
     UIButton *favoriteButton = [UIButton buttonWithType:UIButtonTypeSystem];
     favoriteButton.frame = CGRectMake(0, 0, 36, 38);
     favoriteButton.tag = indexPath.row;
@@ -861,7 +998,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     favoriteButton.accessibilityLabel = favorited ? @"Remove from favorites" : @"Add to favorites";
     [favoriteButton addTarget:self action:@selector(toggleFavoriteFromCell:) forControlEvents:UIControlEventTouchUpInside];
 
-    BOOL canQuickDownload = !self.showingFavorites &&
+    BOOL canQuickDownload = !self.showingCurseForge && !self.showingFavorites &&
         ![self.projectType isEqualToString:@"modpack"] &&
         ![item[@"isUnavailable"] boolValue];
     if (canQuickDownload) {
@@ -877,12 +1014,16 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         [actions addSubview:favoriteButton];
         [actions addSubview:quickButton];
         cell.accessoryView = actions;
-    } else {
+    } else if (!self.showingCurseForge) {
         cell.accessoryView = favoriteButton;
+    } else {
+        cell.accessoryView = nil;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
 
+    BOOL hasMoreResults = self.showingCurseForge ? !self.curseforge.reachedLastPage : !self.modrinth.reachedLastPage;
     if (!self.showingFavorites && self.results.count >= 3 && indexPath.row >= self.results.count - 3 &&
-        !self.modrinth.reachedLastPage && !self.isLoading) {
+        hasMoreResults && !self.isLoading) {
         [self loadSearchResultsWithPreviousPage:YES];
     }
     return cell;
@@ -1011,6 +1152,24 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     }
     if (indexPath.row >= self.results.count) return;
     NSMutableDictionary *item = self.results[indexPath.row];
+    if (self.showingCurseForge) {
+        self.navigationItem.prompt = @"Loading CurseForge files…";
+        NSUInteger generation = self.searchGeneration;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [self.curseforge loadDetailsOfMod:item];
+            NSError *fileError = self.curseforge.lastError;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (generation != self.searchGeneration || self.viewIfLoaded.window == nil) return;
+                self.navigationItem.prompt = nil;
+                if (![item[@"versionDetailsLoaded"] boolValue]) {
+                    [self showError:fileError.localizedDescription ?: @"CurseForge did not return downloadable files for this project."];
+                    return;
+                }
+                [self showVersionChoicesForProject:item];
+            });
+        });
+        return;
+    }
     if ([item[@"isUnavailable"] boolValue]) {
         [self showError:@"This saved project is no longer available on Modrinth. Remove it with the star button or keep it as a reminder."];
         return;
@@ -1627,9 +1786,56 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     }];
 }
 
+- (void)confirmInstallCurseForgeFile:(NSDictionary *)file
+                               project:(NSDictionary *)project
+                                version:(NSDictionary *)version {
+    NSString *filename = [file[@"filename"] isKindOfClass:NSString.class] ? [file[@"filename"] lastPathComponent] : @"";
+    if (filename.length == 0 || [filename isEqualToString:@"."] || [filename isEqualToString:@".."] ||
+        ![filename.pathExtension.lowercaseString isEqualToString:@"jar"] ||
+        [filename rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+        [self showError:@"CurseForge returned an invalid JAR filename. The file was not installed."];
+        return;
+    }
+
+    NSString *gameDirectory = [self gameDirectoryForSelectedProfile];
+    if (gameDirectory.length == 0) {
+        [self showError:@"The selected installation game-data directory is unavailable."];
+        return;
+    }
+    NSString *targetDirectory = [gameDirectory stringByAppendingPathComponent:@"mods"];
+    NSString *targetPath = [targetDirectory stringByAppendingPathComponent:filename];
+    if (![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:targetPath insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory) ||
+        ZLauncherContentPathContainsSymlink(targetPath, gameDirectory)) {
+        [self showError:@"The CurseForge mod destination is outside the selected installation or crosses a symbolic link."];
+        return;
+    }
+
+    NSArray *requiredDependencies = [version[@"dependencies"] isKindOfClass:NSArray.class] ? version[@"dependencies"] : @[];
+    NSString *dependencyNote = requiredDependencies.count > 0
+        ? [NSString stringWithFormat:@"\n\nThis file lists %lu required CurseForge dependency item(s). Z Launcher installs this JAR only; install those dependencies separately before launching.", (unsigned long)requiredDependencies.count]
+        : @"";
+    BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:targetPath];
+    NSString *title = exists ? @"Replace existing mod?" : @"Install CurseForge mod?";
+    NSString *message = [NSString stringWithFormat:@"%@\n\nDestination: %@%@", filename, targetDirectory, dependencyNote];
+    UIAlertController *confirmation = [UIAlertController alertControllerWithTitle:title
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [confirmation addAction:[UIAlertAction actionWithTitle:exists ? @"Replace" : @"Install"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self beginDownloadFile:file toPath:targetPath project:project gameDirectory:gameDirectory];
+        }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
+}
+
 - (void)confirmInstallFile:(NSDictionary *)file
                    project:(NSDictionary *)project
                    version:(NSDictionary *)version {
+    if ([project[@"apiSource"] integerValue] == 2) {
+        [self confirmInstallCurseForgeFile:file project:project version:version];
+        return;
+    }
     if ([self.projectType isEqualToString:@"mod"]) {
         [self prepareInstallPlanForFile:file project:project version:version];
         return;

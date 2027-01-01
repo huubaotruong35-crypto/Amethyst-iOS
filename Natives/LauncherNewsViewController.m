@@ -298,7 +298,7 @@
 
     UIImageView *libraryIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"]];
     libraryIcon.translatesAutoresizingMaskIntoConstraints = NO;
-    libraryIcon.tintColor = [UIColor colorWithRed:0.48 green:0.38 blue:0.94 alpha:1.0];
+    libraryIcon.tintColor = ZLThemeAccentColor();
     [NSLayoutConstraint activateConstraints:@[
         [libraryIcon.widthAnchor constraintEqualToConstant:22.0],
         [libraryIcon.heightAnchor constraintEqualToConstant:22.0]
@@ -312,7 +312,7 @@
     libraryHeader.alignment = UIStackViewAlignmentCenter;
     libraryHeader.spacing = 9.0;
 
-    UILabel *libraryDescription = [self labelWithText:@"Browse Modrinth mods, resource packs and shaders. Modpacks open the existing installer; CurseForge integration is still pending."
+    UILabel *libraryDescription = [self labelWithText:@"Browse Modrinth mods, resource packs and shaders, or search Minecraft mods on CurseForge with an approved API key. Modpacks use the existing Modrinth installer."
                                                   size:14.0
                                                 weight:UIFontWeightRegular
                                                  color:UIColor.secondaryLabelColor];
@@ -366,7 +366,7 @@
 
     UIImageView *runtimeIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"speedometer"]];
     runtimeIcon.translatesAutoresizingMaskIntoConstraints = NO;
-    runtimeIcon.tintColor = [UIColor colorWithRed:0.25 green:0.58 blue:0.88 alpha:1.0];
+    runtimeIcon.tintColor = ZLThemeAccentColor();
     [NSLayoutConstraint activateConstraints:@[
         [runtimeIcon.widthAnchor constraintEqualToConstant:22.0],
         [runtimeIcon.heightAnchor constraintEqualToConstant:22.0]

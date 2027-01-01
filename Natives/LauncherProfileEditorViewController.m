@@ -58,9 +58,22 @@
     NSArray *rendererList = getRendererNames(YES);
     NSArray *touchControlList = [self listFilesAtPath:[NSString stringWithFormat:@"%s/controlmap", getenv("AME_HOME")]];
     NSArray *gamepadControlList = [self listFilesAtPath:[NSString stringWithFormat:@"%s/controlmap/gamepads", getenv("AME_HOME")]];
-    NSMutableArray *javaList = [getPrefObject(@"java.java_homes") allKeys].mutableCopy;
-    [javaList sortUsingSelector:@selector(compare:)];
-    javaList[0] = @"(default)";
+    // Always show the default choice explicitly, then add every installed runtime.
+    // Never overwrite allKeys[0]: NSDictionary key order is not a contract.
+    NSMutableArray<NSString *> *javaList = [NSMutableArray arrayWithObject:@"(default)"];
+    NSArray<NSString *> *installedJavaKeys = [getPrefObject(@"java.java_homes") allKeys] ?: @[];
+    NSArray<NSString *> *sortedJavaKeys = [installedJavaKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *left, NSString *right) {
+        return [@(left.integerValue) compare:@(right.integerValue)];
+    }];
+    for (NSString *versionKey in sortedJavaKeys) {
+        if (![versionKey isKindOfClass:NSString.class] ||
+            versionKey.length == 0 ||
+            [versionKey isEqualToString:@"0"] ||
+            [versionKey rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound) {
+            continue;
+        }
+        if (![javaList containsObject:versionKey]) [javaList addObject:versionKey];
+    }
 
     // Build the installed-version list from the profile being edited, not from whichever
     // profile happens to be active in the launch screen.

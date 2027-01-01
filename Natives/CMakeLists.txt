@@ -215,6 +215,7 @@ target_link_libraries(AngelAuraAmethyst
   "-framework IOKit"
   "-framework QuartzCore"
   "-framework QuickLook"
+  "-framework Security"
   "-framework UIKit"
   "-framework UniformTypeIdentifiers"
   "-framework UnzipKit"

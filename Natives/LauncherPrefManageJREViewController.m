@@ -836,6 +836,15 @@ styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
     if (![self.javaRuntimes[majorVer] containsObject:file]) {
         [self.javaRuntimes[majorVer] addObject:file];
     }
+
+    // Imported runtimes must also become visible in profile Java pickers.
+    // Preserve an existing selection; choose the first discovered runtime only
+    // when that major version does not yet have a selected entry.
+    if (majorVer.integerValue > 0 && majorVer.integerValue != INVALID_JRE &&
+        self.selectedRuntimes[majorVer.stringValue].length == 0) {
+        self.selectedRuntimes[majorVer.stringValue] = markInternal ? @"internal" : file;
+        setPrefObject(@"java.java_homes", self.selectedRuntimes);
+    }
 }
 
 - (void)removeRuntimeAtIndexPath:(NSIndexPath *)indexPath {

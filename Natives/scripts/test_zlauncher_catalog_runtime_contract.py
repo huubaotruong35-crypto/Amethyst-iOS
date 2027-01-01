@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Regression contracts for CurseForge catalog, Java runtime selection and Z identity."""
+from pathlib import Path
+
+root = Path("Natives")
+profile = (root / "LauncherProfileEditorViewController.m").read_text(encoding="utf-8")
+runtime = (root / "LauncherPrefManageJREViewController.m").read_text(encoding="utf-8")
+curse_api = (root / "installer/modpack/CurseForgeAPI.m").read_text(encoding="utf-8")
+curse_header = (root / "installer/modpack/CurseForgeAPI.h").read_text(encoding="utf-8")
+library = (root / "LauncherContentLibraryViewController.m").read_text(encoding="utf-8")
+home = (root / "LauncherNewsViewController.m").read_text(encoding="utf-8")
+preferences = (root / "LauncherPreferences.m").read_text(encoding="utf-8")
+cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+workflow = (root.parent / ".github/workflows/development.yml").read_text(encoding="utf-8")
+
+# Java picker: stable default entry, numerically sorted installed runtimes,
+# and imported runtimes are registered so Java 25 is selectable after install.
+assert 'NSMutableArray<NSString *> *javaList = [NSMutableArray arrayWithObject:@"(default)"]' in profile
+assert "sortedJavaKeys" in profile
+assert 'javaList[0] = @"(default)"' not in profile
+assert "self.selectedRuntimes[majorVer.stringValue]" in runtime
+assert "Java 8, 17, 21 and 25 packages" in runtime
+
+# CurseForge uses the official API and stores the user-supplied key in Keychain,
+# never in defaults, source code or logs.
+assert "+ (BOOL)saveAPIKey:" in curse_header
+assert "SecItemCopyMatching" in curse_api
+assert "SecItemUpdate" in curse_api
+assert "SecItemAdd" in curse_api
+assert "SecItemDelete" in curse_api
+assert 'if (apiKey.length == 0)' in curse_api
+assert 'setValue:apiKey forHTTPHeaderField:@"x-api-key"' in curse_api
+assert 'https://api.curseforge.com/v1' in curse_api
+assert 'getEndpoint:@"mods/search"' in curse_api
+assert 'sortMode isEqualToString:@"downloads"] ? 6' in curse_api
+assert 'sortMode isEqualToString:@"updated"] ? 3' in curse_api
+assert 'params[@"modLoaderType"] = loaderType' in curse_api
+assert 'loaderType && filters[@"mcVersion"].length > 0' in curse_api
+assert 'NSDictionary *searchFilters = [self.lastSearchFilters copy]' in curse_api
+assert 'mods/%@/files' in curse_api
+assert 'hashes[@"sha1"]' in curse_api
+assert "NSUserDefaults" not in curse_api
+assert "NSLog" not in curse_api
+
+# Catalog provider selection is real, key setup is explicit, and installs use
+# the existing HTTPS/checksum/path-safe download pipeline.
+assert '@[@"Modrinth", @"CurseForge"]' in library
+assert "changeCatalogProvider:" in library
+assert "promptForCurseForgeAPIKey" in library
+assert "apiKeyButtonItem" in library
+assert "CurseForge requires a Minecraft version together with a loader filter." in library
+assert "loadDetailsOfMod:item" in library
+assert "confirmInstallCurseForgeFile" in library
+assert 'project[@"apiSource"] integerValue] == 2' in library
+assert "ZLauncherContentPathContainsSymlink" in library
+assert "beginDownloadFile:file toPath:targetPath" in library
+assert "CurseForge browsing currently supports Minecraft mods." in library
+assert "CurseForge integration is still pending" not in home
+
+# Missing project artwork gets a type-specific fallback; stale reused cell art
+# is cleared before any validated HTTPS image URL is loaded.
+assert "puzzlepiece.extension.fill" in library
+assert "cell.imageView.image = placeholder" in library
+assert "imageURL.scheme.lowercaseString" in library
+assert "ZLThemeAccentColor()" in home
+
+# Renderer names remain capability-gated by actual bundled iOS binaries.
+assert "ZLRendererIsSelectableOnIOS" in preferences
+assert "fileExistsAtPath:libraryPath" in preferences
+assert 'if ([rendererKey isEqualToString:@ RENDERER_NAME_VK_ZINK]) return NO;' in preferences
+assert '"-framework Security"' in cmake
+assert "python3 Natives/scripts/test_zlauncher_catalog_runtime_contract.py" in workflow
+
+print("All Z Launcher catalog, Java runtime and renderer identity contracts passed.")
