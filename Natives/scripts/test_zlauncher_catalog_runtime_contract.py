@@ -143,7 +143,7 @@ assert "python3 Natives/scripts/test_zlauncher_catalog_runtime_contract.py" in w
 assert "cancel-in-progress: false" in workflow
 
 # Catalog provider state is captured on the main thread before worker dispatch.
-search_method = library.split("- (void)loadSearchResultsWithPreviousPage:(BOOL)previousPage {", 1)[1].split("\\n- (", 1)[0]
+search_method = library.split("- (void)loadSearchResultsWithPreviousPage:(BOOL)previousPage {", 1)[1].split("\n- (", 1)[0]
 assert search_method.count("self.showingCurseForge") == 1
 assert "BOOL useCurseForge = self.showingCurseForge;" in search_method
 assert "ModpackAPI *activeAPI = useCurseForge ?" in search_method
