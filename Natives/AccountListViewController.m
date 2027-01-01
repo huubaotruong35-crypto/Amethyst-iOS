@@ -159,6 +159,11 @@
             setPrefObject(@"internal.selected_account", newUsername);
         }
 
+        BaseAuthenticator *currentAuthenticator = BaseAuthenticator.current;
+        if ([currentAuthenticator.authData[@"username"] isEqualToString:oldUsername]) {
+            currentAuthenticator.authData[@"username"] = newUsername;
+        }
+
         [self.tableView reloadRowsAtIndexPaths:@[indexPath]
                               withRowAnimation:UITableViewRowAnimationAutomatic];
     }]];
