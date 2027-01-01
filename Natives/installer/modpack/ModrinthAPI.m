@@ -151,7 +151,11 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
     NSData *indexData = [archive extractDataFromFile:@"modrinth.index.json" error:&error];
     id parsedIndex = indexData ? [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error] : nil;
     if (error || ![parsedIndex isKindOfClass:NSDictionary.class]) {
-        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to parse modrinth.index.json: %@", error.localizedDescription ?: @"missing or invalid manifest"]];
+        NSData *curseForgeManifest = [archive extractDataFromFile:@"manifest.json" error:nil];
+        NSString *message = curseForgeManifest.length > 0
+            ? @"This is a CurseForge export ZIP. Automatic downloads require the official CurseForge API and a user-configured API key, which is not set up yet. No files were installed."
+            : @"This ZIP does not contain a root modrinth.index.json manifest. Import a Modrinth .mrpack (or a ZIP exported in Modrinth format). Raw ZIPs need a Minecraft version and loader selection before they can be installed.";
+        [downloader finishDownloadWithErrorString:message];
         return;
     }
 
@@ -184,17 +188,13 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
         return;
     }
 
-    const char *gameDirectoryValue = getenv("GAME_DIR");
-    if (gameDirectoryValue == NULL || strlen(gameDirectoryValue) == 0 ||
-        ![destPath isKindOfClass:NSString.class] || !destPath.isAbsolutePath) {
-        [downloader finishDownloadWithErrorString:@"The modpack destination path or Minecraft game directory is invalid."];
-        return;
-    }
-    NSString *gameDirectory = @(gameDirectoryValue);
-    NSString *customRoot = [gameDirectory stringByAppendingPathComponent:@"custom_gamedir"];
-    if (![ZLauncherGameDataUtils isPath:destPath insideDirectory:customRoot] ||
-        ZLauncherModpackPathHasSymlink(destPath, customRoot)) {
-        [downloader finishDownloadWithErrorString:@"The modpack installation folder is outside the launcher's custom game-data directory or crosses a symbolic link."];
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    if (instancesBase.length == 0 ||
+        ![destPath isKindOfClass:NSString.class] || !destPath.isAbsolutePath ||
+        [destPath.stringByStandardizingPath isEqualToString:instancesBase.stringByStandardizingPath] ||
+        ![ZLauncherGameDataUtils isPath:destPath insideDirectory:instancesBase] ||
+        ZLauncherModpackPathHasSymlink(destPath, instancesBase)) {
+        [downloader finishDownloadWithErrorString:@"The modpack installation folder is outside the validated instances directory or crosses a symbolic link."];
         return;
     }
 
@@ -314,17 +314,6 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
         }
     }
 
-    downloader.progress.totalUnitCount = indexFiles.count;
-    for (id candidate in indexFiles) {
-        if ([candidate isKindOfClass:NSDictionary.class]) {
-            NSDictionary *environment = [candidate[@"env"] isKindOfClass:NSDictionary.class] ? candidate[@"env"] : @{};
-            NSString *clientEnvironment = [environment[@"client"] isKindOfClass:NSString.class] ? environment[@"client"] : @"required";
-            if ([clientEnvironment isEqualToString:@"unsupported"]) {
-                downloader.progress.completedUnitCount += 1;
-            }
-        }
-    }
-
     for (NSDictionary *item in downloadPlan) {
         if (downloader.progress.cancelled) return;
         NSURLSessionDownloadTask *task = [downloader createDownloadTask:item[@"url"]
@@ -333,11 +322,9 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
                                                                 altName:item[@"path"]
                                                                  toPath:item[@"destination"]];
         if (task) {
-            // createDownloadTask registers both the NSProgress child and its display row.
+            // createDownloadTask registers the byte-counted NSProgress child and display row.
             [task resume];
-        } else if (!downloader.progress.cancelled) {
-            downloader.progress.completedUnitCount++;
-        } else {
+        } else if (downloader.progress.cancelled) {
             return;
         }
     }
@@ -357,11 +344,6 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
     [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
 
     NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:dependencies];
-    if (depInfo[@"json"]) {
-        NSString *jsonPath = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), depInfo[@"id"]];
-        NSURLSessionDownloadTask *task = [downloader createDownloadTask:depInfo[@"json"] size:0 sha:nil altName:nil toPath:jsonPath];
-        [task resume];
-    }
 
     NSString *profileName = packName;
     NSUInteger suffix = 2;
@@ -374,9 +356,22 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
         }
     }
 
+    NSString *standardBase = instancesBase.stringByStandardizingPath;
+    NSString *standardDestination = destPath.stringByStandardizingPath;
+    if (![ZLauncherGameDataUtils isPath:standardDestination insideDirectory:standardBase] ||
+        standardDestination.length <= standardBase.length + 1) {
+        [downloader finishDownloadWithErrorString:@"The new modpack profile path could not be made relative to the installations directory."];
+        return;
+    }
+    NSString *relativeGameDir = [standardDestination substringFromIndex:standardBase.length + 1];
+    if (![ModpackUtils isSafeRelativePath:relativeGameDir]) {
+        [downloader finishDownloadWithErrorString:@"The new modpack profile contains an unsafe game-data path."];
+        return;
+    }
+
     NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
     PLProfiles.current.profiles[profileName] = @{
-        @"gameDir": [NSString stringWithFormat:@"./custom_gamedir/%@", destPath.lastPathComponent],
+        @"gameDir": relativeGameDir,
         @"name": profileName,
         @"lastVersionId": depInfo[@"id"] ?: minecraftVersion,
         @"icon": [NSString stringWithFormat:@"data:image/png;base64,%@",
@@ -384,6 +379,28 @@ static BOOL ZLauncherModpackPathHasSymlink(NSString *path, NSString *root) {
     }.mutableCopy;
     PLProfiles.current.selectedProfileName = profileName;
     [PLProfiles.current save];
+
+    if ([depInfo[@"json"] isKindOfClass:NSString.class] && [depInfo[@"json"] length] > 0) {
+        NSString *versionDirectory = [destPath stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"versions/%@", depInfo[@"id"]]];
+        NSString *jsonPath = [versionDirectory stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"%@.json", depInfo[@"id"]]];
+        NSURLSessionDownloadTask *task = [downloader createDownloadTask:depInfo[@"json"]
+                                                                    size:0
+                                                                     sha:nil
+                                                                 altName:nil
+                                                                   toPath:jsonPath
+                                                                 success:^{
+            [downloader completeModpackPreparation];
+        }];
+        if (task) {
+            [task resume];
+        } else if (!downloader.progress.cancelled) {
+            [downloader completeModpackPreparation];
+        }
+    } else {
+        [downloader completeModpackPreparation];
+    }
 }
 
 @end

@@ -175,6 +175,10 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
         selector:@selector(receiveNotification:) 
         name:@"InstallModpack"
         object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(receiveNotification:)
+        name:@"ImportLocalModpackArchive"
+        object:nil];
 
     if ([BaseAuthenticator.current isKindOfClass:MicrosoftAuthenticator.class]) {
         // Perform token refreshment on startup
@@ -501,37 +505,51 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
 }
 
 - (void)receiveNotification:(NSNotification *)notification {
-    if (![notification.name isEqualToString:@"InstallModpack"]) {
+    BOOL isLocalImport = [notification.name isEqualToString:@"ImportLocalModpackArchive"];
+    BOOL isRemoteInstall = [notification.name isEqualToString:@"InstallModpack"];
+    if (!isLocalImport && !isRemoteInstall) return;
+    NSDictionary *userInfo = [notification.userInfo isKindOfClass:NSDictionary.class] ? notification.userInfo : @{};
+    NSString *archivePath = [userInfo[@"archivePath"] isKindOfClass:NSString.class] ? userInfo[@"archivePath"] : nil;
+    if (isLocalImport && archivePath.length == 0) {
+        showDialog(localize(@"Error", nil), @"The local modpack archive path is missing.");
         return;
     }
     [self setInteractionEnabled:NO forDownloading:YES];
     self.task = [MinecraftResourceDownloadTask new];
-    NSError *installationPathError = nil;
-    NSString *installationGameDirectory = [self selectedProfileGameDirectoryWithError:&installationPathError];
-    if (installationGameDirectory.length == 0) {
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    if (instancesBase.length == 0) {
         self.task = nil;
         [self setInteractionEnabled:YES forDownloading:YES];
-        showDialog(localize(@"Error", nil), installationPathError.localizedDescription ?: @"The selected installation folder is invalid.");
+        showDialog(localize(@"Error", nil), @"The installations directory is unavailable.");
+        if (isLocalImport) [NSFileManager.defaultManager removeItemAtPath:archivePath error:nil];
         return;
     }
-    self.task.gameDirectory = installationGameDirectory;
-    NSDictionary *userInfo = notification.userInfo;
+    MinecraftResourceDownloadTask *task = self.task;
+    __weak LauncherNavigationController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        __weak LauncherNavigationController *weakSelf = self;
-        self.task.handleError = ^{
+        task.handleError = ^{
+            if (isLocalImport) [NSFileManager.defaultManager removeItemAtPath:archivePath error:nil];
             dispatch_async(dispatch_get_main_queue(), ^{
                 [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                weakSelf.task = nil;
+                if (weakSelf.task == task) weakSelf.task = nil;
                 weakSelf.progressVC = nil;
+                weakSelf.progressViewMain.observedProgress = nil;
             });
         };
-        [self.task downloadModpackFromAPI:notification.object detail:userInfo[@"detail"] atIndex:[userInfo[@"index"] unsignedLongValue]];
+        if (isLocalImport) {
+            [task importModpackArchiveAtPath:archivePath];
+        } else {
+            [task downloadModpackFromAPI:notification.object
+                                  detail:userInfo[@"detail"]
+                                 atIndex:[userInfo[@"index"] unsignedLongValue]];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.progressViewMain.observedProgress = self.task.progress;
-            [self.task.progress addObserver:self
-                forKeyPath:@"fractionCompleted"
-                options:NSKeyValueObservingOptionInitial
-                context:ProgressObserverContext];
+            if (weakSelf.task != task || task.progress == nil) return;
+            weakSelf.progressViewMain.observedProgress = task.progress;
+            [task.progress addObserver:weakSelf
+                            forKeyPath:@"fractionCompleted"
+                               options:NSKeyValueObservingOptionInitial
+                               context:ProgressObserverContext];
         });
     });
 }

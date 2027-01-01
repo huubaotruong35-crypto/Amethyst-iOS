@@ -14,6 +14,8 @@
 - (void)cancelDownloads;
 
 - (void)downloadVersion:(NSDictionary *)version;
+- (void)completeModpackPreparation;
+- (void)importModpackArchiveAtPath:(NSString *)archivePath;
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion;
 
 @end

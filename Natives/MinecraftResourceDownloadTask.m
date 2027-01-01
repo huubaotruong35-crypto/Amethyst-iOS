@@ -3,7 +3,8 @@
 
 #import "authenticator/BaseAuthenticator.h"
 #import "installer/modpack/ModpackAPI.h"
-#import "AFNetworking.h"
+#import "installer/modpack/ModrinthAPI.h"
+#import "AFNetworking.h
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
 #import "MinecraftResourceDownloadTask.h"
@@ -587,6 +588,36 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 
 #pragma mark - Modpack installation
 
+- (void)importModpackArchiveAtPath:(NSString *)archivePath {
+    [self prepareForDownload];
+    if (![archivePath isKindOfClass:NSString.class] || !archivePath.isAbsolutePath) {
+        [self finishDownloadWithErrorString:@"The selected modpack archive path is invalid."];
+        return;
+    }
+    NSDictionary *archiveAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:archivePath error:nil];
+    if (![archiveAttributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
+        [self finishDownloadWithErrorString:@"The selected modpack archive is missing or is not a regular file."];
+        return;
+    }
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    if (instancesBase.length == 0) {
+        [self finishDownloadWithErrorString:@"The installations directory is unavailable."];
+        return;
+    }
+    NSString *relativeDirectory = [NSString stringWithFormat:@"profiles/%@",
+        NSUUID.UUID.UUIDString.lowercaseString];
+    NSString *destination = [[instancesBase stringByAppendingPathComponent:relativeDirectory]
+        stringByStandardizingPath];
+    if (![ZLauncherGameDataUtils isPath:destination insideDirectory:instancesBase] ||
+        [destination isEqualToString:instancesBase] ||
+        [NSFileManager.defaultManager fileExistsAtPath:destination]) {
+        [self finishDownloadWithErrorString:@"A safe, unique folder for the imported modpack could not be created."];
+        return;
+    }
+    ModrinthAPI *installer = [ModrinthAPI new];
+    [installer downloader:self submitDownloadTasksFromPackage:archivePath toPath:destination];
+}
+
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion {
     [self prepareForDownload];
 
@@ -606,21 +637,20 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
     if (slug.length > 48) slug = [slug substringToIndex:48];
     if (slug.length == 0) slug = @"modpack";
 
-    NSString *gameDirectory = [self resolvedGameDirectory];
-    if (gameDirectory.length == 0) {
-        [self finishDownloadWithErrorString:@"The Minecraft game directory is unavailable. The modpack was not installed."];
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory];
+    if (instancesBase.length == 0) {
+        [self finishDownloadWithErrorString:@"The installations directory is unavailable. The modpack was not installed."];
         return;
     }
-
     NSString *installationFolder = [NSString stringWithFormat:@"%@-%@", slug, NSUUID.UUID.UUIDString.lowercaseString];
-    NSString *customRoot = [gameDirectory stringByAppendingPathComponent:@"custom_gamedir"];
-    NSString *installationPath = [customRoot stringByAppendingPathComponent:installationFolder];
+    NSString *profilesRoot = [instancesBase stringByAppendingPathComponent:@"profiles"];
+    NSString *installationPath = [profilesRoot stringByAppendingPathComponent:installationFolder];
     NSString *packagePath = [NSTemporaryDirectory() stringByAppendingPathComponent:
         [NSString stringWithFormat:@"zlauncher-modpack-%@.mrpack", NSUUID.UUID.UUIDString]];
 
     if (![installationPath isAbsolutePath] ||
-        [installationPath isEqualToString:customRoot] ||
-        ![ZLauncherGameDataUtils isPath:installationPath insideDirectory:customRoot]) {
+        [installationPath isEqualToString:instancesBase] ||
+        ![ZLauncherGameDataUtils isPath:installationPath insideDirectory:instancesBase]) {
         [self finishDownloadWithErrorString:@"The modpack installation path failed validation."];
         return;
     }
@@ -636,6 +666,23 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 }
 
 #pragma mark - Utilities
+
+- (void)completeModpackPreparation {
+    NSProgress *progress = self.progress;
+    if (!progress || progress.cancelled) return;
+    // prepareForDownload contributes one sentinel unit. Manifest entry counts are not byte
+    // progress and previously prevented the parent progress from finishing after downloads.
+    if (progress.totalUnitCount > progress.completedUnitCount) {
+        progress.totalUnitCount -= 1;
+    }
+    if (self.textProgress.totalUnitCount > 0) self.textProgress.totalUnitCount -= 1;
+    if (progress.totalUnitCount <= progress.completedUnitCount) {
+        progress.totalUnitCount = MAX(1, progress.completedUnitCount);
+        progress.completedUnitCount = progress.totalUnitCount;
+        self.textProgress.totalUnitCount = MAX(1, self.textProgress.completedUnitCount);
+        self.textProgress.completedUnitCount = self.textProgress.totalUnitCount;
+    }
+}
 
 - (void)prepareForDownload {
     // Create a fake progress which is used to update completedUnitCount properly

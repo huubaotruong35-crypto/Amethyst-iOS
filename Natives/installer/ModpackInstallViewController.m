@@ -2,6 +2,7 @@
 #import "UIKit+AFNetworking.h"
 #import "modpack/ModrinthAPI.h"
 #import "ZLauncherTheme.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <math.h>
 
 static NSString *ZLModpackCountText(NSNumber *number) {
@@ -329,7 +330,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 
 @end
 
-@interface ModpackInstallViewController () <UISearchResultsUpdating>
+@interface ModpackInstallViewController () <UISearchResultsUpdating, UIDocumentPickerDelegate>
 @property(nonatomic, strong) UISearchController *searchController;
 @property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *list;
 @property(nonatomic, strong) NSMutableDictionary *filters;
@@ -345,6 +346,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 @property(nonatomic) NSUInteger detailsGeneration;
 @property(nonatomic) BOOL reachedLastPage;
 @property(nonatomic) BOOL paginationFailed;
+@property(nonatomic) BOOL isImportingArchive;
 @end
 
 @implementation ModpackInstallViewController
@@ -372,11 +374,17 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
                                                                                                target:self
                                                                                                action:@selector(actionClose)];
     }
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"arrow.clockwise"]
-                                                                               style:UIBarButtonItemStylePlain
-                                                                              target:self
-                                                                              action:@selector(reloadModpacks)];
-    self.navigationItem.rightBarButtonItem.accessibilityLabel = @"Refresh modpacks";
+    UIBarButtonItem *refreshItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"arrow.clockwise"]
+                                                                      style:UIBarButtonItemStylePlain
+                                                                     target:self
+                                                                     action:@selector(reloadModpacks)];
+    refreshItem.accessibilityLabel = @"Refresh modpacks";
+    UIBarButtonItem *importItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"doc.badge.plus"]
+                                                                    style:UIBarButtonItemStylePlain
+                                                                   target:self
+                                                                   action:@selector(importLocalModpackArchive)];
+    importItem.accessibilityLabel = @"Import ZIP or Modrinth modpack";
+    self.navigationItem.rightBarButtonItems = @[importItem, refreshItem];
 
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
     self.searchController.searchResultsUpdater = self;
@@ -494,6 +502,102 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 - (void)runDebouncedSearch {
     self.filters[@"name"] = self.searchController.searchBar.text ?: @"";
     [self loadSearchResultsWithPrevList:NO];
+}
+
+
+- (void)importLocalModpackArchive {
+    if (self.isImportingArchive) return;
+    self.isImportingArchive = YES;
+    UTType *zipType = [UTType typeWithFilenameExtension:@"zip" conformingToType:UTTypeArchive];
+    UTType *mrpackType = [UTType typeWithFilenameExtension:@"mrpack" conformingToType:UTTypeArchive];
+    NSMutableArray<UTType *> *allowedTypes = [NSMutableArray new];
+    if (zipType) [allowedTypes addObject:zipType];
+    if (mrpackType) [allowedTypes addObject:mrpackType];
+    if (allowedTypes.count == 0) {
+        self.isImportingArchive = NO;
+        [self presentImportError:@"This iOS version cannot open ZIP modpack files."];
+        return;
+    }
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:allowedTypes asCopy:YES];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    picker.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    self.isImportingArchive = NO;
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
+    self.isImportingArchive = NO;
+    if (![url isFileURL]) {
+        [self presentImportError:@"The selected archive is not a local file."];
+        return;
+    }
+    BOOL accessed = [url startAccessingSecurityScopedResource];
+    NSString *extension = [@[@"zip", @"mrpack"] containsObject:url.pathExtension.lowercaseString]
+        ? url.pathExtension.lowercaseString : @"zip";
+    NSString *filename = [NSString stringWithFormat:@"zlauncher-import-%@.%@",
+        NSUUID.UUID.UUIDString.lowercaseString, extension];
+    NSURL *destinationURL = [NSURL fileURLWithPath:
+        [NSTemporaryDirectory() stringByAppendingPathComponent:filename]];
+    __block NSError *copyError = nil;
+    __block BOOL copied = NO;
+    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    [coordinator coordinateReadingItemAtURL:url options:0 error:&copyError byAccessor:^(NSURL *coordinatedURL) {
+        copied = [NSFileManager.defaultManager copyItemAtURL:coordinatedURL
+                                                       toURL:destinationURL
+                                                       error:&copyError];
+    }];
+    if (accessed) [url stopAccessingSecurityScopedResource];
+    if (!copied || copyError) {
+        [NSFileManager.defaultManager removeItemAtURL:destinationURL error:nil];
+        [self presentImportError:copyError.localizedDescription ?: @"Could not copy the selected modpack archive."];
+        return;
+    }
+    [self handoffImportedArchiveAtPath:destinationURL.path];
+}
+
+- (void)presentImportError:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could not import modpack"
+                                                                   message:message ?: @"The archive could not be opened."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)handoffImportedArchiveAtPath:(NSString *)archivePath {
+    if (archivePath.length == 0) {
+        [self presentImportError:@"The copied modpack archive path is missing."];
+        return;
+    }
+    void (^postImport)(void) = ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:@"ImportLocalModpackArchive"
+                                                            object:nil
+                                                          userInfo:@{@"archivePath": archivePath}];
+    };
+    UINavigationController *navigationController = self.navigationController;
+    if (navigationController.presentingViewController != nil) {
+        [navigationController dismissViewControllerAnimated:YES completion:postImport];
+        return;
+    }
+    NSUInteger browserIndex = [navigationController.viewControllers indexOfObject:self];
+    if (browserIndex != NSNotFound && browserIndex > 0) {
+        UIViewController *destination = navigationController.viewControllers[browserIndex - 1];
+        [navigationController popToViewController:destination animated:YES];
+        id<UIViewControllerTransitionCoordinator> coordinator = navigationController.transitionCoordinator;
+        if (coordinator) {
+            [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                postImport();
+            }];
+        } else {
+            dispatch_async(dispatch_get_main_queue(), postImport);
+        }
+    } else {
+        postImport();
+    }
 }
 
 - (void)reloadModpacks {
