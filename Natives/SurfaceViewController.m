@@ -338,9 +338,13 @@ static GameSurfaceView* pojavWindow;
     [self updateSavedResolution];
 
     self.rootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width + 30.0, self.view.frame.size.height)];
+    self.rootView.backgroundColor = UIColor.clearColor;
+    self.rootView.opaque = NO;
     [self.view addSubview:self.rootView];
 
     self.ctrlView = [[ControlLayout alloc] initWithFrame:getSafeArea(self.view.frame)];
+    self.ctrlView.backgroundColor = UIColor.clearColor;
+    self.ctrlView.opaque = NO;
 
     [self performSelector:@selector(initCategory_Navigation)];
     

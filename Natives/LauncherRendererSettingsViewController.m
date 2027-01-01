@@ -165,10 +165,17 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     self.tableView.backgroundColor = ZLThemeBackgroundColor();
     self.tableView.separatorColor = ZLThemeOutlineColor();
-    self.navigationItem.rightBarButtonItem =
+    UIBarButtonItem *safePresetItem =
+        [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.shield"]
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(applyIOSCompatibilityPreset)];
+    safePresetItem.accessibilityLabel = localize(@"renderer.safe_preset", nil);
+    UIBarButtonItem *resetItem =
         [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh
                                                        target:self
                                                        action:@selector(resetRendererSettings)];
+    self.navigationItem.rightBarButtonItems = @[resetItem, safePresetItem];
 
     NSDictionary *selectedProfile = PLProfiles.current.selectedProfile ?: @{};
     NSString *profileVersion = [selectedProfile[@"lastVersionId"] isKindOfClass:NSString.class]
@@ -852,6 +859,57 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         return NO;
     }
     return YES;
+}
+
+- (void)applyIOSCompatibilityPreset {
+    UIAlertController *confirmation =
+        [UIAlertController alertControllerWithTitle:localize(@"renderer.safe_preset", nil)
+                                            message:localize(@"renderer.safe_preset.confirm", nil)
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [confirmation addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                                      style:UIAlertActionStyleCancel
+                                                    handler:nil]];
+    __weak LauncherRendererSettingsViewController *weakSelf = self;
+    [confirmation addAction:[UIAlertAction actionWithTitle:localize(@"Apply", nil)
+                                                      style:UIAlertActionStyleDefault
+                                                    handler:^(UIAlertAction *action) {
+        LauncherRendererSettingsViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        NSMutableDictionary *previousConfiguration = [strongSelf.configuration mutableCopy];
+        strongSelf.configuration[@"enableNoError"] = @0;
+        strongSelf.configuration[@"enableExtComputeShader"] = @0;
+        strongSelf.configuration[@"enableExtDirectStateAccess"] = @0;
+        strongSelf.configuration[@"customGLVersion"] = @33;
+        strongSelf.configuration[@"multidrawOrder"] =
+            @"unroll,native,multiarrays,multiindirect,multibasevertex,indirect,basevertex,compute";
+
+        // Per-entry lists otherwise override the global safe order. Remove only
+        // renderer-owned keys; preserve unrelated config.json settings.
+        [strongSelf.configuration removeObjectsForKeys:@[
+            @"multidrawOrderArrays",
+            @"multidrawOrderElements",
+            @"multidrawOrderElementsBaseVertex",
+            @"multidrawOrderArraysIndirect",
+            @"multidrawOrderElementsIndirect",
+            @"enableANGLE",
+            @"enableExtGL43",
+            @"angleDepthClearFixMode",
+            @"multidrawMode",
+            @"multidrawDisableBackends"
+        ]];
+
+        if (![strongSelf saveConfiguration]) {
+            strongSelf.configuration = previousConfiguration;
+            [strongSelf.tableView reloadData];
+            return;
+        }
+
+        [strongSelf.tableView reloadData];
+        showDialog(localize(@"renderer.safe_preset.applied", nil),
+                   localize(@"renderer.safe_preset.applied.detail", nil));
+    }]];
+    [self presentViewController:confirmation animated:YES completion:nil];
 }
 
 - (void)resetRendererSettings {

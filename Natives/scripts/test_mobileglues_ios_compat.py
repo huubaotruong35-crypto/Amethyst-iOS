@@ -91,4 +91,24 @@ assert "[self.rootView addSubview:self.touchView]" in surface
 assert "[self.rootView addSubview:self.ctrlView]" in surface
 assert "return CAMetalLayer.class" in game_surface
 
+# Existing configurations can be migrated from the renderer screen with an explicit,
+# user-confirmed preset. It preserves unrelated config keys and rolls back on failure.
+assert "- (void)applyIOSCompatibilityPreset" in renderer
+assert "renderer.safe_preset" in renderer
+assert "enableExtDirectStateAccess" in renderer
+assert "customGLVersion" in renderer
+assert "multidrawOrder" in renderer
+assert "removeObjectsForKeys" in renderer
+assert "previousConfiguration" in renderer
+assert "saveConfiguration" in renderer
+assert "enableExtComputeShader" in renderer
+assert "multidrawOrderArraysIndirect" in renderer
+
+# The in-game control overlay must be transparent so it cannot black out the
+# EGL/GLFW layer beneath it; the game surface itself remains opaque.
+assert "self.rootView.backgroundColor = UIColor.clearColor;" in surface
+assert "self.rootView.opaque = NO;" in surface
+assert "self.ctrlView.backgroundColor = UIColor.clearColor;" in surface
+assert "self.ctrlView.opaque = NO;" in surface
+
 print("MobileGlues iOS safe defaults, legacy env filtering, OpenGL choices and game-surface contracts passed")

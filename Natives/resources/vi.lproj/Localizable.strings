@@ -307,3 +307,8 @@
 "zlauncher.language.vietnamese" = "Tiếng Việt";
 "zlauncher.language.chinese_simplified" = "Tiếng Trung giản thể";
 "zlauncher.language.chinese_traditional" = "Tiếng Trung phồn thể";
+
+"renderer.safe_preset" = "Cấu hình an toàn cho iOS";
+"renderer.safe_preset.confirm" = "Áp dụng cấu hình tương thích GLES 3.0 cho iOS? Thao tác sẽ đặt OpenGL được báo cáo thành 3.3, tắt Direct State Access và compute shader, ưu tiên MultiDraw dạng unroll, đồng thời xóa các override MultiDraw riêng từng hàm. Những cài đặt MobileGlues khác vẫn được giữ.";
+"renderer.safe_preset.applied" = "Đã áp dụng cấu hình iOS";
+"renderer.safe_preset.applied.detail" = "Cấu hình đã được lưu cho installation đang chọn. Hãy thoát hẳn rồi khởi chạy lại Minecraft để áp dụng cài đặt trình kết xuất mới.";
