@@ -96,7 +96,7 @@ assert "apiKeyButtonItem" in library
 assert "headers:requestHeaders" in library
 assert 'requestHeaders = @{@"x-api-key": apiKey}' in library
 assert '@"apiSource": @2' in library
-assert "headers:(NSDictionary<NSString *,NSString *> *)headers" in download_manager_header
+assert "headers:(NSDictionary<NSString *, NSString *> *)headers" in download_manager_header
 assert '[request setValue:safeHeaders[name] forHTTPHeaderField:name]' in download_manager
 assert 'taskDescription = @{@"identifier":identifier, @"metadata":metadata}' in download_manager
 assert "CurseForge requires a Minecraft version together with a loader filter." in library
@@ -116,7 +116,7 @@ assert 'project[@"apiSource"] integerValue] == 2' in library
 assert "ZLauncherContentPathContainsSymlink" in library
 assert "beginDownloadFile:file toPath:targetPath" in library
 assert "CurseForge browsing currently supports Minecraft mods." in library
-assert "Favorite CurseForge projects" in library
+assert 'Favorite %@ projects' in library and 'self.showingCurseForge ? @"CurseForge" : @"Modrinth"' in library
 assert "CurseForge integration is still pending" not in home
 
 # Missing project artwork gets a type-specific fallback; stale reused cell art
