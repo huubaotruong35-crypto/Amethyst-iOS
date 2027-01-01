@@ -355,9 +355,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
 - (void)presentModpackBrowser {
     ModpackInstallViewController *browser = [ModpackInstallViewController new];
-    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:browser];
-    navigation.modalPresentationStyle = UIModalPresentationFormSheet;
-    [self presentViewController:navigation animated:YES completion:nil];
+    [self.navigationController pushViewController:browser animated:YES];
 }
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {

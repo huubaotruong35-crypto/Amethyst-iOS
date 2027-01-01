@@ -1,15 +1,7 @@
-#import "AFNetworking.h"
-#import "LauncherNavigationController.h"
 #import "ModpackInstallViewController.h"
 #import "UIKit+AFNetworking.h"
-#import "UIKit+hook.h"
-#import "WFWorkflowProgressView.h"
 #import "modpack/ModrinthAPI.h"
-#import "config.h"
-#import "ios_uikit_bridge.h"
-#import "utils.h"
 #import "ZLauncherTheme.h"
-#include <dlfcn.h>
 #include <math.h>
 
 static NSString *ZLModpackCountText(NSNumber *number) {
@@ -343,15 +335,14 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 @property(nonatomic, strong) NSMutableDictionary *filters;
 @property(nonatomic, strong) ModrinthAPI *modrinth;
 @property(nonatomic, strong) UIView *catalogHeader;
-@property(nonatomic, strong) UILabel *catalogSubtitle;
 @property(nonatomic, strong) UIButton *versionFilterButton;
 @property(nonatomic, strong) UIButton *loaderFilterButton;
 @property(nonatomic, strong) UIButton *sortFilterButton;
-@property(nonatomic, strong) UIView *emptyStateView;
 @property(nonatomic, copy) NSString *errorMessage;
 @property(nonatomic) NSUInteger searchGeneration;
 @property(nonatomic) BOOL isLoading;
 @property(nonatomic) BOOL reachedLastPage;
+@property(nonatomic) BOOL paginationFailed;
 @end
 
 @implementation ModpackInstallViewController
@@ -374,9 +365,11 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     self.tableView.allowsSelection = YES;
 
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
-                                                                                           target:self
-                                                                                           action:@selector(actionClose)];
+    if (self.navigationController.presentingViewController != nil) {
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
+                                                                                               target:self
+                                                                                               action:@selector(actionClose)];
+    }
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"arrow.clockwise"]
                                                                                style:UIBarButtonItemStylePlain
                                                                               target:self
@@ -445,7 +438,6 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     UILabel *eyebrow = ZLModpackLabel(@"MODRINTH  /  MINECRAFT", 10.5, UIFontWeightBold, ZLThemeAccentColor(), 1);
     UILabel *title = ZLModpackLabel(@"Find your next world", 22.0, UIFontWeightBold, ZLThemeTextColor(), 1);
     UILabel *subtitle = ZLModpackLabel(@"Explore modpacks built by the Minecraft community.", 12.5, UIFontWeightRegular, ZLThemeSecondaryTextColor(), 2);
-    self.catalogSubtitle = subtitle;
 
     UIStackView *heading = [[UIStackView alloc] initWithArrangedSubviews:@[eyebrow, title, subtitle]];
     heading.translatesAutoresizingMaskIntoConstraints = NO;
@@ -517,6 +509,9 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     if (!previousPage) {
         [self.list removeAllObjects];
         self.reachedLastPage = NO;
+        self.paginationFailed = NO;
+    } else {
+        self.paginationFailed = NO;
     }
     [self updateEmptyState];
     self.tableView.allowsSelection = NO;
@@ -534,11 +529,14 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
                 self.list = loaded;
                 self.reachedLastPage = reachedLastPage;
                 self.errorMessage = nil;
+                self.paginationFailed = NO;
             } else {
                 self.errorMessage = requestError.localizedDescription ?: @"Modrinth could not load modpacks. Check your connection and try again.";
+                self.paginationFailed = previousPage;
             }
             [self.tableView reloadData];
             [self updateEmptyState];
+            [self updatePaginationFooter];
         });
     });
 }
@@ -591,8 +589,32 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
         [stack.trailingAnchor constraintLessThanOrEqualToAnchor:container.trailingAnchor constant:-28.0],
         [stack.widthAnchor constraintLessThanOrEqualToConstant:460.0]
     ]];
-    self.emptyStateView = container;
     self.tableView.backgroundView = container;
+}
+
+- (void)updatePaginationFooter {
+    if (!self.paginationFailed || self.list.count == 0) {
+        self.tableView.tableFooterView = [UIView new];
+        return;
+    }
+
+    UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, self.tableView.bounds.size.width, 54.0)];
+    UIButton *retry = [UIButton buttonWithType:UIButtonTypeSystem];
+    retry.frame = CGRectMake(12.0, 4.0, MAX(180.0, footer.bounds.size.width - 24.0), 42.0);
+    retry.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [retry setTitle:@"Could not load more  ·  Tap to retry" forState:UIControlStateNormal];
+    retry.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    retry.tintColor = ZLThemePrimaryColor();
+    [retry addTarget:self action:@selector(retryPagination) forControlEvents:UIControlEventTouchUpInside];
+    [footer addSubview:retry];
+    self.tableView.tableFooterView = footer;
+}
+
+- (void)retryPagination {
+    if (!self.paginationFailed || self.isLoading || self.reachedLastPage) return;
+    self.paginationFailed = NO;
+    [self updatePaginationFooter];
+    [self loadSearchResultsWithPrevList:YES];
 }
 
 - (void)openVersionFilter:(id)sender {
@@ -677,7 +699,11 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 
 - (void)actionClose {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(runDebouncedSearch) object:nil];
-    [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+    if (self.navigationController.presentingViewController != nil) {
+        [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+    } else {
+        [self.navigationController popViewControllerAnimated:YES];
+    }
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -697,7 +723,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.list.count > 0 && indexPath.row >= (NSInteger)self.list.count - 3) {
+    if (self.list.count > 0 && !self.paginationFailed && indexPath.row >= (NSInteger)self.list.count - 3) {
         [self loadSearchResultsWithPrevList:YES];
     }
 }
@@ -756,9 +782,16 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     }
 
     ModrinthAPI *installer = self.modrinth ?: [ModrinthAPI new];
-    [self.navigationController dismissViewControllerAnimated:YES completion:^{
-        [installer installModpackFromDetail:project atIndex:versionIndex];
-    }];
+    if (self.navigationController.presentingViewController != nil) {
+        [self.navigationController dismissViewControllerAnimated:YES completion:^{
+            [installer installModpackFromDetail:project atIndex:versionIndex];
+        }];
+    } else {
+        [self.navigationController popViewControllerAnimated:YES];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [installer installModpackFromDetail:project atIndex:versionIndex];
+        });
+    }
 }
 
 - (void)dealloc {
