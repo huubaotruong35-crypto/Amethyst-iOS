@@ -153,7 +153,8 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
     NSMutableString *safeProfileName = [NSMutableString string];
     for (NSUInteger index = 0; index < rawProfileName.length && safeProfileName.length < 64; index++) {
         unichar character = [rawProfileName characterAtIndex:index];
-        [safeProfileName appendFormat:@"%C", [allowed characterIsMember:character] ? character : '_'];
+        unichar safeCharacter = [allowed characterIsMember:character] ? character : (unichar)'_';
+        [safeProfileName appendFormat:@"%C", safeCharacter];
     }
     if (safeProfileName.length == 0 || [safeProfileName isEqualToString:@"."] ||
         [safeProfileName isEqualToString:@".."]) safeProfileName = [@"default" mutableCopy];

@@ -6,10 +6,13 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 workflow_path = ROOT / ".github" / "workflows" / "development.yml"
 readme_path = ROOT / "README.md"
+makefile_path = ROOT / "Makefile"
 backup_path = ROOT / ".github" / "workflows" / "development.yml.bak"
 
 workflow = workflow_path.read_text(encoding="utf-8")
 readme = readme_path.read_text(encoding="utf-8")
+makefile = makefile_path.read_text(encoding="utf-8")
+jre_unpack = makefile.split("METHOD_JAVA_UNPACK = \\\\", 1)[1].split("\\n\\n# Function to codesign binaries.", 1)[0]
 event_block = workflow.split("on:\n", 1)[1].split("\nconcurrency:", 1)[0]
 
 checks = {
@@ -23,6 +26,20 @@ checks = {
     "README contains no stale feature-branch marker": "z-launcher/phase-1-branding" not in readme,
     "README has no appended legacy duplicate": "=======\nZ Launcher (iOS)" not in readme,
     "obsolete development workflow backup is removed": not backup_path.exists(),
+    "Java download errors propagate the real shell status through Make": (
+        "|| exit $?;" in jre_unpack and "|| exit $?;" not in jre_unpack
+    ),
+    "Java archives are discovered by the shell without Make command expansion": (
+        "set -- jre$(1)-*.tar.xz;" in jre_unpack
+        and 'if [ ! -f "$1" ]; then' in jre_unpack
+        and "$(ls jre" not in jre_unpack
+    ),
+    "existing Java runtimes skip unpacking and new archives are removed safely": (
+        'if [ ! -f "java-$(1)-openjdk/release" ]; then' in jre_unpack
+        and 'tar xvf "$1" -C java-$(1)-openjdk || exit $?;' in jre_unpack
+        and 'rm -f "$1";' in jre_unpack
+        and 'if [ -f "$(ls jre*.tar.xz)"' not in makefile
+    ),
 }
 failed = [name for name, passed in checks.items() if not passed]
 for name, passed in checks.items():

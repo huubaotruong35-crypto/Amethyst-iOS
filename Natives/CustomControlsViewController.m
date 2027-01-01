@@ -1,4 +1,5 @@
 #import <stdint.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "CustomControlsViewController.h"
 #import "DBNumberedSlider.h"
 #import "FileListViewController.h"
@@ -415,7 +416,7 @@ static void ZLCollectStyleableControlButtons(UIView *container, NSMutableArray<C
 
 - (void)actionMenuImportLayout {
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-        initWithDocumentTypes:@[@"public.json"] inMode:UIDocumentPickerModeImport];
+        initForOpeningContentTypes:@[UTTypeJSON] asCopy:YES];
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
     picker.modalPresentationStyle = UIModalPresentationFormSheet;
@@ -455,7 +456,7 @@ static void ZLCollectStyleableControlButtons(UIView *container, NSMutableArray<C
 
     self.exportTemporaryDirectory = directory;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-        initWithURL:[NSURL fileURLWithPath:filePath] inMode:UIDocumentPickerModeExportToService];
+        initForExportingURLs:@[[NSURL fileURLWithPath:filePath]] asCopy:YES];
     picker.delegate = self;
     picker.modalPresentationStyle = UIModalPresentationFormSheet;
     [self presentViewController:picker animated:YES completion:nil];

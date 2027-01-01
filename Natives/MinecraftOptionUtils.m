@@ -14,8 +14,8 @@
     // initial gui scale, also implicitly calls load
     [options updateMCGuiScale];
     [options setKey:@"fullscreen" value:@"false"];
-    [options setKey:@"overrideWidth" value:@(windowWidth)];
-    [options setKey:@"overrideHeight" value:@(windowHeight)];
+    [options setKey:@"overrideWidth" value:[@(windowWidth) stringValue]];
+    [options setKey:@"overrideHeight" value:[@(windowHeight) stringValue]];
     // Default settings for performance
     [options setDefaultForKey:@"mipmapLevels" value:@"0"];
     [options setDefaultForKey:@"particles" value:@"1"];
@@ -35,6 +35,11 @@
     return sharedInstance;
 }
 
+- (void)loadFromPath:(NSString *)optionsPath {
+    self.optionsPath = [optionsPath copy];
+    [self load];
+}
+
 - (void)load {
     NSAssert(self.optionsPath.length, @"optionsPath is not set");
     self.lineList = [NSMutableArray array];
@@ -49,8 +54,8 @@
         return;
     }
 
-    self.lineList = [contents componentsSeparatedByCharactersInSet:
-                                  [NSCharacterSet newlineCharacterSet]];
+    self.lineList = [[contents componentsSeparatedByCharactersInSet:
+                                  [NSCharacterSet newlineCharacterSet]] mutableCopy];
 }
 
 - (void)ensureLoaded {
@@ -141,6 +146,7 @@
 
     if (!success) {
         NSLog(@"Could not save options.txt: %@", error);
+        return;
     }
 
     self.lineList = nil;

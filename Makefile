@@ -157,14 +157,23 @@ METHOD_PACKAGE = \
 # Function to download and unpack Java runtimes.
 METHOD_JAVA_UNPACK = \
 	cd $(SOURCEDIR)/depends; \
-	if [ ! -f "java-$(1)-openjdk/release" ] && [ ! -f "$(ls jre$(1)-*.tar.xz)" ]; then \
-		if [ "$(RUNNER)" != "1" ]; then \
-			curl --retry 5 --retry-all-errors --retry-delay 5 --retry-max-time 300 --connect-timeout 20 --max-time 600 -fLsS -o "jre$(1)-ios-aarch64.zip" '$(2)' || exit $?; \
-			unzip -o "jre$(1)-ios-aarch64.zip" || exit $?; \
-			rm -f "jre$(1)-ios-aarch64.zip"; \
+	if [ ! -f "java-$(1)-openjdk/release" ]; then \
+		set -- jre$(1)-*.tar.xz; \
+		if [ ! -f "$$1" ]; then \
+			if [ "$(RUNNER)" != "1" ]; then \
+				curl --retry 5 --retry-all-errors --retry-delay 5 --retry-max-time 300 --connect-timeout 20 --max-time 600 -fLsS -o "jre$(1)-ios-aarch64.zip" '$(2)' || exit $$?; \
+				unzip -o "jre$(1)-ios-aarch64.zip" || exit $$?; \
+				rm -f "jre$(1)-ios-aarch64.zip"; \
+				set -- jre$(1)-*.tar.xz; \
+			fi; \
+		fi; \
+		if [ ! -f "$$1" ]; then \
+			echo "Java $(1) runtime archive is unavailable after download." >&2; \
+			exit 1; \
 		fi; \
 		mkdir -p java-$(1)-openjdk; \
-		tar xvf jre$(1)-*.tar.xz -C java-$(1)-openjdk; \
+		tar xvf "$$1" -C java-$(1)-openjdk || exit $$?; \
+		rm -f "$$1"; \
 	fi
 
 # Function to codesign binaries.
@@ -291,7 +300,6 @@ jre: native
 	$(call METHOD_JAVA_UNPACK,17,'https://assets.angelauramc.dev/openjdk/ios-arm64/jre17-ios-aarch64.zip'); \
 	$(call METHOD_JAVA_UNPACK,21,'https://assets.angelauramc.dev/openjdk/ios-arm64/jre21-ios-aarch64.zip'); \
 	$(call METHOD_JAVA_UNPACK,25,'https://assets.angelauramc.dev/openjdk/ios-arm64/jre25-ios-aarch64.zip'); \
-	if [ -f "$(ls jre*.tar.xz)" ]; then rm $(SOURCEDIR)/depends/jre*.tar.xz; fi; \
 	cd $(SOURCEDIR); \
 	rm -rf $(SOURCEDIR)/depends/java-*-openjdk/{ASSEMBLY_EXCEPTION,bin,include,jre,legal,LICENSE,man,THIRD_PARTY_README,lib/{ct.sym,jspawnhelper,libjsig.dylib,src.zip,tools.jar}}; \
 	$(call METHOD_DIRCHECK,$(OUTPUTDIR)/java_runtimes); \

@@ -120,7 +120,9 @@ void ZLApplyThemeToNavigationController(UINavigationController *navigationContro
     toolbar.shadowColor = UIColor.clearColor;
     navigationController.toolbar.standardAppearance = toolbar;
     navigationController.toolbar.compactAppearance = toolbar;
-    navigationController.toolbar.scrollEdgeAppearance = toolbar;
+    if (@available(iOS 15.0, *)) {
+        navigationController.toolbar.scrollEdgeAppearance = toolbar;
+    }
     navigationController.toolbar.tintColor = ZLThemePrimaryColor();
 }
 

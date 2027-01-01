@@ -15,6 +15,13 @@ modrinth = (ROOT / "installer" / "modpack" / "ModrinthAPI.m").read_text(encoding
 diagnostics = (ROOT / "LauncherDiagnosticsViewController.m").read_text(encoding="utf-8")
 home = (ROOT / "LauncherNewsViewController.m").read_text(encoding="utf-8")
 curseforge_api = (ROOT / "installer" / "modpack" / "CurseForgeAPI.m").read_text(encoding="utf-8")
+option_header = (ROOT / "MinecraftOptionUtils.h").read_text(encoding="utf-8")
+option_utils = (ROOT / "MinecraftOptionUtils.m").read_text(encoding="utf-8")
+profile_header = (ROOT / "PLProfiles.h").read_text(encoding="utf-8")
+surface = (ROOT / "SurfaceViewController.m").read_text(encoding="utf-8")
+theme = (ROOT / "ZLauncherTheme.m").read_text(encoding="utf-8")
+navigation = (ROOT / "LauncherNavigationController.m").read_text(encoding="utf-8")
+controls = (ROOT / "CustomControlsViewController.m").read_text(encoding="utf-8")
 
 checks = {
     "download callback overload is declared in the task interface": "createDownloadTask:(NSString *)url size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)(void))success" in download_header,
@@ -40,6 +47,39 @@ checks = {
     "home screen groups core gameplay shortcuts into one compact row": all(token in home for token in ("worldTools", 'buttonWithTitle:@"Worlds"', 'buttonWithTitle:@"Files"', 'buttonWithTitle:@"Servers"')),
     "new isolated installation accurately describes per-profile game data": "version metadata, libraries, and assets" in profiles and "Downloads are stored separately for this installation." in profiles,
     "CurseForge search item initializer is not duplicated": curseforge_api.count("NSMutableDictionary *item = [@{") == 1,
+    "MinecraftOptionUtils implements its declared path-loading API": (
+        "- (void)loadFromPath:(NSString *)optionsPath {" in option_utils
+        and "- (void)loadFromPath:(NSString *)optionsPath;" in option_header
+    ),
+    "Minecraft window dimensions are serialized as strings": (
+        '[options setKey:@"overrideWidth" value:[@(windowWidth) stringValue]];' in option_utils
+        and '[options setKey:@"overrideHeight" value:[@(windowHeight) stringValue]];' in option_utils
+    ),
+    "options.txt lines remain mutable and failed saves preserve the edit buffer": (
+        "newlineCharacterSet]] mutableCopy];" in option_utils
+        and "if (!success) {\n        NSLog(@\"Could not save options.txt: %@\", error);\n        return;\n    }\n\n    self.lineList = nil;" in option_utils
+    ),
+    "profile document type supports both selected-profile string and profile map": (
+        "NSMutableDictionary<NSString *, id> *profileDict;" in profile_header
+    ),
+    "backup-name formatting passes a real unichar": (
+        "unichar safeCharacter =" in surface and 'appendFormat:@"%C", safeCharacter' in surface
+    ),
+    "toolbar scroll-edge appearance is guarded for iOS 15": (
+        "if (@available(iOS 15.0, *))" in theme
+        and "toolbar.scrollEdgeAppearance = toolbar;" in theme
+    ),
+    "progress dismissal uses the current UIKit API": (
+        "dismissViewControllerAnimated:NO completion:nil" in navigation
+        and "dismissModalViewControllerAnimated" not in navigation
+    ),
+    "control layout import/export uses Uniform Type Identifiers pickers": (
+        "UTTypeJSON" in controls
+        and "initForOpeningContentTypes:" in controls
+        and "initForExportingURLs:" in controls
+        and "initWithDocumentTypes:" not in controls
+        and "initWithURL:" not in controls
+    ),
 }
 failed = [name for name, passed in checks.items() if not passed]
 for name, passed in checks.items():
