@@ -111,8 +111,8 @@ assert "currentBundle = NULL;" in gl_terminate_body
 # export the two functions that the app resolves with dlsym().
 assert "-DNO_INIT_CONSTRUCTOR" in build
 assert "-DGL4ES_COMPILE_FOR_USE_IN_SHARED_LIB" in build
-assert 'grep -Eq " _initialize_gl4es$"' in build
-assert 'grep -Eq " _close_gl4es$"' in build
+assert "for symbol in _glGetString _initialize_gl4es _close_gl4es; do" in build
+assert 'grep -Eq " $symbol$"' in build
 assert "GL4ES is compiled with hidden visibility" in build
 assert '"$SOURCE_DIR/src/gl/init.c"' in build
 default_visibility = r'__attribute__((visibility(\"default\")))'
