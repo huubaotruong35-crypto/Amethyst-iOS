@@ -222,6 +222,11 @@ static BOOL ZLIsValidControlLayoutStructure(NSMutableDictionary *dict) {
     }
     if (dict[@"scaledAt"] && ![dict[@"scaledAt"] isKindOfClass:NSNumber.class]) return NO;
 
+    double savedScale = [dict[@"scaledAt"] doubleValue];
+    if (!(savedScale > 0.0) || savedScale > 1000.0) {
+        dict[@"scaledAt"] = @(100);
+    }
+
     NSArray *drawers = [dict[@"mDrawerDataList"] isKindOfClass:NSArray.class]
         ? dict[@"mDrawerDataList"] : @[];
     for (NSDictionary *drawer in drawers) {

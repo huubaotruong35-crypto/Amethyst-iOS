@@ -138,6 +138,8 @@ static BOOL ZLIsSafeControlPositionExpression(NSString *expression) {
 - (void)preProcessProperties {
     CGFloat currentScale = [((ControlLayout *)self.superview).layoutDictionary[@"scaledAt"] floatValue];
     CGFloat savedScale = getPrefFloat(@"control.button_scale");
+    if (!isfinite(currentScale) || currentScale <= 0) currentScale = 100;
+    if (!isfinite(savedScale) || savedScale <= 0) savedScale = currentScale;
     if (currentScale != savedScale) {
         self.properties[@"width"] = @([self.properties[@"width"] floatValue] * savedScale / currentScale);
         self.properties[@"height"] = @([self.properties[@"height"] floatValue] * savedScale / currentScale);
