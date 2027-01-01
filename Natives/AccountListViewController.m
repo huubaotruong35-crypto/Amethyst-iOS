@@ -75,6 +75,7 @@
     NSDictionary *selected = self.accountList[indexPath.row];
     // By default, display the saved username
     cell.textLabel.text = selected[@"username"];
+    cell.accessoryType = [self isEditableLocalAccount:selected] ? UITableViewCellAccessoryDetailButton : UITableViewCellAccessoryNone;
     if ([selected[@"username"] hasPrefix:@"Demo."]) {
         // Remove the prefix "Demo."
         cell.textLabel.text = [selected[@"username"] substringFromIndex:5];
@@ -115,19 +116,35 @@
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
     if (editingStyle == UITableViewCellEditingStyleDelete) {
+        if (indexPath.row >= self.accountList.count) return;
         // TODO: invalidate token
 
         NSString *str = self.accountList[indexPath.row][@"username"];
+        if (![str isKindOfClass:NSString.class] || str.length == 0 ||
+            [str containsString:@"/"] || [str containsString:@"\\"] ||
+            [str containsString:@":"] || [str rangeOfString:@".."].location != NSNotFound) {
+            showDialog(@"Cannot delete account", @"The account filename is invalid.");
+            return;
+        }
         NSFileManager *fm = [NSFileManager defaultManager];
         NSString *path = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), str];
-        if (self.whenDelete != nil) {
-            self.whenDelete(str);
+        NSDictionary *attributes = [fm attributesOfItemAtPath:path error:nil];
+        if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+            showDialog(@"Cannot delete account", @"The account file is a symbolic link and was left untouched.");
+            return;
+        }
+        NSError *deleteError = nil;
+        if (![fm removeItemAtPath:path error:&deleteError]) {
+            showDialog(@"Delete failed", deleteError.localizedDescription ?: @"Unable to remove the account file.");
+            return;
         }
         NSString *xuid = self.accountList[indexPath.row][@"xuid"];
-        if (xuid) {
-            [MicrosoftAuthenticator clearTokenDataOfProfile:xuid];
+        if (xuid) [MicrosoftAuthenticator clearTokenDataOfProfile:xuid];
+        if ([getPrefObject(@"internal.selected_account") isEqualToString:str]) {
+            setPrefObject(@"internal.selected_account", @"");
+            BaseAuthenticator.current = nil;
         }
-        [fm removeItemAtPath:path error:nil];
+        if (self.whenDelete != nil) self.whenDelete(str);
         [self.accountList removeObjectAtIndex:indexPath.row];
         [tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationFade];
     }
@@ -140,6 +157,112 @@
     } else {
         return UITableViewCellEditingStyleDelete;
     }
+}
+
+- (BOOL)isEditableLocalAccount:(NSDictionary *)account {
+    if (![account isKindOfClass:NSDictionary.class] || account[@"xuid"] != nil) return NO;
+    id expiresAt = account[@"expiresAt"];
+    return expiresAt == nil || ([expiresAt respondsToSelector:@selector(longValue)] && [expiresAt longValue] == 0);
+}
+
+- (void)tableView:(UITableView *)tableView accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.row >= self.accountList.count) return;
+    NSDictionary *account = self.accountList[indexPath.row];
+    if (![self isEditableLocalAccount:account]) return;
+
+    NSString *oldUsername = account[@"username"];
+    UIAlertController *editor = [UIAlertController alertControllerWithTitle:@"Edit offline profile"
+                                                                     message:@"Change the local profile name. This does not grant Minecraft ownership or online-server access."
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = oldUsername;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.spellCheckingType = UITextSpellCheckingTypeNo;
+        field.keyboardType = UIKeyboardTypeASCIICapable;
+    }];
+    [editor addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil)
+                                               style:UIAlertActionStyleCancel
+                                             handler:nil]];
+    [editor addAction:[UIAlertAction actionWithTitle:@"Save"
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *action) {
+        [self renameLocalAccountAtIndexPath:indexPath newUsername:editor.textFields.firstObject.text];
+    }]];
+    [self presentViewController:editor animated:YES completion:nil];
+}
+
+- (void)renameLocalAccountAtIndexPath:(NSIndexPath *)indexPath newUsername:(NSString *)newUsername {
+    if (indexPath.row >= self.accountList.count) return;
+    NSDictionary *account = self.accountList[indexPath.row];
+    if (![self isEditableLocalAccount:account]) return;
+
+    NSString *oldUsername = account[@"username"];
+    newUsername = [newUsername stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (![LocalAuthenticator isValidOfflineUsername:newUsername]) {
+        showDialog(@"Invalid profile name", @"Use 3-16 characters: A-Z, a-z, 0-9, or underscore only.");
+        return;
+    }
+    if ([oldUsername isEqualToString:newUsername]) return;
+
+    NSString *accountsDirectory = [NSString stringWithFormat:@"%s/accounts", getenv("AME_HOME")];
+    NSString *oldPath = [accountsDirectory stringByAppendingPathComponent:[oldUsername stringByAppendingString:@".json"]];
+    NSString *newPath = [accountsDirectory stringByAppendingPathComponent:[newUsername stringByAppendingString:@".json"]];
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSDictionary *oldAttributes = [manager attributesOfItemAtPath:oldPath error:nil];
+    if ([oldAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink] ||
+        ![manager fileExistsAtPath:oldPath]) {
+        showDialog(@"Cannot edit profile", @"The saved profile file is missing or unsafe.");
+        return;
+    }
+    if ([manager fileExistsAtPath:newPath]) {
+        showDialog(@"Name already exists", @"Another saved account already uses this filename.");
+        return;
+    }
+
+    NSMutableDictionary *updated = [account mutableCopy];
+    updated[@"username"] = newUsername;
+    [updated removeObjectForKey:@"oldusername"];
+    NSError *serializationError = nil;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:updated
+                                                   options:NSJSONWritingPrettyPrinted
+                                                     error:&serializationError];
+    if (json == nil) {
+        showDialog(@"Could not edit profile", serializationError.localizedDescription ?: @"The profile could not be encoded.");
+        return;
+    }
+
+    NSString *backupPath = [oldPath stringByAppendingFormat:@".rename-backup-%@", NSUUID.UUID.UUIDString];
+    NSError *moveError = nil;
+    if (![manager moveItemAtPath:oldPath toPath:backupPath error:&moveError]) {
+        showDialog(@"Could not edit profile", moveError.localizedDescription ?: @"The original profile could not be protected.");
+        return;
+    }
+
+    NSError *writeError = nil;
+    if (![json writeToFile:newPath options:NSDataWritingAtomic error:&writeError]) {
+        NSError *rollbackError = nil;
+        [manager moveItemAtPath:backupPath toPath:oldPath error:&rollbackError];
+        NSString *message = writeError.localizedDescription ?: @"The renamed profile could not be saved.";
+        if (rollbackError != nil) message = [message stringByAppendingFormat:@" Rollback also failed: %@", rollbackError.localizedDescription];
+        showDialog(@"Could not edit profile", message);
+        return;
+    }
+
+    NSError *cleanupError = nil;
+    if (![manager removeItemAtPath:backupPath error:&cleanupError]) {
+        NSLog(@"[ZLauncherAccount] Saved renamed profile but could not remove backup %@: %@", backupPath, cleanupError);
+    }
+
+    if ([getPrefObject(@"internal.selected_account") isEqualToString:oldUsername]) {
+        setPrefObject(@"internal.selected_account", newUsername);
+    }
+    if ([BaseAuthenticator.current.authData[@"username"] isEqualToString:oldUsername]) {
+        BaseAuthenticator.current.authData[@"username"] = newUsername;
+    }
+    self.accountList[indexPath.row] = updated;
+    [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
 }
 
 - (NSDictionary *)parseQueryItems:(NSString *)url {

@@ -110,7 +110,8 @@ cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" \
     -DNOEGL=ON \
     -DGBM=OFF \
     -DDEFAULT_ES=2 \
-    "-DDEFAULT_GLES=@executable_path/Frameworks/libGLESv2.framework/libGLESv2"
+    "-DDEFAULT_GLES=@executable_path/Frameworks/libGLESv2.framework/libGLESv2" \
+    "-DCMAKE_SHARED_LINKER_FLAGS=-framework OpenGLES"
 
 cmake --build "$BUILD_DIR" --config Release --target GL --parallel "$JOBS"
 LIBRARY="$LIBRARY_DIR/libGL.dylib"
@@ -125,6 +126,7 @@ grep -Eq " _close_gl4es$" "$OUTPUT_DIR/exported-symbols.txt"
 install_name_tool -id "@rpath/libgl4es_117.dylib" "$LIBRARY"
 cp "$LIBRARY" "$OUTPUT_DIR/libgl4es_117.dylib"
 otool -L "$OUTPUT_DIR/libgl4es_117.dylib" > "$OUTPUT_DIR/dependencies.txt"
+grep -q "OpenGLES.framework/OpenGLES" "$OUTPUT_DIR/dependencies.txt"
 cat > "$OUTPUT_DIR/manifest.json" <<EOF
 {
   "renderer": "GL4ES",
