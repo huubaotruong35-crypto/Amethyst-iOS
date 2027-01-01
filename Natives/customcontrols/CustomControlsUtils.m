@@ -244,27 +244,35 @@ BOOL convertLayoutIfNecessary(NSMutableDictionary* dict) {
         return NO;
     }
     int version = [dict[@"version"] intValue];
-    switch (version) {
-        case 0:
-        case 1:
-            convertV1Layout(dict);
-            break;
-        case 2:
-            convertV2Layout(dict);
-            break;
-        case 3:
-        case 4:
-        case 5:
-            convertV3_4Layout(dict);
-            break;
-        case 6:
-        case 7:
-            convertV6_7Layout(dict);
-        case 8:
-            break;
-        default:
-            showDialog(localize(@"custom_controls.control_menu.save.error.json", nil), [NSString stringWithFormat:localize(@"custom_controls.error.incompatible", nil), version]);
-            return NO;
+    @try {
+        switch (version) {
+            case 0:
+            case 1:
+                convertV1Layout(dict);
+                break;
+            case 2:
+                convertV2Layout(dict);
+                break;
+            case 3:
+            case 4:
+            case 5:
+                convertV3_4Layout(dict);
+                break;
+            case 6:
+            case 7:
+                convertV6_7Layout(dict);
+                break;
+            case 8:
+                break;
+            default:
+                showDialog(localize(@"custom_controls.control_menu.save.error.json", nil), [NSString stringWithFormat:localize(@"custom_controls.error.incompatible", nil), version]);
+                return NO;
+        }
+    } @catch (NSException *exception) {
+        showDialog(localize(@"custom_controls.control_menu.save.error.json", nil),
+                   [NSString stringWithFormat:@"The control layout could not be migrated: %@",
+                    exception.reason ?: @"Invalid control data."]);
+        return NO;
     }
     return YES;
 }
