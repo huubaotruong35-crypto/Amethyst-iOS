@@ -636,7 +636,7 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
 
 - (void)promptToCreateIsolatedProfile {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"New isolated installation"
-                                                                   message:@"This creates a fresh game-data folder for saves, mods, configs, resource packs, shaders, version metadata, libraries and assets. Downloads are stored separately for this installation."
+                                                                   message:@"This creates a fresh game-data folder for saves, mods, configs, resource packs, shaders, version metadata, libraries, and assets. Downloads are stored separately for this installation."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.text = @"New Installation";
