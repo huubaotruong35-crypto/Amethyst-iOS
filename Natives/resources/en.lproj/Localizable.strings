@@ -332,3 +332,6 @@
 "controller_configurator.section.footer.menu_mappings" = "Bindings when the mouse is not locked, such as on the title screen or in the pause menu.";
 "controller_configurator.section.controller_style" = "Controller type";
 "controller_configurator.section.footer.controller_style" = "Show different controller button names in this configurator.";
+
+"jit.required.title" = "JIT is required to launch Minecraft";
+"jit.required.game_launch" = "Enable JIT for Z Launcher in your sideloading tool, then tap Play again. You can still browse the launcher and change settings without JIT.";

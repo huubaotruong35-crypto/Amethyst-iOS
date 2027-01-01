@@ -583,6 +583,15 @@ static void *ZLMoltenVKHandle = NULL;
 
 int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {
     NSLog(@"[JavaLauncher] Beginning JVM launch");
+    // JIT is required for Minecraft's JVM, not for opening or configuring Z Launcher.
+    if (!isJITEnabled(false)) {
+        NSLog(@"[JavaLauncher] Refusing game launch because JIT is not active.");
+        UIKit_returnToSplitView();
+        showDialog(localize(@"jit.required.title", nil),
+                   localize(@"jit.required.game_launch", nil));
+        return 1;
+    }
+
 
     init_loadDefaultEnv();
     init_loadCustomEnv();
