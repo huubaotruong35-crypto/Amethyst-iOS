@@ -63,8 +63,23 @@ assert (root / "Assets.xcassets/AppLogo.imageset/z-launcher-logo.svg").is_file()
 icon_generator = root / "scripts/generate_zlauncher_icon.swift"
 assert icon_generator.is_file()
 icon_source = icon_generator.read_text(encoding="utf-8")
-assert "pixelsWide: 1024" in icon_source
-assert "pixelsHigh: 1024" in icon_source
+assert "let size = 1024" in icon_source
+assert "pixelsWide: size" in icon_source
+assert "pixelsHigh: size" in icon_source
 assert "representation(using: .png" in icon_source
+
+profiles = (root / "LauncherProfilesViewController.m").read_text(encoding="utf-8")
+renderer = (root / "LauncherRendererSettingsViewController.m").read_text(encoding="utf-8")
+content_library = (root / "LauncherContentLibraryViewController.m").read_text(encoding="utf-8")
+project_detail = (root / "LauncherModrinthProjectViewController.m").read_text(encoding="utf-8")
+accounts = (root / "AccountListViewController.m").read_text(encoding="utf-8")
+
+# The settings, renderer and library screens must share the same Z palette.
+for source in (profiles, renderer, content_library, project_detail, accounts):
+    assert '#import "ZLauncherTheme.h"' in source
+    assert "ZLApplyThemeToViewController(self)" in source
+assert "ZLThemePrimaryColor()" in renderer
+assert "ZLThemeSurfaceColor()" in content_library
+assert "ZLThemePrimaryColor()" in project_detail
 
 print("Z Launcher visual identity, theme, settings and landscape contracts passed")
