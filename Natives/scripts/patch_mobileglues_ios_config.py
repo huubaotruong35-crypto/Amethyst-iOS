@@ -60,13 +60,17 @@ new = """#if defined(__APPLE__)
     }
 
     global_settings.ext_compute_shader = success && config_get_int("enableExtComputeShader") > 0;
-    global_settings.ext_timer_query = success && config_get_int("enableExtTimerQuery") > 0;
+
+    // Match MobileGlues' upstream renderer defaults when a key is absent:
+    // timer_query is enabled, while direct_state_access stays disabled.
+    const int timerQuery = success ? config_get_int("enableExtTimerQuery") : -1;
+    global_settings.ext_timer_query = timerQuery < 0 ? true : timerQuery > 0;
 
     const int directStateAccess = success ? config_get_int("enableExtDirectStateAccess") : -1;
-    global_settings.ext_direct_state_access = directStateAccess < 0 ? true : directStateAccess > 0;
+    global_settings.ext_direct_state_access = directStateAccess > 0;
 
     int cacheSizeMiB = success ? config_get_int("maxGlslCacheSize") : -1;
-    if (cacheSizeMiB < 0) cacheSizeMiB = 30;
+    if (cacheSizeMiB < 0) cacheSizeMiB = 32;
     if (cacheSizeMiB > 8192) cacheSizeMiB = 8192;
     global_settings.max_glsl_cache_size = static_cast<size_t>(cacheSizeMiB) * 1024u * 1024u;
 
