@@ -76,8 +76,8 @@ def main() -> int:
          "+ (BOOL)renameSavedAccount:" in local_auth),
         ("rename validates the new offline username",
          "isValidOfflineUsername" in local_auth[local_auth.find("+ (BOOL)renameSavedAccount:"):]),
-        ("rename refuses to overwrite an existing account file",
-         "fileExistsAtPath" in local_auth[local_auth.find("+ (BOOL)renameSavedAccount:"):]),
+        ("rename refuses to overwrite an existing account file, including a symlink",
+         "lstat(newPath.fileSystemRepresentation" in local_auth[local_auth.find("+ (BOOL)renameSavedAccount:"):]),
         ("account list exposes a local-account edit action",
          "accessoryButtonTappedForRowAtIndexPath" in accounts),
     ])
