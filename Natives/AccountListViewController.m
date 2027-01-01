@@ -12,6 +12,8 @@
 
 @property(nonatomic, strong) NSMutableArray *accountList;
 @property(nonatomic) ASWebAuthenticationSession *authVC;
+- (BOOL)isEditableLocalAccount:(NSDictionary *)account;
+- (void)renameLocalAccountAtIndexPath:(NSIndexPath *)indexPath newUsername:(NSString *)newUsername;
 
 @end
 
@@ -102,16 +104,31 @@
         return;
     }
 
+    NSString *savedUsername = self.accountList[indexPath.row][@"username"];
+    if (![savedUsername isKindOfClass:NSString.class] || savedUsername.length == 0) {
+        showDialog(@"Invalid account", @"This account file has no valid saved username.");
+        return;
+    }
+
     self.modalInPresentation = YES;
     self.tableView.userInteractionEnabled = NO;
     [self addActivityIndicatorTo:cell];
+
+    BaseAuthenticator *authenticator = [BaseAuthenticator loadSavedName:savedUsername];
+    if (authenticator == nil) {
+        self.modalInPresentation = NO;
+        self.tableView.userInteractionEnabled = YES;
+        [self removeActivityIndicatorFrom:cell];
+        showDialog(@"Could not load account", @"The saved account file could not be opened.");
+        return;
+    }
 
     id callback = ^(id status, BOOL success) {
         dispatch_async(dispatch_get_main_queue(), ^(){
             [self callbackMicrosoftAuth:status success:success forCell:cell];
         });
     };
-    [[BaseAuthenticator loadSavedName:self.accountList[indexPath.row][@"username"]] refreshTokenWithCallback:callback];
+    [authenticator refreshTokenWithCallback:callback];
 }
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {

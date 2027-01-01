@@ -23,6 +23,8 @@ assert 'grep -q "OpenGLES.framework/OpenGLES"' in build
 # their entitlement/authentication semantics.
 assert "tableView:(UITableView *)tableView accessoryButtonTappedForRowWithIndexPath:" in account
 assert "renameLocalAccountAtIndexPath:" in account
+assert "- (BOOL)isEditableLocalAccount:(NSDictionary *)account;" in account
+assert "authenticator == nil" in account
 assert "LocalAuthenticator isValidOfflineUsername:" in account
 assert 'setPrefObject(@"internal.selected_account", newUsername)' in account
 assert "commitEditingStyle:(UITableViewCellEditingStyle)editingStyle" in account
