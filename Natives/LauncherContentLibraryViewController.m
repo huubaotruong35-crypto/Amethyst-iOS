@@ -1541,7 +1541,6 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
 - (void)presentProjectDetails:(NSMutableDictionary *)item {
     LauncherModrinthProjectViewController *detail = [[LauncherModrinthProjectViewController alloc] initWithProject:item];
-    BOOL canFavorite = [item[@"apiSource"] integerValue] != 2;
     detail.isFavorite = [self isFavoriteProjectID:item[@"id"]];
     __weak typeof(self) weakSelf = self;
     detail.onFavoriteToggle = ^(NSDictionary *project) {
@@ -1984,9 +1983,22 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         @"gameDirectory": gameDirectory
     };
 
+    NSDictionary *requestHeaders = @{};
+    if ([entry[@"apiSource"] integerValue] == 2) {
+        NSString *apiKey = [CurseForgeAPI storedAPIKey];
+        if (apiKey.length == 0) {
+            [self finishDownloadWithTitle:@"CurseForge authentication required"
+                message:@"The approved CurseForge API key is missing. Add it again with the key icon, then retry the installation."];
+            [self clearPendingInstallPlan];
+            return;
+        }
+        requestHeaders = @{@"x-api-key": apiKey};
+    }
+
     __weak typeof(self) weakSelf = self;
     [[ZLauncherBackgroundDownloadManager sharedManager]
         downloadURL:downloadURL
+        headers:requestHeaders
         identifier:taskIdentifier
         metadata:taskMetadata
         completion:^(NSURL *location, NSHTTPURLResponse *response, NSError *error) {
@@ -2011,10 +2023,11 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             dispatch_async(dispatch_get_main_queue(), ^{
                 [downloadManager removeDownloadRecordForIdentifier:taskIdentifier];
                 strongSelf.activeDownloadIdentifier = nil;
+                NSString *reason = error.code == 401 && [entry[@"apiSource"] integerValue] == 2
+                    ? @"CurseForge rejected the CDN API key (HTTP 401). Re-enter an approved key with the key icon, then retry."
+                    : (error.localizedDescription ?: @"The server returned an invalid response.");
                 [strongSelf finishDownloadWithTitle:@"Install stopped"
-                                             message:[NSString stringWithFormat:@"Could not download %@: %@",
-                                                filename,
-                                                error.localizedDescription ?: @"The server returned an invalid response."]];
+                                             message:[NSString stringWithFormat:@"Could not download %@: %@", filename, reason]];
                 [strongSelf clearPendingInstallPlan];
             });
             return;
@@ -2264,7 +2277,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [plan addObject:@{
         @"file": downloadableFile,
         @"title": title ?: filename,
-        @"targetPath": targetPath
+        @"targetPath": targetPath,
+        @"apiSource": @2
     }];
     return YES;
 }
@@ -2656,6 +2670,18 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         return;
     }
 
+    NSDictionary *requestHeaders = @{};
+    if ([project[@"apiSource"] integerValue] == 2) {
+        NSString *apiKey = [CurseForgeAPI storedAPIKey];
+        if (apiKey.length == 0) {
+            [[ZLauncherBackgroundDownloadManager sharedManager] removeDownloadRecordForIdentifier:identifier];
+            [self clearPendingSingleDownloadState];
+            [self showError:@"The approved CurseForge API key is missing. Add it again with the key icon before downloading."];
+            return;
+        }
+        requestHeaders = @{@"x-api-key": apiKey};
+    }
+
     self.cancelledByUser = NO;
     self.activeDownloadIdentifier = identifier;
     self.downloadAlert = [UIAlertController
@@ -2674,6 +2700,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
     [[ZLauncherBackgroundDownloadManager sharedManager]
         downloadURL:downloadURL
+        headers:requestHeaders
         identifier:identifier
         metadata:@{@"kind":@"content-library-file",
                    @"targetPath":targetPath,
@@ -2699,8 +2726,10 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             dispatch_async(dispatch_get_main_queue(), ^{
                 [downloadManager removeDownloadRecordForIdentifier:identifier];
                 [strongSelf clearPendingSingleDownloadState];
-                [strongSelf finishDownloadWithTitle:@"Download failed"
-                                             message:error.localizedDescription ?: @"The provider returned an invalid HTTPS response."];
+                NSString *failureMessage = error.code == 401 && [project[@"apiSource"] integerValue] == 2
+                ? @"CurseForge rejected the CDN API key (HTTP 401). Re-enter an approved key with the key icon, then retry."
+                : (error.localizedDescription ?: @"The provider returned an invalid HTTPS response.");
+            [strongSelf finishDownloadWithTitle:@"Download failed" message:failureMessage];
             });
             return;
         }

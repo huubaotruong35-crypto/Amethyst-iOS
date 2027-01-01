@@ -14,6 +14,8 @@ detail_ui = (root / "LauncherModrinthProjectViewController.m").read_text(encodin
 home = (root / "LauncherNewsViewController.m").read_text(encoding="utf-8")
 preferences = (root / "LauncherPreferences.m").read_text(encoding="utf-8")
 cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+download_manager = (root / "ZLauncherBackgroundDownloadManager.m").read_text(encoding="utf-8")
+download_manager_header = (root / "ZLauncherBackgroundDownloadManager.h").read_text(encoding="utf-8")
 workflow = (root.parent / ".github/workflows/development.yml").read_text(encoding="utf-8")
 
 # Java picker: stable default entry, numerically sorted installed runtimes,
@@ -91,6 +93,12 @@ assert 'getEndpoint:@"tag/category"' in modrinth_api
 assert 'categories:%@' in modrinth_api
 assert "promptForCurseForgeAPIKey" in library
 assert "apiKeyButtonItem" in library
+assert "headers:requestHeaders" in library
+assert 'requestHeaders = @{@"x-api-key": apiKey}' in library
+assert '@"apiSource": @2' in library
+assert "headers:(NSDictionary<NSString *,NSString *> *)headers" in download_manager_header
+assert '[request setValue:safeHeaders[name] forHTTPHeaderField:name]' in download_manager
+assert 'taskDescription = @{@"identifier":identifier, @"metadata":metadata}' in download_manager
 assert "CurseForge requires a Minecraft version together with a loader filter." in library
 assert "loadDetailsOfMod:item" in library
 assert "CurseForgeAPI *detailAPI = [CurseForgeAPI new]" in library

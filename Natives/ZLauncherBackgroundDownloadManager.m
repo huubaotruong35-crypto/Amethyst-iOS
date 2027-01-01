@@ -203,6 +203,26 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
         identifier:(NSString *)identifier
           metadata:(NSDictionary<NSString *,id> *)metadata
         completion:(ZLauncherBackgroundDownloadCompletion)completion {
+    [self downloadURL:url headers:@{} identifier:identifier metadata:metadata completion:completion];
+}
+
+- (void)downloadURL:(NSURL *)url
+            headers:(NSDictionary<NSString *,NSString *> *)headers
+        identifier:(NSString *)identifier
+          metadata:(NSDictionary<NSString *,id> *)metadata
+        completion:(ZLauncherBackgroundDownloadCompletion)completion {
+    NSDictionary *safeHeaders = [headers isKindOfClass:NSDictionary.class] ? headers : @{};
+    for (id rawName in safeHeaders) {
+        NSString *name = [rawName isKindOfClass:NSString.class] ? rawName : @"";
+        NSString *value = [safeHeaders[rawName] isKindOfClass:NSString.class] ? safeHeaders[rawName] : @"";
+        if (![name.lowercaseString isEqualToString:@"x-api-key"] || value.length == 0 || value.length > 512) {
+            NSError *error = [NSError errorWithDomain:ZLBackgroundDownloadErrorDomain
+                                                 code:EINVAL
+                                             userInfo:@{NSLocalizedDescriptionKey:@"The background download contains an unsupported or invalid request header."}];
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, nil, error); });
+            return;
+        }
+    }
     if (![self isValidIdentifier:identifier] ||
         ![url.scheme.lowercaseString isEqualToString:@"https"] ||
         ![metadata isKindOfClass:NSDictionary.class] ||
@@ -254,7 +274,11 @@ static NSString * const ZLBackgroundDownloadErrorDomain = @"ZLauncherBackgroundD
             return;
         }
 
-        NSURLSessionDownloadTask *task = [session downloadTaskWithURL:url];
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+                                                               cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                           timeoutInterval:86400.0];
+        for (NSString *name in safeHeaders) [request setValue:safeHeaders[name] forHTTPHeaderField:name];
+        NSURLSessionDownloadTask *task = [session downloadTaskWithRequest:request];
         task.taskDescription = descriptionString;
         [task resume];
     }];

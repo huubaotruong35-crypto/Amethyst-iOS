@@ -19,6 +19,12 @@ typedef void (^ZLauncherBackgroundDownloadCompletion)(
           metadata:(NSDictionary<NSString *, id> *)metadata
         completion:(ZLauncherBackgroundDownloadCompletion)completion;
 
+- (void)downloadURL:(NSURL *)url
+            headers:(NSDictionary<NSString *, NSString *> *)headers
+        identifier:(NSString *)identifier
+          metadata:(NSDictionary<NSString *, id> *)metadata
+        completion:(ZLauncherBackgroundDownloadCompletion)completion;
+
 - (void)cancelDownloadWithIdentifier:(NSString *)identifier;
 
 - (void)removeDownloadRecordForIdentifier:(NSString *)identifier;
