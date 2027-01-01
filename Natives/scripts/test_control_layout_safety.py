@@ -109,6 +109,7 @@ assert "isfinite" in calculate
 validation = function_body(layout_source, "BOOL convertLayoutIfNecessary(NSMutableDictionary* dict)")
 assert "ZLIsValidControlLayoutStructure(dict)" in validation
 assert validation.index("ZLIsValidControlLayoutStructure(dict)") < validation.index("switch (version)")
+assert "@try" in validation and "@catch" in validation
 assert 'dict[@"scaledAt"] = @(100);' in validation
 
 preprocess = function_body(button_source, "- (void)preProcessProperties")
