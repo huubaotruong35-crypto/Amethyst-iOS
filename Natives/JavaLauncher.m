@@ -17,6 +17,7 @@
 #import "ios_uikit_bridge.h"
 #import "JavaLauncher.h"
 #import "LauncherPreferences.h"
+#import "LauncherPrefManageJREViewController.h"
 #import "MinecraftOptionUtils.h"
 #import "PLLogOutputView.h"
 #import "PLProfiles.h"
@@ -811,6 +812,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         NSLog(@"[JavaLauncher] Installer target installation: %@", gameDir);
     }
     NSLog(@"[JavaLauncher] Looking for Java %d or later", minVersion);
+    [LauncherPrefManageJREViewController registerInstalledRuntimeSelectionsForProfilePicker];
     NSString *javaHome = getSelectedJavaHome(defaultJRETag, minVersion);
 
     if (javaHome == nil) {

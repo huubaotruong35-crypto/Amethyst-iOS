@@ -1,5 +1,6 @@
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
+#import "LauncherPrefManageJREViewController.h"
 #import "LauncherProfileEditorViewController.h"
 #import "MinecraftResourceUtils.h"
 #import "PickTextField.h"
@@ -48,6 +49,9 @@
             weakSelf.profile[key] = value;
         }
     };
+
+    // Register bundled/external runtimes before creating the per-profile Java picker.
+    [LauncherPrefManageJREViewController registerInstalledRuntimeSelectionsForProfilePicker];
 
     // Obtain all the lists
     self.oldName = self.getPreference(nil, @"name");

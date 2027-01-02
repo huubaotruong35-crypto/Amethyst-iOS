@@ -8,6 +8,7 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#import "ZLauncherGameDataUtils.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -52,7 +53,80 @@ static WFWorkflowProgressView* currentProgressView;
 @property(nonatomic) BOOL runtimeDownloadInProgress;
 @end
 
+static NSNumber *ZLJavaRuntimeMajorFromRelease(NSString *version) {
+    if (![version isKindOfClass:NSString.class] || version.length == 0) return nil;
+    if ([version hasPrefix:@"1.8.0"]) return @8;
+
+    NSString *majorComponent = [version componentsSeparatedByString:@"."].firstObject;
+    if (majorComponent.length == 0 ||
+        [majorComponent rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound) {
+        return nil;
+    }
+    NSInteger major = majorComponent.integerValue;
+    return major > 0 ? @(major) : nil;
+}
+
 @implementation LauncherPrefManageJREViewController
+
++ (void)registerInstalledRuntimeSelectionsForProfilePicker {
+    NSMutableDictionary<NSString *, id> *selections =
+        [getPrefObject(@"java.java_homes") mutableCopy];
+    if (![selections isKindOfClass:NSMutableDictionary.class]) {
+        selections = [NSMutableDictionary new];
+    }
+
+    NSMutableArray<NSDictionary *> *roots = [NSMutableArray new];
+    NSString *bundleRoot = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"java_runtimes"];
+    [roots addObject:@{@"path": bundleRoot, @"internal": @YES}];
+
+    const char *home = getenv("AME_HOME");
+    if (home != NULL && strlen(home) > 0) {
+        NSString *externalRoot = [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@"java_runtimes"];
+        [roots addObject:@{@"path": externalRoot, @"internal": @NO}];
+    }
+
+    NSFileManager *fileManager = NSFileManager.defaultManager;
+    BOOL changed = NO;
+    for (NSDictionary *root in roots) {
+        NSString *rootPath = [root[@"path"] isKindOfClass:NSString.class] ? root[@"path"] : @"";
+        NSDictionary *rootAttributes = [fileManager attributesOfItemAtPath:rootPath error:nil];
+        if (![rootAttributes[NSFileType] isEqualToString:NSFileTypeDirectory] ||
+            [rootAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) continue;
+
+        NSArray<NSString *> *runtimeNames = [[fileManager contentsOfDirectoryAtPath:rootPath error:nil] sortedArrayUsingComparator:^NSComparisonResult(NSString *left, NSString *right) {
+            return [left compare:right options:NSNumericSearch];
+        }];
+        for (NSString *runtimeName in runtimeNames) {
+            if (![runtimeName isKindOfClass:NSString.class] || runtimeName.length == 0 ||
+                ![runtimeName.lastPathComponent isEqualToString:runtimeName] ||
+                [runtimeName isEqualToString:@"."] || [runtimeName isEqualToString:@".."]) continue;
+
+            NSString *runtimePath = [[rootPath stringByAppendingPathComponent:runtimeName] stringByStandardizingPath];
+            NSDictionary *runtimeAttributes = [fileManager attributesOfItemAtPath:runtimePath error:nil];
+            if (![runtimeAttributes[NSFileType] isEqualToString:NSFileTypeDirectory] ||
+                [runtimeAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink] ||
+                ![ZLauncherGameDataUtils isPath:runtimePath insideDirectory:rootPath]) continue;
+
+            if ([self validateRuntimeInfo:runtimePath] != nil) continue;
+            NSDictionary *runtimeInfo = [self parseRuntimeInfo:runtimePath];
+            NSNumber *majorVersion = ZLJavaRuntimeMajorFromRelease(runtimeInfo[@"JAVA_VERSION"]);
+            if (majorVersion == nil || majorVersion.integerValue == INVALID_JRE) continue;
+
+            NSString *jvmPath = [runtimePath stringByAppendingPathComponent:@"lib/server/libjvm.dylib"];
+            NSDictionary *jvmAttributes = [fileManager attributesOfItemAtPath:jvmPath error:nil];
+            if (![jvmAttributes[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
+
+            NSString *majorKey = majorVersion.stringValue;
+            id existingSelection = selections[majorKey];
+            if (![existingSelection isKindOfClass:NSString.class] || [(NSString *)existingSelection length] == 0) {
+                selections[majorKey] = [root[@"internal"] boolValue] ? @"internal" : runtimeName;
+                changed = YES;
+            }
+        }
+    }
+
+    if (changed) setPrefObject(@"java.java_homes", selections);
+}
 
 + (LauncherPrefManageJREViewController *)currentInstance {
     UISplitViewController *splitVC = (id)currentVC();
@@ -79,6 +153,7 @@ static WFWorkflowProgressView* currentProgressView;
     self.sortedJavaVersions = @[@(DEFAULT_JRE)].mutableCopy;
 
     self.selectedRTTags = @[@"1_16_5_older", @"1_17_newer", @"execute_jar"];
+    [LauncherPrefManageJREViewController registerInstalledRuntimeSelectionsForProfilePicker];
     self.selectedRuntimes = [getPrefObject(@"java.java_homes") mutableCopy] ?: [NSMutableDictionary new];
 
     NSString *internalPath = [NSString stringWithFormat:@"%@/java_runtimes", NSBundle.mainBundle.bundlePath];
