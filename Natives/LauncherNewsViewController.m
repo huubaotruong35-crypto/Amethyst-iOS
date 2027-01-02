@@ -325,7 +325,7 @@
     libraryHeader.alignment = UIStackViewAlignmentCenter;
     libraryHeader.spacing = 9.0;
 
-    UILabel *libraryDescription = [self labelWithText:@"Browse Modrinth mods, resource packs and shaders, or search Minecraft mods on CurseForge with an approved API key. Modpacks use the existing Modrinth installer."
+    UILabel *libraryDescription = [self labelWithText:@"Browse Modrinth mods, modpacks, resource packs and shaders, or search Minecraft mods and modpacks on CurseForge with an approved API key."
                                                   size:14.0
                                                 weight:UIFontWeightRegular
                                                  color:UIColor.secondaryLabelColor];

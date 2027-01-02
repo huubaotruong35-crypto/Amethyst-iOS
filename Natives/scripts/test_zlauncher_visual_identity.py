@@ -45,6 +45,7 @@ assert "minimumPrimaryColumnWidth = 208" in split or "minimumPrimaryColumnWidth 
 # The dashboard uses the Z palette, not the previous hard-coded violet.
 assert "ZLThemePrimaryColor()" in home
 assert "ZLThemeSurfaceColor()" in home
+assert "Minecraft mods and modpacks on CurseForge" in home
 assert "colorWithRed:0.38 green:0.28 blue:0.84" not in home
 
 # CAGradientLayer.colors is an Objective-C object array. Resolve dynamic

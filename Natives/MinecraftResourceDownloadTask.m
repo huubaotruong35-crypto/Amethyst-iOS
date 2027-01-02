@@ -4,9 +4,11 @@
 #import "authenticator/BaseAuthenticator.h"
 #import "installer/modpack/ModpackAPI.h"
 #import "installer/modpack/ModrinthAPI.h"
+#import "installer/modpack/CurseForgeAPI.h"
 #import "AFNetworking.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
+#import "PLProfiles.h"
 #import "MinecraftResourceDownloadTask.h"
 #import "ZLauncherGameDataUtils.h"
 #import "MinecraftResourceUtils.h"
@@ -585,6 +587,55 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 
 #pragma mark - Modpack installation
 
+- (void)registerModpackFailureCleanupForDestination:(NSString *)destination archivePath:(NSString *)archivePath {
+    NSString *instancesBase = [ZLauncherGameDataUtils instancesBaseDirectory].stringByStandardizingPath;
+    NSString *standardDestination = [destination stringByStandardizingPath];
+    if (instancesBase.length == 0 || standardDestination.length == 0 ||
+        [standardDestination isEqualToString:instancesBase] ||
+        ![ZLauncherGameDataUtils isPath:standardDestination insideDirectory:instancesBase]) return;
+
+    __block NSString *previousSelectedProfileName = nil;
+    void (^capturePreviousProfile)(void) = ^{
+        previousSelectedProfileName = [PLProfiles.current.selectedProfileName copy];
+    };
+    if (NSThread.isMainThread) capturePreviousProfile();
+    else dispatch_sync(dispatch_get_main_queue(), capturePreviousProfile);
+    void (^previousHandler)(void) = self.handleError;
+    self.handleError = ^{
+        void (^rollbackProfile)(void) = ^{
+            BOOL removedProfile = NO;
+            NSArray<NSString *> *profileNames = [PLProfiles.current.profiles.allKeys copy];
+            for (NSString *profileName in profileNames) {
+                NSDictionary *profile = PLProfiles.current.profiles[profileName];
+                NSString *relativeGameDir = [profile[@"gameDir"] isKindOfClass:NSString.class]
+                    ? profile[@"gameDir"] : @"";
+                if (relativeGameDir.length == 0 || relativeGameDir.isAbsolutePath) continue;
+                NSString *profilePath = [[instancesBase stringByAppendingPathComponent:relativeGameDir]
+                    stringByStandardizingPath];
+                if (![profilePath isEqualToString:standardDestination]) continue;
+                [PLProfiles.current.profiles removeObjectForKey:profileName];
+                removedProfile = YES;
+            }
+            if (removedProfile) {
+                if (previousSelectedProfileName.length > 0 &&
+                    PLProfiles.current.profiles[previousSelectedProfileName] != nil) {
+                    PLProfiles.current.selectedProfileName = previousSelectedProfileName;
+                } else {
+                    PLProfiles.current.selectedProfileName = PLProfiles.current.profiles.allKeys.firstObject;
+                }
+                [PLProfiles.current save];
+            }
+            [NSFileManager.defaultManager removeItemAtPath:standardDestination error:nil];
+            if ([archivePath isKindOfClass:NSString.class] && archivePath.isAbsolutePath) {
+                [NSFileManager.defaultManager removeItemAtPath:archivePath error:nil];
+            }
+        };
+        if (NSThread.isMainThread) rollbackProfile();
+        else dispatch_sync(dispatch_get_main_queue(), rollbackProfile);
+        if (previousHandler) previousHandler();
+    };
+}
+
 - (void)importModpackArchiveAtPath:(NSString *)archivePath {
     [self prepareForDownload];
     if (![archivePath isKindOfClass:NSString.class] || !archivePath.isAbsolutePath) {
@@ -611,6 +662,7 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         [self finishDownloadWithErrorString:@"A safe, unique folder for the imported modpack could not be created."];
         return;
     }
+    [self registerModpackFailureCleanupForDestination:destination archivePath:archivePath];
     ModrinthAPI *installer = [ModrinthAPI new];
     [installer downloader:self submitDownloadTasksFromPackage:archivePath toPath:destination];
 }
@@ -618,12 +670,42 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion {
     [self prepareForDownload];
 
-    NSString *url = [modDetail[@"versionUrls"] isKindOfClass:NSArray.class] && selectedVersion < [modDetail[@"versionUrls"] count]
-        ? modDetail[@"versionUrls"][selectedVersion] : nil;
-    if (![url isKindOfClass:NSString.class] || url.length == 0 ||
-        ![modDetail[@"versionSizes"] isKindOfClass:NSArray.class] || selectedVersion >= [modDetail[@"versionSizes"] count] ||
-        ![modDetail[@"versionHashes"] isKindOfClass:NSArray.class] || selectedVersion >= [modDetail[@"versionHashes"] count]) {
-        [self finishDownloadWithErrorString:@"The selected modpack version is missing its download metadata."];
+    NSString *url = nil;
+    NSUInteger size = 0;
+    NSString *sha = nil;
+    BOOL isCurseForge = [api isKindOfClass:CurseForgeAPI.class];
+    if (isCurseForge) {
+        NSArray *versions = [modDetail[@"versionDetails"] isKindOfClass:NSArray.class] ? modDetail[@"versionDetails"] : @[];
+        if (selectedVersion >= versions.count || ![versions[selectedVersion] isKindOfClass:NSDictionary.class]) {
+            [self finishDownloadWithErrorString:@"The selected CurseForge modpack version is no longer available."];
+            return;
+        }
+        NSDictionary *selectedVersionInfo = versions[selectedVersion];
+        NSDictionary *primaryFile = [selectedVersionInfo[@"primaryFile"] isKindOfClass:NSDictionary.class]
+            ? selectedVersionInfo[@"primaryFile"] : @{};
+        NSNumber *modID = [primaryFile[@"modId"] isKindOfClass:NSNumber.class] ? primaryFile[@"modId"] : nil;
+        NSNumber *fileID = [primaryFile[@"fileId"] isKindOfClass:NSNumber.class] ? primaryFile[@"fileId"] : nil;
+        size = [primaryFile[@"size"] isKindOfClass:NSNumber.class] ? [primaryFile[@"size"] unsignedLongLongValue] : 0;
+        NSDictionary *hashes = [primaryFile[@"hashes"] isKindOfClass:NSDictionary.class] ? primaryFile[@"hashes"] : @{};
+        sha = [hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : nil;
+        url = [primaryFile[@"url"] isKindOfClass:NSString.class] ? primaryFile[@"url"] : nil;
+        if (url.length == 0 && modID.longLongValue > 0 && fileID.longLongValue > 0) {
+            url = [(CurseForgeAPI *)api downloadURLForModID:modID fileID:fileID];
+        }
+    } else {
+        url = [modDetail[@"versionUrls"] isKindOfClass:NSArray.class] && selectedVersion < [modDetail[@"versionUrls"] count]
+            ? modDetail[@"versionUrls"][selectedVersion] : nil;
+        size = [modDetail[@"versionSizes"] isKindOfClass:NSArray.class] && selectedVersion < [modDetail[@"versionSizes"] count]
+            ? [modDetail[@"versionSizes"][selectedVersion] unsignedLongLongValue] : 0;
+        sha = [modDetail[@"versionHashes"] isKindOfClass:NSArray.class] && selectedVersion < [modDetail[@"versionHashes"] count] &&
+            [modDetail[@"versionHashes"][selectedVersion] isKindOfClass:NSString.class]
+            ? modDetail[@"versionHashes"][selectedVersion] : nil;
+    }
+
+    if (![url isKindOfClass:NSString.class] || url.length == 0 || sha.length == 0) {
+        [self finishDownloadWithErrorString:isCurseForge
+            ? @"CurseForge could not provide a downloadable ZIP with a SHA-1 checksum for this version."
+            : @"The selected modpack version is missing its download URL or checksum."];
         return;
     }
 
@@ -642,8 +724,9 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
     NSString *installationFolder = [NSString stringWithFormat:@"%@-%@", slug, NSUUID.UUID.UUIDString.lowercaseString];
     NSString *profilesRoot = [instancesBase stringByAppendingPathComponent:@"profiles"];
     NSString *installationPath = [profilesRoot stringByAppendingPathComponent:installationFolder];
+    NSString *packageExtension = isCurseForge ? @"zip" : @"mrpack";
     NSString *packagePath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-        [NSString stringWithFormat:@"zlauncher-modpack-%@.mrpack", NSUUID.UUID.UUIDString]];
+        [NSString stringWithFormat:@"zlauncher-modpack-%@.%@", NSUUID.UUID.UUIDString, packageExtension]];
 
     if (![installationPath isAbsolutePath] ||
         [installationPath isEqualToString:instancesBase] ||
@@ -652,14 +735,17 @@ static NSString *ZLNormalizedExpectedDigest(NSString *digest) {
         return;
     }
 
-    NSUInteger size = [modDetail[@"versionSizes"][selectedVersion] unsignedLongLongValue];
-    NSString *sha = [modDetail[@"versionHashes"][selectedVersion] isKindOfClass:NSString.class]
-        ? modDetail[@"versionHashes"][selectedVersion] : @"";
+    [self registerModpackFailureCleanupForDestination:installationPath archivePath:packagePath];
 
+    __block BOOL packagePreparedInline = NO;
     NSURLSessionDownloadTask *task = [self createDownloadTask:url size:size sha:sha altName:nil toPath:packagePath success:^{
+        packagePreparedInline = YES;
         [api downloader:self submitDownloadTasksFromPackage:packagePath toPath:installationPath];
     }];
-    [task resume];
+    if (task) [task resume];
+    else if (!packagePreparedInline && !self.progress.cancelled && !self.progress.finished) {
+        [self finishDownloadWithErrorString:@"The modpack archive could not be queued for download."];
+    }
 }
 
 #pragma mark - Utilities

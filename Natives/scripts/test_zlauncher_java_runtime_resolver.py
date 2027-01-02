@@ -56,9 +56,10 @@ checks = {
     "JavaLauncher continues to consume the centralized resolver": (
         "getSelectedJavaHome(defaultJRETag, minVersion)" in launcher
     ),
-    "Home uses the same path-confined runtime validator as Play": (
+    "Home uses the same path-confined runtime validator as Play through its UI wrapper": (
         "ZLJavaRuntimeIsUsableForMajor(runtimeName, major)" in preferences
-        and "ZLJavaRuntimeIsUsableForMajor(runtimeName, major)" in home
+        and "return ZLJavaRuntimeIsUsableForMajor(runtimeName, major);" in home
+        and "if ([self isUsableJavaRuntimeName:runtimeName major:major])" in home
     ),
     "CI executes the Java runtime resolver regression contracts": (
         "test_zlauncher_java_runtime_resolver.py" in workflow

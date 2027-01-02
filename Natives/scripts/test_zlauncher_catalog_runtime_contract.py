@@ -8,6 +8,7 @@ runtime = (root / "LauncherPrefManageJREViewController.m").read_text(encoding="u
 curse_api = (root / "installer/modpack/CurseForgeAPI.m").read_text(encoding="utf-8")
 curse_header = (root / "installer/modpack/CurseForgeAPI.h").read_text(encoding="utf-8")
 library = (root / "LauncherContentLibraryViewController.m").read_text(encoding="utf-8")
+modpack_browser = (root / "installer/ModpackInstallViewController.m").read_text(encoding="utf-8")
 readme = (root.parent / "README.md").read_text(encoding="utf-8")
 modrinth_api = (root / "installer/modpack/ModrinthAPI.m").read_text(encoding="utf-8")
 modrinth_header = (root / "installer/modpack/ModrinthAPI.h").read_text(encoding="utf-8")
@@ -146,9 +147,18 @@ assert "cancel-in-progress: false" in workflow
 search_method = library.split("- (void)loadSearchResultsWithPreviousPage:(BOOL)previousPage {", 1)[1].split("\n- (", 1)[0]
 assert search_method.count("self.showingCurseForge") == 1
 assert "BOOL useCurseForge = self.showingCurseForge;" in search_method
-assert "ModpackAPI *activeAPI = useCurseForge ?" in search_method
+assert "ModpackAPI *activeAPI = useCurseForge ? (ModpackAPI *)self.curseforge : (ModpackAPI *)self.modrinth;" in search_method
 assert "activeAPI.reachedLastPage" in search_method
-assert "if (useCurseForge)" in search_method
+assert "NSMutableArray *loaded = [activeAPI searchModWithFilters:" in search_method
+
+# The dedicated modpack browser owns its provider instance for its search and
+# version workflow; test its own entry point rather than confusing it with
+# the library's mods catalogue.
+modpack_search_method = modpack_browser.split("- (void)loadSearchResultsWithPrevList:(BOOL)previousPage {", 1)[1].split("\n- (", 1)[0]
+assert "BOOL useCurseForge = self.showingCurseForge;" in modpack_search_method
+assert "ModpackAPI *api = useCurseForge ? (ModpackAPI *)[CurseForgeAPI new] : (ModpackAPI *)[ModrinthAPI new];" in modpack_search_method
+assert "NSMutableArray *loaded = [api searchModWithFilters:filterSnapshot previousPageResult:previousResults];" in modpack_search_method
+assert "self.activeAPI = api;" in modpack_search_method
 
 # User-facing docs must match the actual iOS capabilities and known limitations.
 assert "CurseForge Minecraft-mod catalog" in readme
