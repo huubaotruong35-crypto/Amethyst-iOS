@@ -4,8 +4,15 @@
 #import "ZLauncherGameDataUtils.h"
 #import "utils.h"
 #import "PLProfiles.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <CoreFoundation/CoreFoundation.h>
+#include <sys/stat.h>
 
-@interface LauncherServerManagerViewController ()
+static NSString * const ZLServerArchiveFormat = @"org.zlauncher.server-list";
+static const NSUInteger ZLServerArchiveMaximumBytes = 2 * 1024 * 1024;
+static const NSUInteger ZLServerArchiveMaximumEntries = 500;
+
+@interface LauncherServerManagerViewController () <UIDocumentPickerDelegate>
 @property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *servers;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, id> *statuses;
 @property(nonatomic) NSUInteger pingGeneration;
@@ -40,6 +47,13 @@
 
     UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addServer)];
     UIBarButtonItem *refresh = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(refreshAll)];
+    UIAction *importArchiveAction = [UIAction actionWithTitle:@"Import Z Launcher JSON backup" image:[UIImage systemImageNamed:@"square.and.arrow.down"] identifier:nil handler:^(UIAction *action) {
+        [self importServerArchive];
+    }];
+    UIAction *exportArchiveAction = [UIAction actionWithTitle:@"Share Z Launcher JSON backup" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *action) {
+        [self exportServerArchive];
+    }];
+    UIMenu *portableBackupMenu = [UIMenu menuWithTitle:@"Portable JSON backup" children:@[importArchiveAction, exportArchiveAction]];
     UIAction *importAction = [UIAction actionWithTitle:@"Import from current installation" image:[UIImage systemImageNamed:@"tray.and.arrow.down"] identifier:nil handler:^(UIAction *action) {
         [self importMinecraftServers];
     }];
@@ -50,7 +64,7 @@
         [self exportMinecraftServers];
     }];
     UIBarButtonItem *more = [[UIBarButtonItem alloc] initWithTitle:@"More" style:UIBarButtonItemStylePlain target:nil action:nil];
-    more.menu = [UIMenu menuWithTitle:@"" children:@[importAction, syncAction, exportAction]];
+    more.menu = [UIMenu menuWithTitle:@"" children:@[portableBackupMenu, importAction, syncAction, exportAction]];
     self.navigationItem.rightBarButtonItems = @[refresh, add, more];
     self.navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
     self.navigationItem.leftItemsSupplementBackButton = YES;
@@ -329,6 +343,198 @@
         initForExportingURLs:@[[NSURL fileURLWithPath:outputPath]]
                       asCopy:YES];
     [self presentViewController:picker animated:YES completion:nil];
+}
+
+
+- (void)exportServerArchive {
+    if (self.servers.count == 0) {
+        [self showMessage:@"Nothing to share" message:@"Add or import at least one server before creating a portable backup."];
+        return;
+    }
+    if (self.servers.count > ZLServerArchiveMaximumEntries) {
+        [self showMessage:@"Backup limit reached" message:[NSString stringWithFormat:@"A portable backup supports up to %lu servers. Remove some entries and try again.", (unsigned long)ZLServerArchiveMaximumEntries]];
+        return;
+    }
+
+    NSMutableArray<NSDictionary *> *exportedServers = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenAddresses = [NSMutableSet set];
+    for (NSDictionary *server in self.servers) {
+        if (![server isKindOfClass:NSDictionary.class]) continue;
+        NSString *name = [server[@"name"] isKindOfClass:NSString.class]
+            ? [server[@"name"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : @"";
+        NSString *rawAddress = [server[@"address"] isKindOfClass:NSString.class] ? server[@"address"] : @"";
+        NSError *addressError = nil;
+        NSString *address = [ZLauncherServerStatusPinger normalizedAddress:rawAddress error:&addressError];
+        if (name.length == 0 || name.length > 64 || address.length == 0) continue;
+        NSString *key = address.lowercaseString;
+        if ([seenAddresses containsObject:key]) continue;
+        [seenAddresses addObject:key];
+        [exportedServers addObject:@{@"name":name, @"address":address}];
+    }
+    if (exportedServers.count == 0) {
+        [self showMessage:@"Backup failed" message:@"No valid saved server entries were available to export."];
+        return;
+    }
+
+    NSDictionary *archive = @{
+        @"format": ZLServerArchiveFormat,
+        @"formatVersion": @1,
+        @"servers": exportedServers
+    };
+    NSError *error = nil;
+    NSData *archiveData = [NSJSONSerialization dataWithJSONObject:archive
+                                                           options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys
+                                                             error:&error];
+    if (archiveData.length == 0) {
+        [self showMessage:@"Backup failed" message:error.localizedDescription ?: @"Unable to encode the portable server backup."];
+        return;
+    }
+
+    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"ZLauncher-ServerBackup-%@", NSUUID.UUID.UUIDString]];
+    if (![NSFileManager.defaultManager createDirectoryAtPath:directory
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:&error]) {
+        [self showMessage:@"Backup failed" message:error.localizedDescription ?: @"Unable to create a temporary backup folder."];
+        return;
+    }
+    NSString *filePath = [directory stringByAppendingPathComponent:@"ZLauncher-Servers.json"];
+    if (![archiveData writeToFile:filePath options:NSDataWritingAtomic error:&error]) {
+        [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        [self showMessage:@"Backup failed" message:error.localizedDescription ?: @"Unable to write the JSON backup."];
+        return;
+    }
+
+    NSURL *fileURL = [NSURL fileURLWithPath:filePath];
+    UIActivityViewController *activity = [[UIActivityViewController alloc] initWithActivityItems:@[fileURL]
+                                                                          applicationActivities:nil];
+    activity.completionWithItemsHandler = ^(UIActivityType activityType, BOOL completed, NSArray *returnedItems, NSError *activityError) {
+        [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+    };
+    UIPopoverPresentationController *popover = activity.popoverPresentationController;
+    if (popover) {
+        popover.sourceView = self.view;
+        popover.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMaxY(self.view.bounds) - 1.0, 1.0, 1.0);
+    }
+    [self presentViewController:activity animated:YES completion:nil];
+}
+
+- (void)importServerArchive {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTType.json]
+                            asCopy:YES];
+    picker.allowsMultipleSelection = NO;
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url.isFileURL || url.path.length == 0) {
+        [self showMessage:@"Import failed" message:@"Choose a local JSON backup file."];
+        return;
+    }
+
+    BOOL accessedSecurityScope = [url startAccessingSecurityScopedResource];
+    @try {
+        struct stat fileInfo;
+        if (lstat(url.fileSystemRepresentation, &fileInfo) != 0 ||
+            !S_ISREG(fileInfo.st_mode) || S_ISLNK(fileInfo.st_mode)) {
+            [self showMessage:@"Import failed" message:@"The selected backup is not a regular file."];
+            return;
+        }
+        if (fileInfo.st_size <= 0 || (uint64_t)fileInfo.st_size > (uint64_t)ZLServerArchiveMaximumBytes) {
+            [self showMessage:@"Import failed" message:@"The JSON backup is empty or exceeds the 2 MB limit."];
+            return;
+        }
+
+        NSError *readError = nil;
+        NSData *archiveData = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&readError];
+        if (archiveData.length == 0 || archiveData.length > ZLServerArchiveMaximumBytes) {
+            [self showMessage:@"Import failed" message:readError.localizedDescription ?: @"The JSON backup is empty or exceeds the 2 MB limit."];
+            return;
+        }
+
+        NSError *jsonError = nil;
+        id payload = [NSJSONSerialization JSONObjectWithData:archiveData options:0 error:&jsonError];
+        if (![payload isKindOfClass:NSDictionary.class]) {
+            [self showMessage:@"Import failed" message:jsonError.localizedDescription ?: @"The backup must contain a JSON object."];
+            return;
+        }
+        NSDictionary *archive = payload;
+        NSNumber *formatVersion = [archive[@"formatVersion"] isKindOfClass:NSNumber.class] ? archive[@"formatVersion"] : nil;
+        BOOL validFormatVersion = formatVersion != nil &&
+            CFGetTypeID((__bridge CFTypeRef)formatVersion) != CFBooleanGetTypeID() &&
+            formatVersion.integerValue == 1 && formatVersion.doubleValue == 1.0;
+        NSArray *records = [archive[@"servers"] isKindOfClass:NSArray.class] ? archive[@"servers"] : nil;
+        if (![archive[@"format"] isKindOfClass:NSString.class] ||
+            ![archive[@"format"] isEqualToString:ZLServerArchiveFormat] ||
+            !validFormatVersion || records.count == 0 || records.count > ZLServerArchiveMaximumEntries) {
+            [self showMessage:@"Unsupported backup" message:@"This file is not a supported Z Launcher server backup, or it contains too many entries."];
+            return;
+        }
+
+        NSMutableSet<NSString *> *seenAddresses = [NSMutableSet set];
+        for (NSDictionary *saved in self.servers) {
+            if (![saved isKindOfClass:NSDictionary.class]) continue;
+            NSString *savedAddress = [saved[@"address"] isKindOfClass:NSString.class] ? saved[@"address"] : @"";
+            NSError *savedAddressError = nil;
+            NSString *normalized = [ZLauncherServerStatusPinger normalizedAddress:savedAddress error:&savedAddressError];
+            if (normalized.length > 0) [seenAddresses addObject:normalized.lowercaseString];
+        }
+
+        NSMutableArray<NSMutableDictionary *> *stagedServers = [NSMutableArray array];
+        NSUInteger duplicateCount = 0;
+        NSError *validationError = nil;
+        for (id record in records) {
+            if (![record isKindOfClass:NSDictionary.class]) {
+                validationError = [NSError errorWithDomain:@"ZLauncherServerArchive" code:1
+                    userInfo:@{NSLocalizedDescriptionKey:@"A server entry is not a JSON object."}];
+                break;
+            }
+            NSDictionary *entry = record;
+            NSString *name = [entry[@"name"] isKindOfClass:NSString.class]
+                ? [entry[@"name"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : @"";
+            NSString *rawAddress = [entry[@"address"] isKindOfClass:NSString.class] ? entry[@"address"] : @"";
+            NSError *addressError = nil;
+            NSString *address = [ZLauncherServerStatusPinger normalizedAddress:rawAddress error:&addressError];
+            if (name.length == 0 || name.length > 64 ||
+                [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+                address.length == 0) {
+                validationError = [NSError errorWithDomain:@"ZLauncherServerArchive" code:2
+                    userInfo:@{NSLocalizedDescriptionKey:addressError.localizedDescription ?: @"A server entry has an invalid name or address."}];
+                break;
+            }
+
+            NSString *key = address.lowercaseString;
+            if ([seenAddresses containsObject:key]) {
+                duplicateCount += 1;
+                continue;
+            }
+            [seenAddresses addObject:key];
+            [stagedServers addObject:[@{
+                @"id":NSUUID.UUID.UUIDString,
+                @"name":name,
+                @"address":address
+            } mutableCopy]];
+        }
+
+        if (validationError) {
+            [self showMessage:@"Import failed" message:validationError.localizedDescription];
+            return;
+        }
+
+        [self.servers addObjectsFromArray:stagedServers];
+        [self saveServers];
+        [self updateEmptyState];
+        [self.tableView reloadData];
+        [self showMessage:@"Server backup imported"
+                  message:[NSString stringWithFormat:@"Added %lu server(s). Skipped %lu duplicate address(es). Existing servers were kept.",
+                           (unsigned long)stagedServers.count, (unsigned long)duplicateCount]];
+    } @finally {
+        if (accessedSecurityScope) [url stopAccessingSecurityScopedResource];
+    }
 }
 
 - (void)addServer {

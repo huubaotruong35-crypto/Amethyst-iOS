@@ -145,6 +145,7 @@ jobs:
           python3 Natives/scripts/test_zlauncher_local_modpack_import.py
           python3 Natives/scripts/test_zlauncher_feature_integrity.py
           python3 Natives/scripts/test_zlauncher_usability_upgrade.py
+          python3 Natives/scripts/test_zlauncher_server_archive.py
           python3 Natives/scripts/test_zlauncher_fps_overlay.py
 
       - name: Build iOS arm64 IPA, slimmed IPA and TrollStore variants
