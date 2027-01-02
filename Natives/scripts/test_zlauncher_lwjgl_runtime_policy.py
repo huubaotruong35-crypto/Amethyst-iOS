@@ -38,6 +38,12 @@ assert "Frameworks341/liblwjgl.dylib" in build341
 assert "libs341/lwjgl.jar" in build341
 assert "ffi_get_closure_size" in build341
 assert "nm -gU" in build341
+assert "SPIRV_CROSS_COMMIT" in build341
+assert "CMAKE_OSX_DEPLOYMENT_TARGET=14.0" in build341
+assert "libspirv-cross.dylib" in build341
+assert "_spvc_context_create" in build341
+assert "_spvc_context_destroy" in build341
+assert 'lwjgl343/Frameworks343/libspirv-cross.dylib' not in makefile
 
 assert 'LWJGL_VERSION="3.4.3"' in build343
 assert "Frameworks343" in build343 and "libs343" in build343
@@ -45,6 +51,9 @@ assert '"glfwBridge": "zlauncher-ios"' in build343
 assert "sdlVersion" in build343 and "moltenVKVersion" in build343
 assert "build_lwjgl341_ios.sh" in makefile and "build_lwjgl34_ios.sh" in makefile
 assert "lwjgl341/Frameworks341" in makefile and "lwjgl343/Frameworks343" in makefile
+assert 'lwjgl343/Frameworks343/libspirv-cross.dylib' not in makefile
+assert 'cp "$SPIRV_CROSS_LIBRARY" "$OUTPUT/Frameworks341/libspirv-cross.dylib"' in build341
+assert "CMAKE_OSX_DEPLOYMENT_TARGET=14.0" in build341
 assert "bash -n Natives/scripts/build_lwjgl341_ios.sh" in workflow
 assert "bash -n Natives/scripts/build_lwjgl34_ios.sh" in workflow
 assert "python3 Natives/scripts/test_zlauncher_lwjgl_runtime_policy.py" in workflow

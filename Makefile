@@ -342,7 +342,6 @@ dep_lwjgl34: java
 	echo '[Z Launcher v$(VERSION)] dep_lwjgl34 - start'
 	bash "$(SOURCEDIR)/Natives/scripts/build_lwjgl34_ios.sh" "$(SOURCEDIR)" "$(WORKINGDIR)/lwjgl343" "$(BOOTJDK)" "$(JOBS)"
 	bash "$(SOURCEDIR)/Natives/scripts/build_lwjgl341_ios.sh" "$(SOURCEDIR)" "$(WORKINGDIR)/lwjgl341" "$(BOOTJDK)" "$(JOBS)"
-	cp "$(WORKINGDIR)/lwjgl343/Frameworks343/libspirv-cross.dylib" "$(WORKINGDIR)/lwjgl341/Frameworks341/libspirv-cross.dylib"
 	echo '[Z Launcher v$(VERSION)] dep_lwjgl34 - end'
 
 assets:

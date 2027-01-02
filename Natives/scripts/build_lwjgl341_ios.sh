@@ -10,9 +10,10 @@ LWJGL_VERSION="3.4.1"
 LIBFFI_VERSION="3.8.3"
 LIBFFI_URL="https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz"
 LIBFFI_SHA256="ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2"
+SPIRV_CROSS_COMMIT="41c2648c7d1d45b9c97922af2f6ad75e26802c29"
 MAVEN_BASE="https://repo.maven.apache.org/maven2/org/lwjgl"
 
-for tool in curl shasum tar git lipo otool nm install_name_tool make clang xcrun python3; do
+for tool in curl shasum tar git lipo otool nm install_name_tool make clang xcrun python3 cmake ninja; do
     command -v "$tool" >/dev/null 2>&1 || { echo "Missing build tool: $tool" >&2; exit 1; }
 done
 test -x "$BOOTJDK/javac" || { echo "Missing JDK 8 javac: $BOOTJDK/javac" >&2; exit 1; }
@@ -232,10 +233,45 @@ cat > "$OUTPUT/libs341/manifest.json" <<EOF
     "liblwjgl.dylib",
     "liblwjgl_opengl.dylib",
     "liblwjgl_stb.dylib",
-    "liblwjgl_tinyfd.dylib"
+    "liblwjgl_tinyfd.dylib",
+    "libspirv-cross.dylib"
   ]
 }
 EOF
+# Build SPIRV-Cross for iOS 14 specifically. Do not copy the 3.4.3 build,
+# whose deployment target is iOS 15 and would fail to load on supported iOS 14 devices.
+echo "[LWJGL341] Building pinned SPIRV-Cross for iOS 14 (arm64)"
+git init -q "$TMP/spirv-cross-src"
+git -C "$TMP/spirv-cross-src" remote add origin https://github.com/KhronosGroup/SPIRV-Cross.git
+git -C "$TMP/spirv-cross-src" fetch --depth 1 origin "$SPIRV_CROSS_COMMIT"
+git -C "$TMP/spirv-cross-src" checkout --detach FETCH_HEAD
+test "$(git -C "$TMP/spirv-cross-src" rev-parse HEAD)" = "$SPIRV_CROSS_COMMIT" || {
+    echo "SPIRV-Cross resolved to an unexpected commit." >&2
+    exit 1
+}
+cmake -S "$TMP/spirv-cross-src" -B "$TMP/spirv-cross-build" -G Ninja \
+    -DCMAKE_SYSTEM_NAME=iOS \
+    -DCMAKE_OSX_SYSROOT="$SDK" \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DSPIRV_CROSS_SHARED=ON \
+    -DSPIRV_CROSS_STATIC=OFF \
+    -DSPIRV_CROSS_CLI=OFF \
+    -DSPIRV_CROSS_ENABLE_TESTS=OFF \
+    -DBUILD_SHARED_LIBS=OFF
+cmake --build "$TMP/spirv-cross-build" --target spirv-cross-c-shared -j "$JOBS"
+SPIRV_CROSS_LIBRARY="$(find "$TMP/spirv-cross-build" -name 'libspirv-cross-c-shared*.dylib' -print -quit)"
+test -n "$SPIRV_CROSS_LIBRARY" || { echo "SPIRV-Cross iOS 14 library was not produced." >&2; exit 1; }
+lipo "$SPIRV_CROSS_LIBRARY" -verify_arch arm64 >/dev/null
+SPIRV_SYMBOLS="$(nm -gU "$SPIRV_CROSS_LIBRARY")"
+for symbol in _spvc_context_create _spvc_context_destroy; do
+    case "$SPIRV_SYMBOLS" in *" T $symbol"*) ;; *) echo "Required SPIRV-Cross symbol is missing: $symbol" >&2; exit 1 ;; esac
+done
+install_name_tool -id "@rpath/libspirv-cross.dylib" "$SPIRV_CROSS_LIBRARY"
+cp "$SPIRV_CROSS_LIBRARY" "$OUTPUT/Frameworks341/libspirv-cross.dylib"
+otool -L "$OUTPUT/Frameworks341/libspirv-cross.dylib" > "$TMP/spirv-cross-ios14.dependencies.txt"
+
 test -s "$OUTPUT/libs341/lwjgl.jar"
 test -s "$OUTPUT/libs341/manifest.json"
 python3 - "$OUTPUT/libs341/manifest.json" "$OUTPUT/Frameworks341" <<'PY'
