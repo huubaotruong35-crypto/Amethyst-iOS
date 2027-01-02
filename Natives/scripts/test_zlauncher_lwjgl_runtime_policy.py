@@ -19,12 +19,19 @@ assert "Frameworks341" in launcher and "libs341" in launcher
 assert "Frameworks343" in launcher and "libs343" in launcher
 assert "Frameworks343/libSDL3.dylib" in launcher
 renderer_settings = (root / "LauncherRendererSettingsViewController.m").read_text(encoding="utf-8")
+game_data_header = (root / "ZLauncherGameDataUtils.h").read_text(encoding="utf-8")
+game_data_utils = (root / "ZLauncherGameDataUtils.m").read_text(encoding="utf-8")
 assert "LWJGL 3.4.1 Java/native pair with the iOS GLFW bridge" in renderer_settings
 assert "26.2 GLFW path uses the matched LWJGL 3.4.1 compatibility runtime" in renderer_settings
 assert "ZLRendererBaseGameVersionIdentifier" in renderer_settings
-assert 'json[@"inheritsFrom"]' in renderer_settings
-assert "S_ISREG(jsonInfo.st_mode)" in renderer_settings
-assert "S_ISLNK(jsonInfo.st_mode)" in renderer_settings
+assert "[ZLauncherGameDataUtils baseGameVersionIdentifierForVersion:versionID" in renderer_settings
+assert "baseGameVersionIdentifierForVersion:(NSString *)versionIdentifier" in game_data_header
+base_version_start = game_data_utils.index("+ (NSString *)baseGameVersionIdentifierForVersion:")
+base_version_end = game_data_utils.index("+ (NSString *)mobileGluesConfigurationDirectoryForProfile:", base_version_start)
+base_version_resolver = game_data_utils[base_version_start:base_version_end]
+assert 'json[@"inheritsFrom"]' in base_version_resolver
+assert "S_ISREG(jsonInfo.st_mode)" in base_version_resolver
+assert "S_ISLNK(jsonInfo.st_mode)" in base_version_resolver
 assert "ZLParseRendererVersionID(self.activeVersionID, selectedProfile" in renderer_settings
 assert "ZLParseRendererVersionID(self.activeVersionID, profile" in renderer_settings
 
