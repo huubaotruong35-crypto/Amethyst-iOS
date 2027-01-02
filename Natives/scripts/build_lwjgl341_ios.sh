@@ -114,6 +114,10 @@ for library in liblwjgl.dylib liblwjgl_opengl.dylib liblwjgl_stb.dylib liblwjgl_
     test -s "$OUTPUT/Frameworks341/$library"
     lipo "$OUTPUT/Frameworks341/$library" -verify_arch arm64 >/dev/null
 done
+nm -gU "$OUTPUT/Frameworks341/liblwjgl.dylib" | grep -q 'ffi_get_closure_size' || {
+    echo "LWJGL 3.4.1 core is missing ffi_get_closure_size; callbacks will not initialize." >&2
+    exit 1
+}
 
 echo "[LWJGL341] Preparing isolated JavaApp with exact Maven 3.4.1 jars"
 mkdir -p "$TMP/work"

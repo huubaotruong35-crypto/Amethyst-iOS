@@ -33,6 +33,21 @@ assert "ZLResolvedVersionIdentifier(NSString *raw, NSString *base)" in game_data
 assert 'versions/%@/%@.json' in game_data
 assert 'stringByAppendingPathComponent:@".zlauncher/renderer/mobileglues"' in game_data
 assert "versionIdentifier:versionIdentifier" in game_data
+mobile_glues_method = game_data[game_data.index("+ (NSString *)mobileGluesConfigurationDirectoryForProfile:(NSDictionary *)profile\n                                        versionIdentifier:"):game_data.index("\n@end")]
+assert "rawIdentifier" not in mobile_glues_method
+assert "safeIdentifier" not in mobile_glues_method
+assert "containsString:@\"-forge-\"" in game_data
+assert "containsString:@\"-neoforge-\"" in game_data
+assert '([0-9]+\\\\.[0-9]+(?:\\\\.[0-9]+)?)
+assert "ZLParseRendererVersionID" in renderer
+assert 'hasPrefix:@"fabric-loader-"] || [versionID hasPrefix:@"quilt-loader-"]' in renderer
+assert '[versionID hasPrefix:@"neoforge-"]' in renderer
+assert 'pattern = @"^([0-9]+)\\\\.([0-9]+)(?:\\\\.([0-9]+))?"' in renderer
+library_method = content[content.index("- (NSString *)gameDirectoryForSelectedProfile"):content.index("- (NSString *)targetFolderName")]
+assert "self.gameVersionFilter" not in library_method
+assert '"version-data", @".zlauncher"' in (root / "LauncherProfilesViewController.m").read_text(encoding="utf-8")
+print("All per-version game-data isolation contracts passed.")
+ in game_data
 assert "ZLParseRendererVersionID" in renderer
 assert 'hasPrefix:@"fabric-loader-"] || [versionID hasPrefix:@"quilt-loader-"]' in renderer
 assert '[versionID hasPrefix:@"neoforge-"]' in renderer

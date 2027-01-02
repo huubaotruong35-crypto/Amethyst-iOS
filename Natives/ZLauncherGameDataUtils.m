@@ -121,12 +121,17 @@ static NSString *ZLResolvedVersionIdentifier(NSString *raw, NSString *base) {
             [parent rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) break;
         current = parent;
     }
-    NSString *pattern = ([current hasPrefix:@"fabric-loader-"] || [current hasPrefix:@"quilt-loader-"])
-        ? @"([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$"
-        : @"^([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)";
-    NSRegularExpression *expression = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
-    NSTextCheckingResult *match = [expression firstMatchInString:current options:0 range:NSMakeRange(0, current.length)];
-    if (match) current = [current substringWithRange:[match rangeAtIndex:1]];
+    NSString *pattern = nil;
+    if ([current hasPrefix:@"fabric-loader-"] || [current hasPrefix:@"quilt-loader-"]) {
+        pattern = @"([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$";
+    } else if ([current containsString:@"-forge-"] || [current containsString:@"-neoforge-"]) {
+        pattern = @"^([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)-";
+    }
+    if (pattern != nil) {
+        NSRegularExpression *expression = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+        NSTextCheckingResult *match = [expression firstMatchInString:current options:0 range:NSMakeRange(0, current.length)];
+        if (match) current = [current substringWithRange:[match rangeAtIndex:1]];
+    }
     if (current.length == 0 || current.length > 128 ||
         [current rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound ||
         [current isEqualToString:@"."] || [current isEqualToString:@".."]) return nil;
@@ -282,19 +287,6 @@ static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *
                                               versionIdentifier:versionIdentifier
                                                           error:error];
     if (gameDirectory.length == 0) return nil;
-    NSMutableCharacterSet *allowed = [NSMutableCharacterSet alphanumericCharacterSet];
-    [allowed addCharactersInString:@"._-"];
-    NSArray<NSString *> *parts = [rawIdentifier componentsSeparatedByCharactersInSet:[allowed invertedSet]];
-    NSString *safeIdentifier = [[parts filteredArrayUsingPredicate:
-        [NSPredicate predicateWithBlock:^BOOL(NSString *part, NSDictionary *bindings) {
-            return part.length > 0;
-        }]] componentsJoinedByString:@"_"];
-    if (safeIdentifier.length == 0 || [safeIdentifier isEqualToString:@"."] ||
-        [safeIdentifier isEqualToString:@".."]) {
-        safeIdentifier = @"unknown-version";
-    }
-    if (safeIdentifier.length > 80) safeIdentifier = [safeIdentifier substringToIndex:80];
-
     NSString *configurationDirectory = [[gameDirectory stringByAppendingPathComponent:@".zlauncher/renderer/mobileglues"]
         stringByStandardizingPath];
     if (![self isPath:configurationDirectory insideDirectory:gameDirectory]) {

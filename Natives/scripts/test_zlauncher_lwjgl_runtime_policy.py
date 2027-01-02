@@ -27,6 +27,8 @@ for method in ("glfwPlatformSupported", "glfwGetMonitorName", "glfwSetPreeditCal
 assert '"lwjglVersion": "$LWJGL_VERSION"' in build341
 assert "Frameworks341/liblwjgl.dylib" in build341
 assert "libs341/lwjgl.jar" in build341
+assert "ffi_get_closure_size" in build341
+assert "nm -gU" in build341
 
 assert 'LWJGL_VERSION="3.4.3"' in build343
 assert "Frameworks343" in build343 and "libs343" in build343
