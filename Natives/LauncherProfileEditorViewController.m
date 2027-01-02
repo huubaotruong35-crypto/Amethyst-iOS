@@ -92,7 +92,7 @@
         NSString *versionsDirectory = [[profileGameDirectory stringByAppendingPathComponent:@"versions"] stringByStandardizingPath];
         if ([ZLauncherGameDataUtils isPath:versionsDirectory insideDirectory:profileGameDirectory]) {
             NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:versionsDirectory error:nil];
-            NSCharacterSet *validCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+            NSCharacterSet *validCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._- +()"];
             for (NSString *versionID in entries) {
                 if (versionID.length == 0 ||
                     [versionID rangeOfCharacterFromSet:validCharacters.invertedSet].location != NSNotFound ||

@@ -88,7 +88,7 @@ static BOOL ZLCopyLegacyVersionDataItem(NSString *name, NSString *sourceRoot,
     return YES;
 }
 
-static NSString *ZLResolvedVersionIdentifier(NSString *raw, NSString *base) {
+static NSString *ZLResolvedVersionIdentifier(NSString *raw) {
     NSString *resolved = [raw isKindOfClass:NSString.class] ? raw : @"";
     if ([resolved isEqualToString:@"latest-release"]) {
         NSString *latest = getPrefObject(@"internal.latest_version.release");
@@ -97,45 +97,13 @@ static NSString *ZLResolvedVersionIdentifier(NSString *raw, NSString *base) {
         NSString *latest = getPrefObject(@"internal.latest_version.snapshot");
         if (latest.length > 0) resolved = latest;
     }
-    NSMutableCharacterSet *allowed = [NSMutableCharacterSet alphanumericCharacterSet];
-    [allowed addCharactersInString:@"._-"];
+
+    NSCharacterSet *pathSeparators = [NSCharacterSet characterSetWithCharactersInString:@"/\\:"];
     if (resolved.length == 0 || resolved.length > 128 ||
-        [resolved rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound ||
+        [resolved rangeOfCharacterFromSet:pathSeparators].location != NSNotFound ||
+        [resolved rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
         [resolved isEqualToString:@"."] || [resolved isEqualToString:@".."]) return nil;
-    NSString *current = resolved;
-    NSMutableSet<NSString *> *visited = [NSMutableSet set];
-    for (NSUInteger depth = 0; depth < 8 && current.length > 0; depth++) {
-        if ([visited containsObject:current]) break;
-        [visited addObject:current];
-        NSString *jsonPath = [[base stringByAppendingPathComponent:
-            [NSString stringWithFormat:@"versions/%@/%@.json", current, current]] stringByStandardizingPath];
-        if (![ZLauncherGameDataUtils isPath:jsonPath insideDirectory:base]) break;
-        struct stat info;
-        if (lstat(jsonPath.fileSystemRepresentation, &info) != 0 ||
-            !S_ISREG(info.st_mode) || S_ISLNK(info.st_mode) || info.st_size <= 0 ||
-            info.st_size > 2 * 1024 * 1024) break;
-        NSData *data = [NSData dataWithContentsOfFile:jsonPath];
-        NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-        NSString *parent = [json[@"inheritsFrom"] isKindOfClass:NSString.class] ? json[@"inheritsFrom"] : nil;
-        if (parent.length == 0 || [parent isEqualToString:current] ||
-            [parent rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) break;
-        current = parent;
-    }
-    NSString *pattern = nil;
-    if ([current hasPrefix:@"fabric-loader-"] || [current hasPrefix:@"quilt-loader-"]) {
-        pattern = @"([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$";
-    } else if ([current containsString:@"-forge-"] || [current containsString:@"-neoforge-"]) {
-        pattern = @"^([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)-";
-    }
-    if (pattern != nil) {
-        NSRegularExpression *expression = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
-        NSTextCheckingResult *match = [expression firstMatchInString:current options:0 range:NSMakeRange(0, current.length)];
-        if (match) current = [current substringWithRange:[match rangeAtIndex:1]];
-    }
-    if (current.length == 0 || current.length > 128 ||
-        [current rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound ||
-        [current isEqualToString:@"."] || [current isEqualToString:@".."]) return nil;
-    return current;
+    return resolved;
 }
 
 static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *base,
@@ -159,7 +127,7 @@ static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *
     NSString *sourceVersion = [profile[@"versionIsolationSourceVersion"] isKindOfClass:NSString.class]
         ? profile[@"versionIsolationSourceVersion"]
         : ([profile[@"lastVersionId"] isKindOfClass:NSString.class] ? profile[@"lastVersionId"] : @"");
-    sourceVersion = ZLResolvedVersionIdentifier(sourceVersion, base) ?: sourceVersion;
+    sourceVersion = ZLResolvedVersionIdentifier(sourceVersion) ?: sourceVersion;
     if ([sourceVersion isEqualToString:versionID]) {
         // Migrate the old shared data only into the version it belonged to.
         // New versions start clean instead of inheriting incompatible mods/config.
@@ -240,7 +208,7 @@ static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *
     id isolation = profile[@"versionIsolation"];
     if ([isolation isKindOfClass:NSNumber.class] && ![isolation boolValue]) return base;
 
-    NSString *resolvedVersion = ZLResolvedVersionIdentifier(versionIdentifier, base);
+    NSString *resolvedVersion = ZLResolvedVersionIdentifier(versionIdentifier);
     if (resolvedVersion.length == 0) {
         ZLVersionDataError(error, 5, @"Select a valid Minecraft version before opening its isolated data folder.");
         return nil;
