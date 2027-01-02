@@ -33,6 +33,8 @@
 #include <limits.h>
 #include <sys/stat.h>
 
+NSNotificationName const ZLauncherGameDidExitWithErrorNotification = @"ZLauncherGameDidExitWithError";
+
 int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *buffer, size_t buffersize);
 #define MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT        6
 
@@ -691,6 +693,7 @@ static GameSurfaceView* pojavWindow;
         ? self.metadata[@"id"] : selectedProfile[@"lastVersionId"];
     NSString *username = BaseAuthenticator.current.authData[@"username"];
     NSDictionary *launchMetadata = [self.metadata copy] ?: @{};
+    NSDate *launchStartedAt = [NSDate date];
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         int minVersion = [launchMetadata[@"javaVersion"][@"majorVersion"] intValue];
@@ -705,6 +708,27 @@ static GameSurfaceView* pojavWindow;
             ZLCreateWorldBackupAfterGame(gameDirectory, selectedProfileName, versionIdentifier);
         } else if (gameDirectory.length == 0) {
             NSLog(@"[WorldBackup] Skipped: %@", gameDirectoryError.localizedDescription ?: @"invalid installation path");
+        } else if (exitCode != 0) {
+            NSString *latestLogPath = [gameDirectory stringByAppendingPathComponent:@"latestlog.txt"];
+            NSDictionary *logAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:latestLogPath error:nil];
+            NSDate *logModifiedAt = logAttributes[NSFileModificationDate];
+            BOOL freshReadableLog = [logAttributes[NSFileType] isEqualToString:NSFileTypeRegular] &&
+                [logAttributes[NSFileSize] unsignedLongLongValue] > 0 &&
+                [ZLauncherGameDataUtils isPath:latestLogPath insideDirectory:gameDirectory] &&
+                [logModifiedAt isKindOfClass:NSDate.class] &&
+                [logModifiedAt compare:launchStartedAt] != NSOrderedAscending;
+            if (freshReadableLog) {
+                NSDictionary *exitInfo = @{
+                    @"exitCode": @(exitCode),
+                    @"version": versionIdentifier ?: @"Minecraft"
+                };
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [NSNotificationCenter.defaultCenter
+                        postNotificationName:ZLauncherGameDidExitWithErrorNotification
+                        object:nil
+                        userInfo:exitInfo];
+                });
+            }
         }
     });
 }

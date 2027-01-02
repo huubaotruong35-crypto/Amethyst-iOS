@@ -31,7 +31,8 @@ checks = {
         and 'clientSide isEqualToString:@"optional"' in library
         and "!supportsClient" in library,
     "selects stable versions matching both the exact Minecraft version and loader":
-        'candidate[@"version_type"] isEqualToString:@"release"' in library
+        'NSString *versionType = [candidate[@"version_type"] isKindOfClass:NSString.class]' in library
+        and 'if (![versionType isEqualToString:@"release"]) continue;' in library
         and "compatibleWithGameVersions:@[gameVersion]" in library
         and "candidateLoaders containsObject:loader" in library
         and "candidateGameVersions containsObject:gameVersion" in library,

@@ -127,6 +127,8 @@ jobs:
           python3 Natives/scripts/test_zlauncher_profile_java_runtime_picker.py
           python3 Natives/scripts/test_zlauncher_curseforge_modpack.py
           python3 Natives/scripts/test_zlauncher_fps_pack.py
+          python3 Natives/scripts/test_zlauncher_home_jit_status.py
+          python3 Natives/scripts/test_zlauncher_smart_diagnostics.py
           python3 Natives/scripts/test_zlauncher_world_copy_progress.py
           python3 Natives/scripts/test_zlauncher_ci_contract.py
           python3 Natives/scripts/test_zlauncher_bundle_identity.py

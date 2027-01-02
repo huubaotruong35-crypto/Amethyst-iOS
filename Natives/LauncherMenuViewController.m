@@ -18,6 +18,8 @@
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
+extern NSNotificationName const ZLauncherGameDidExitWithErrorNotification;
+
 @implementation LauncherMenuCustomItem
 
 + (LauncherMenuCustomItem *)title:(NSString *)title imageName:(NSString *)imageName action:(id)action {
@@ -101,6 +103,12 @@
 @interface LauncherMenuViewController()
 @property(nonatomic) NSMutableArray<LauncherMenuCustomItem*> *options;
 @property(nonatomic) UILabel *statusLabel;
+@property(nonatomic, strong) UILabel *jitSubtitleLabel;
+@property(nonatomic, strong) UIButton *jitActionButton;
+@property(nonatomic, strong) UIImageView *jitIconView;
+@property(nonatomic, strong) UIView *jitStatusCard;
+@property(nonatomic, strong) UIView *jitStatusHeader;
+@property(nonatomic, copy) NSDictionary *pendingGameExitInfo;
 @property(nonatomic) int lastSelectedIndex;
 @end
 
@@ -168,6 +176,15 @@
     self.tableView.contentInset = UIEdgeInsetsMake(12.0, 0.0, 18.0, 0.0);
     self.tableView.scrollIndicatorInsets = UIEdgeInsetsMake(10.0, 0.0, 10.0, 0.0);
     self.tableView.tableFooterView = [UIView new];
+    [self setupJITStatusHeader];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+        selector:@selector(refreshJITStatus)
+        name:UIApplicationDidBecomeActiveNotification
+        object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+        selector:@selector(handleGameDidExitWithError:)
+        name:ZLauncherGameDidExitWithErrorNotification
+        object:nil];
     
     self.navigationController.toolbarHidden = NO;
     UIActivityIndicatorViewStyle indicatorStyle = UIActivityIndicatorViewStyleMedium;
@@ -198,6 +215,10 @@
     self.tableView.backgroundColor = ZLThemeBackgroundColor();
     [self.tableView reloadData];
     [self restoreHighlightedSelection];
+    [self refreshJITStatus];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self presentGameExitNoticeIfNeeded];
+    });
 }
 
 - (void)refreshZLauncherAppearance {
@@ -206,10 +227,176 @@
     self.toolbarItems[1].tintColor = ZLThemePrimaryColor();
     [self.tableView reloadData];
     [self updateAccountInfo];
+    [self refreshJITStatus];
+    [self refreshJITStatus];
 }
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self name:ZLauncherThemeDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:ZLauncherGameDidExitWithErrorNotification object:nil];
+}
+
+- (void)setupJITStatusHeader {
+    CGFloat width = CGRectGetWidth(self.tableView.bounds);
+    if (width < 1.0) width = CGRectGetWidth(self.view.bounds);
+    if (width < 1.0) width = 320.0;
+
+    self.jitStatusHeader = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 78.0)];
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = ZLThemeSurfaceColor();
+    card.layer.cornerRadius = 15.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.borderWidth = 1.0;
+    card.layer.borderColor = ZLThemeOutlineColor().CGColor;
+    [self.jitStatusHeader addSubview:card];
+    self.jitStatusCard = card;
+
+    self.jitIconView = [UIImageView new];
+    self.jitIconView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.jitIconView.contentMode = UIViewContentModeScaleAspectFit;
+    self.jitIconView.image = [UIImage systemImageNamed:@"bolt.fill"];
+    [card addSubview:self.jitIconView];
+
+    UIStackView *textStack = [UIStackView new];
+    textStack.translatesAutoresizingMaskIntoConstraints = NO;
+    textStack.axis = UILayoutConstraintAxisVertical;
+    textStack.alignment = UIStackViewAlignmentLeading;
+    textStack.spacing = 2.0;
+    [card addSubview:textStack];
+
+    self.statusLabel = [UILabel new];
+    self.statusLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightBold];
+    self.statusLabel.numberOfLines = 1;
+    [textStack addArrangedSubview:self.statusLabel];
+
+    self.jitSubtitleLabel = [UILabel new];
+    self.jitSubtitleLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightRegular];
+    self.jitSubtitleLabel.numberOfLines = 2;
+    self.jitSubtitleLabel.textColor = ZLThemeSecondaryTextColor();
+    [textStack addArrangedSubview:self.jitSubtitleLabel];
+
+    self.jitActionButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.jitActionButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.jitActionButton.titleLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightBold];
+    self.jitActionButton.layer.cornerRadius = 11.0;
+    self.jitActionButton.layer.cornerCurve = kCACornerCurveContinuous;
+    self.jitActionButton.contentEdgeInsets = UIEdgeInsetsMake(7.0, 10.0, 7.0, 10.0);
+    [self.jitActionButton addTarget:self action:@selector(requestJITFromStatusTile)
+                   forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:self.jitActionButton];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [card.leadingAnchor constraintEqualToAnchor:self.jitStatusHeader.leadingAnchor constant:10.0],
+        [card.trailingAnchor constraintEqualToAnchor:self.jitStatusHeader.trailingAnchor constant:-10.0],
+        [card.topAnchor constraintEqualToAnchor:self.jitStatusHeader.topAnchor constant:6.0],
+        [card.bottomAnchor constraintEqualToAnchor:self.jitStatusHeader.bottomAnchor constant:-6.0],
+        [self.jitIconView.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:12.0],
+        [self.jitIconView.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
+        [self.jitIconView.widthAnchor constraintEqualToConstant:23.0],
+        [self.jitIconView.heightAnchor constraintEqualToConstant:23.0],
+        [textStack.leadingAnchor constraintEqualToAnchor:self.jitIconView.trailingAnchor constant:9.0],
+        [textStack.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
+        [textStack.trailingAnchor constraintLessThanOrEqualToAnchor:self.jitActionButton.leadingAnchor constant:-8.0],
+        [self.jitActionButton.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-10.0],
+        [self.jitActionButton.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
+        [self.jitActionButton.heightAnchor constraintGreaterThanOrEqualToConstant:32.0]
+    ]];
+
+    self.tableView.tableHeaderView = self.jitStatusHeader;
+    [self refreshJITStatus];
+}
+
+- (void)refreshJITStatus {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshJITStatus]; });
+        return;
+    }
+    if (!self.jitActionButton) return;
+
+    BOOL ready = isJITEnabled(false);
+    self.statusLabel.text = ready ? @"JIT đã bật · Sẵn sàng chơi" : @"JIT chưa bật";
+    self.jitSubtitleLabel.text = ready
+        ? @"Java runtime có thể được khởi chạy trong phiên này."
+        : @"Minecraft Java cần JIT. Chạm nút để mở công cụ JIT đã hỗ trợ.";
+    self.jitIconView.tintColor = ready ? UIColor.systemGreenColor : UIColor.systemRedColor;
+    self.statusLabel.textColor = ready ? UIColor.systemGreenColor : UIColor.systemRedColor;
+    self.jitActionButton.enabled = !ready;
+    self.jitActionButton.alpha = ready ? 0.55 : 1.0;
+    [self.jitActionButton setTitle:ready ? @"Đã sẵn sàng" : @"Bật JIT"
+                           forState:UIControlStateNormal];
+    self.jitActionButton.backgroundColor = ZLThemePrimaryContainerColor();
+    [self.jitActionButton setTitleColor:ZLThemePrimaryColor() forState:UIControlStateNormal];
+    self.jitStatusCard.backgroundColor = ZLThemeSurfaceColor();
+    self.jitStatusCard.layer.borderColor = ZLThemeOutlineColor().CGColor;
+    self.jitActionButton.accessibilityLabel = ready
+        ? @"JIT đã bật cho phiên này"
+        : @"Mở công cụ JIT được hỗ trợ để bật JIT";
+}
+
+- (void)requestJITFromStatusTile {
+    if (isJITEnabled(false)) {
+        [self refreshJITStatus];
+        return;
+    }
+    // Reuse the existing SideStore / AltStore / StikDebug / TrollStore JIT routing.
+    [contentNavigationController requestJITFromHome];
+}
+
+- (void)handleGameDidExitWithError:(NSNotification *)notification {
+    self.pendingGameExitInfo = [notification.userInfo copy] ?: @{};
+    LauncherMenuCustomItem *diagnosticsItem = self.options.count > 4 ? self.options[4] : nil;
+    UIViewController *diagnosticsController = diagnosticsItem.vcArray.firstObject;
+    if (contentNavigationController.topViewController == diagnosticsController) return;
+
+    if (self.isViewLoaded && self.view.window != nil) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentGameExitNoticeIfNeeded];
+        });
+    }
+}
+
+- (void)presentGameExitNoticeIfNeeded {
+    if (self.pendingGameExitInfo == nil || self.view.window == nil ||
+        self.presentedViewController != nil) return;
+
+    LauncherMenuCustomItem *diagnosticsItem = self.options.count > 4 ? self.options[4] : nil;
+    UIViewController *diagnosticsController = diagnosticsItem.vcArray.firstObject;
+    if (contentNavigationController.topViewController == diagnosticsController) return;
+
+    NSInteger exitCode = [self.pendingGameExitInfo[@"exitCode"] integerValue];
+    NSString *version = [self.pendingGameExitInfo[@"version"] isKindOfClass:NSString.class]
+        ? self.pendingGameExitInfo[@"version"] : @"Minecraft";
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Minecraft vừa thoát bất thường"
+        message:[NSString stringWithFormat:@"%@ đã kết thúc với mã thoát %ld. Nhật ký mới đã được ghi nhận. Z Launcher có thể phân tích và gợi ý bước kiểm tra an toàn.", version, (long)exitCode]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Phân tích ngay"
+        style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            self.pendingGameExitInfo = nil;
+            [self selectMenuItemAtIndex:4];
+        }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Để sau"
+        style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *action) {
+            self.pendingGameExitInfo = nil;
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (self.jitStatusHeader) {
+        CGFloat width = CGRectGetWidth(self.tableView.bounds);
+        if (width > 0 && fabs(self.jitStatusHeader.frame.size.width - width) > 1.0) {
+            CGRect frame = self.jitStatusHeader.frame;
+            frame.size.width = width;
+            self.jitStatusHeader.frame = frame;
+            self.tableView.tableHeaderView = self.jitStatusHeader;
+        }
+    }
 }
 
 - (UIBarButtonItem *)drawAccountButton {
