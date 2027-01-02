@@ -30,6 +30,9 @@ assert 'varArgMap.put("game_directory", gameDir.getAbsolutePath())' in tools
 assert "versionIdentifier:versionID" in content and "versionIdentifier:versionID" in worlds
 assert "versionIdentifier:self.activeVersionID" in renderer
 assert "ZLParseRendererVersionID" in renderer
+assert 'hasPrefix:@"fabric-loader-"] || [versionID hasPrefix:@"quilt-loader-"]' in renderer
+assert '[versionID hasPrefix:@"neoforge-"]' in renderer
+assert 'pattern = @"^([0-9]+)\\\\.([0-9]+)(?:\\\\.([0-9]+))?"' in renderer
 library_method = content[content.index("- (NSString *)gameDirectoryForSelectedProfile"):content.index("- (NSString *)targetFolderName")]
 assert "self.gameVersionFilter" not in library_method
 assert '"version-data", @".zlauncher"' in (root / "LauncherProfilesViewController.m").read_text(encoding="utf-8")

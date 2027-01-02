@@ -141,11 +141,25 @@ static ZLRendererKind ZLRendererKindForName(NSString *renderer) {
 
 static BOOL ZLParseMinecraftVersion(NSString *version, NSInteger *majorOut, NSInteger *minorOut, NSInteger *patchOut) {
     if (![version isKindOfClass:NSString.class] || version.length == 0) return NO;
-    NSRegularExpression *expression = [NSRegularExpression
-        regularExpressionWithPattern:@"([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?$"
-        options:0 error:nil];
+
+    // Forge IDs start with the Minecraft version (1.20.1-forge-47.2.0).
+    // Fabric/Quilt IDs end with it (fabric-loader-0.20.1-26.2).
+    // NeoForge IDs may contain only their loader version, so use inheritsFrom
+    // metadata below instead of guessing from a number that looks similar.
+    NSString *pattern = nil;
+    if ([version hasPrefix:@"fabric-loader-"] || [version hasPrefix:@"quilt-loader-"]) {
+        pattern = @"([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?$";
+    } else if ([version hasPrefix:@"neoforge-"]) {
+        return NO;
+    } else {
+        pattern = @"^([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?";
+    }
+
+    NSRegularExpression *expression = [NSRegularExpression regularExpressionWithPattern:pattern
+                                                                                 options:0 error:nil];
     NSTextCheckingResult *match = [expression firstMatchInString:version
-        options:0 range:NSMakeRange(0, version.length)];
+                                                          options:0
+                                                            range:NSMakeRange(0, version.length)];
     if (!match || match.numberOfRanges < 3) return NO;
     NSInteger major = [[version substringWithRange:[match rangeAtIndex:1]] integerValue];
     NSInteger minor = [[version substringWithRange:[match rangeAtIndex:2]] integerValue];
@@ -370,6 +384,9 @@ static NSDictionary *ZLResolveWindowBackend(NSString *versionID, NSString *gameD
 
     NSInteger major = 0, minor = 0, patch = 0;
     BOOL knownVersion = ZLParseMinecraftVersion(versionID, &major, &minor, &patch);
+    if (!knownVersion && [versionJSON[@"inheritsFrom"] isKindOfClass:NSString.class]) {
+        knownVersion = ZLParseMinecraftVersion(versionJSON[@"inheritsFrom"], &major, &minor, &patch);
+    }
     BOOL requiresSDLByVersion = knownVersion &&
         (major > 26 || (major == 26 && minor >= 3));
     NSString *backend = nil;

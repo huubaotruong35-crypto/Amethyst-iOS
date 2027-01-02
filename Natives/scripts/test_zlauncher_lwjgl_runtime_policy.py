@@ -6,6 +6,10 @@ launcher = (root / "JavaLauncher.m").read_text(encoding="utf-8")
 build = (root / "scripts/build_lwjgl34_ios.sh").read_text(encoding="utf-8")
 workflow = Path(".github/workflows/development.yml").read_text(encoding="utf-8")
 assert "ZLValidateBundledLWJGL343Runtime(BOOL requireSDL3)" in launcher
+assert 'hasPrefix:@"fabric-loader-"] || [version hasPrefix:@"quilt-loader-"]' in launcher
+assert 'pattern = @"^([0-9]+)\\\\.([0-9]+)(?:\\\\.([0-9]+))?"' in launcher
+assert 'versionJSON[@"inheritsFrom"]' in launcher
+assert '[version hasPrefix:@"neoforge-"]' in launcher
 assert '[required isEqualToString:@"3.4.1"]' in launcher
 assert "ZLValidateBundledLWJGL343Runtime(NO)" in launcher
 assert "ZLValidateBundledLWJGL343Runtime(YES)" in launcher

@@ -154,10 +154,13 @@ static BOOL ZLIsJSONBooleanValue(id value) {
 }
 
 static BOOL ZLParseRendererVersionID(NSString *versionID, NSInteger *majorOut, NSInteger *minorOut) {
-    if (![versionID isKindOfClass:NSString.class] || versionID.length == 0) return NO;
+    if (![versionID isKindOfClass:NSString.class] || versionID.length == 0 ||
+        [versionID hasPrefix:@"neoforge-"]) return NO;
+    NSString *pattern = ([versionID hasPrefix:@"fabric-loader-"] || [versionID hasPrefix:@"quilt-loader-"])
+        ? @"([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?$"
+        : @"^([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?";
     NSRegularExpression *expression = [NSRegularExpression
-        regularExpressionWithPattern:@"([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?$"
-        options:0 error:nil];
+        regularExpressionWithPattern:pattern options:0 error:nil];
     NSTextCheckingResult *match = [expression firstMatchInString:versionID
         options:0 range:NSMakeRange(0, versionID.length)];
     if (!match || match.numberOfRanges < 3) return NO;
