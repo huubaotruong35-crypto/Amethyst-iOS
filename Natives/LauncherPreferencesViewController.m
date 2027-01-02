@@ -225,7 +225,7 @@
             },
             @{@"key": @"resolution",
               @"title": @"Render scale (manual)",
-              @"detail": @"Used only when Automatic render scale is off. Lower values reduce GPU work; higher values produce a sharper image.",
+              @"detail": @"Used only when Automatic render scale is off. Lower values reduce the pixels rendered each frame and may improve FPS; higher values produce a sharper image at greater GPU cost.",
               @"hasDetail": @YES,
               @"icon": @"viewfinder",
               @"type": self.typeSlider,

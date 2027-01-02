@@ -60,8 +60,9 @@ checks = {
         "Java runtime is incomplete or incompatible", "Import replacement",
         "Review removal", "commitEditingStyle:UITableViewCellEditingStyleDelete",
     )),
-    "render scale explains its FPS and GPU-quality tradeoff": all(token in preferences for token in (
-        '@"title": @"Render scale"',
+    "manual render scale explains its FPS and GPU-quality tradeoff": all(token in preferences for token in (
+        '@"title": @"Render scale (manual)"',
+        "Used only when Automatic render scale is off.",
         "Lower values reduce the pixels rendered each frame and may improve FPS",
         "higher values produce a sharper image at greater GPU cost",
     )),
