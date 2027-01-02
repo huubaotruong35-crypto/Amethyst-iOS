@@ -18,7 +18,7 @@ Z Launcher is an independent, iOS-first Minecraft: Java Edition launcher. It com
 | **Java & JIT** | Java 8, 17, 21 and 25 runtime management; JIT readiness/status guidance. JIT still depends on the device, signing method and a compatible helper. |
 | **Graphics** | GL4ES, MetalANGLE and MobileGlues configuration, per-version overrides and a compatibility-based Auto policy. |
 | **SDL3 / Vulkan** | Dedicated iOS SDL3 + LWJGL 3.4.3 + MoltenVK build path for newer Minecraft versions. Treat this path as experimental until its IPA passes CI and is tested on a real device. |
-| **Mod library** | Modrinth discovery for mods, modpacks, resource packs and shaders; a one-tap iOS-safe FPS pack for exact Fabric/Quilt releases (Lithium, FerriteCore, ImmediatelyFast); and CurseForge mods/modpacks with version/loader filters and staged installation. CurseForge requires the user's own API key, stored in iOS Keychain. |
+| **Mod library** | Modrinth discovery for mods, modpacks, resource packs and shaders; a one-tap iOS-safe FPS pack for exact Fabric/Quilt releases (Lithium, FerriteCore, ImmediatelyFast); and CurseForge mods/modpacks with version/loader filters and staged installation. The installed-content manager updates only the affected row after enable/disable/delete instead of rescanning both content folders. CurseForge requires the user's own API key, stored in iOS Keychain. |
 | **Modpack imports** | Modrinth `.mrpack`, CurseForge export ZIP (official API resolution for required files; user key required), and guarded raw ZIP imports for supported game folders. Failed imports clean up their isolated destination. |
 | **Mod loaders** | Fabric/Quilt installer and Forge/NeoForge installer handoff. CurseForge packs prepare Fabric/Quilt metadata in the instance and record exact Forge/NeoForge requirements; Play is blocked until the matching loader metadata exists in that isolated installation. |
 | **In-game HUD** | Top-center renderer-backed FPS number/chart, optional app resident-memory readout and opacity control. Unsupported presentation paths show `FPS --` rather than fabricated numbers. |
@@ -65,8 +65,8 @@ When an import or compatibility path is unsupported, the launcher should say so 
 2. Select a successful run for the branch or commit you want.
 3. Confirm that build, archive verification and artifact upload steps all succeeded.
 4. Download the matching artifact:
-   - **Sideload IPA:** SideStore, AltStore or another compatible signer.
-   - **TrollStore TIPA:** only for devices and iOS versions supported by TrollStore.
+   - **Sideload IPA (full):** one runtime-complete IPA for SideStore, AltStore or another compatible signer. It bundles Java 8, 17, 21 and 25; the smaller runtime-omitting Lite package is no longer published.
+   - **TrollStore TIPA (full):** one runtime-complete TIPA, only for devices and iOS versions supported by TrollStore.
    - **Debug/runtime bundle:** diagnostic symbols and bundled runtime files.
 5. Install using a trusted tool and follow its signing/JIT requirements.
 

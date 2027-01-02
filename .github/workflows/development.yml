@@ -172,14 +172,17 @@ jobs:
           python3 Natives/scripts/test_zlauncher_server_archive.py
           python3 Natives/scripts/test_zlauncher_server_manager.py
           python3 Natives/scripts/test_zlauncher_fps_overlay.py
+          python3 Natives/scripts/test_zlauncher_content_manager_incremental_updates.py
+          python3 Natives/scripts/test_zlauncher_release_artifact_policy.py
 
-      - name: Build iOS arm64 IPA, slimmed IPA and TrollStore variants
+      - name: Build full runtime-complete iOS arm64 IPA and TrollStore TIPA
         run: |
           set -euo pipefail
-          export SLIMMED=1
+          mkdir -p artifacts
+          rm -f artifacts/ZLauncher-slimmed-*.ipa artifacts/ZLauncher-slimmed-*.tipa
           IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
           JOBS="$(sysctl -n hw.ncpu)"
-          gmake -j"$JOBS" dsym package package-trollstore PLATFORM=2 SDKPATH="$IOS_SDK" BOOTJDK="$JAVA_HOME/bin" SLIMMED=1
+          gmake -j"$JOBS" dsym package package-trollstore PLATFORM=2 SDKPATH="$IOS_SDK" BOOTJDK="$JAVA_HOME/bin"
 
       - name: Check Java runtime cache readiness
         id: jre-cache-ready
@@ -198,16 +201,19 @@ jobs:
             Natives/depends/java-25-openjdk
           key: zlauncher-ios-arm64-jre-runtimes-v1
 
-      - name: Verify build outputs
+      - name: Verify full runtime-complete build outputs
         run: |
           set -euo pipefail
           find artifacts -maxdepth 2 -type f -print
-          test -n "$(find artifacts -maxdepth 1 -name '*.ipa' -print -quit)"
-          test -n "$(find artifacts -maxdepth 1 -name '*trollstore.tipa' -print -quit)"
-          test -n "$(find artifacts -maxdepth 1 -name 'ZLauncher-slimmed-*-ios.ipa' -print -quit)"
-          test -n "$(find artifacts -maxdepth 1 -name 'ZLauncher-slimmed-*-ios-trollstore.tipa' -print -quit)"
+          FULL_IPA="$(find artifacts -maxdepth 1 -name 'ZLauncher-*-ios.ipa' -print -quit)"
+          FULL_TIPA="$(find artifacts -maxdepth 1 -name 'ZLauncher-*-ios-trollstore.tipa' -print -quit)"
+          test -n "$FULL_IPA"
+          test -n "$FULL_TIPA"
+          test "$(find artifacts -maxdepth 1 -name 'ZLauncher-*-ios.ipa' -print | wc -l | tr -d ' ')" = "1"
+          test "$(find artifacts -maxdepth 1 -name 'ZLauncher-*-ios-trollstore.tipa' -print | wc -l | tr -d ' ')" = "1"
+          test -z "$(find artifacts -maxdepth 1 -name 'ZLauncher-slimmed-*' -print -quit)"
           test -d artifacts/AngelAuraAmethyst.dSYM
-          for archive in artifacts/*.ipa artifacts/*.tipa; do
+          for archive in "$FULL_IPA" "$FULL_TIPA"; do
             unzip -t "$archive"
             unzip -Z1 "$archive" | grep -qx 'Payload/ZLauncher.app/AngelAuraAmethyst'
             unzip -Z1 "$archive" | grep -qx 'Payload/ZLauncher.app/Info.plist'
@@ -215,9 +221,11 @@ jobs:
               echo "Legacy app bundle path found in $archive" >&2
               exit 1
             fi
+            for runtime in 8 17 21 25; do
+              unzip -Z1 "$archive" | grep -qx "Payload/ZLauncher.app/java_runtimes/java-$runtime-openjdk/release"
+            done
           done
-          FIRST_IPA="$(find artifacts -maxdepth 1 -name '*.ipa' -print -quit)"
-          unzip -p "$FIRST_IPA" Payload/ZLauncher.app/Info.plist > "$RUNNER_TEMP/ZLauncher-Info.plist"
+          unzip -p "$FULL_IPA" Payload/ZLauncher.app/Info.plist > "$RUNNER_TEMP/ZLauncher-Info.plist"
           plutil -lint "$RUNNER_TEMP/ZLauncher-Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$RUNNER_TEMP/ZLauncher-Info.plist")" = "Z Launcher"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$RUNNER_TEMP/ZLauncher-Info.plist")" = "AngelAuraAmethyst"
@@ -226,8 +234,8 @@ jobs:
       - name: Upload sideload IPA files (SideStore, AltStore, eSign)
         uses: actions/upload-artifact@v4
         with:
-          name: z-launcher-ios-sideload-${{ github.sha }}
-          path: artifacts/*.ipa
+          name: z-launcher-ios-sideload-full-${{ github.sha }}
+          path: artifacts/ZLauncher-*-ios.ipa
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -235,8 +243,8 @@ jobs:
       - name: Upload TrollStore-only TIPA files
         uses: actions/upload-artifact@v4
         with:
-          name: z-launcher-ios-trollstore-${{ github.sha }}
-          path: artifacts/*.tipa
+          name: z-launcher-ios-trollstore-full-${{ github.sha }}
+          path: artifacts/ZLauncher-*-ios-trollstore.tipa
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

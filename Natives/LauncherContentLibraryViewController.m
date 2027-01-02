@@ -274,6 +274,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (void)clearPendingSingleDownloadState;
 - (void)restorePendingSingleDownloadIfNeeded;
 - (void)startSingleContentDownload:(NSDictionary *)file project:(NSDictionary *)project targetPath:(NSString *)targetPath gameDirectory:(NSString *)gameDirectory identifier:(NSString *)identifier resuming:(BOOL)resuming;
+- (void)updateInstalledContentEntryFromPath:(NSString *)sourcePath toPath:(NSString *)destinationPath disabled:(BOOL)disabled;
+- (void)removeInstalledContentEntryAtPath:(NSString *)path;
 @end
 
 @implementation LauncherContentLibraryViewController
@@ -1110,6 +1112,62 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self updateEmptyState];
 }
 
+// Small installed-content actions update the affected row rather than rescanning
+// both enabled and disabled content folders.
+- (NSUInteger)indexOfInstalledContentEntryAtPath:(NSString *)path {
+    NSString *standardPath = path.stringByStandardizingPath;
+    return [self.installedEntries indexOfObjectPassingTest:^BOOL(NSDictionary *candidate, NSUInteger index, BOOL *stop) {
+        NSString *candidatePath = [candidate[@"path"] isKindOfClass:NSString.class]
+            ? [candidate[@"path"] stringByStandardizingPath] : @"";
+        return [candidatePath isEqualToString:standardPath];
+    }];
+}
+
+- (void)updateInstalledContentEntryFromPath:(NSString *)sourcePath
+                                      toPath:(NSString *)destinationPath
+                                    disabled:(BOOL)disabled {
+    if (!self.showingInstalledContent) return;
+    NSUInteger index = [self indexOfInstalledContentEntryAtPath:sourcePath];
+    if (index == NSNotFound) {
+        [self reloadInstalledContent];
+        return;
+    }
+
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:destinationPath error:nil];
+    if (attributes == nil) {
+        [self reloadInstalledContent];
+        return;
+    }
+
+    NSMutableDictionary *updated = [self.installedEntries[index] mutableCopy];
+    updated[@"name"] = destinationPath.lastPathComponent;
+    updated[@"path"] = destinationPath;
+    updated[@"isDirectory"] = @([attributes[NSFileType] isEqualToString:NSFileTypeDirectory]);
+    updated[@"size"] = attributes[NSFileSize] ?: @0;
+    updated[@"disabled"] = @(disabled);
+    self.installedEntries[index] = updated;
+
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:(NSInteger)index inSection:0];
+    [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+    [self updateEmptyState];
+}
+
+- (void)removeInstalledContentEntryAtPath:(NSString *)path {
+    if (!self.showingInstalledContent) return;
+    NSUInteger index = [self indexOfInstalledContentEntryAtPath:path];
+    if (index == NSNotFound) {
+        [self reloadInstalledContent];
+        return;
+    }
+
+    [self.installedEntries removeObjectAtIndex:index];
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:(NSInteger)index inSection:0];
+    [self.tableView beginUpdates];
+    [self.tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationFade];
+    [self.tableView endUpdates];
+    [self updateEmptyState];
+}
+
 - (void)showInstalledContentActionsForEntry:(NSDictionary *)entry {
     NSString *name = entry[@"name"];
     NSString *path = entry[@"path"];
@@ -1158,7 +1216,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             [self showError:moveError.localizedDescription ?: @"Could not change this content item's state."];
             return;
         }
-        [self reloadInstalledContent];
+        [self updateInstalledContentEntryFromPath:path toPath:targetPath disabled:!disabled];
     }]];
 
     [sheet addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
@@ -1172,7 +1230,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             if (![NSFileManager.defaultManager removeItemAtPath:path error:&deleteError]) {
                 [self showError:deleteError.localizedDescription ?: @"Could not delete this item."];
             } else {
-                [self reloadInstalledContent];
+                [self removeInstalledContentEntryAtPath:path];
             }
         }]];
         [self presentViewController:confirm animated:YES completion:nil];
