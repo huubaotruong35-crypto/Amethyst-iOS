@@ -5,6 +5,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 server = (ROOT / "LauncherServerManagerViewController.m").read_text(encoding="utf-8")
+pinger = (ROOT / "ZLauncherServerStatusPinger.m").read_text(encoding="utf-8")
 readme = (ROOT.parent / "README.md").read_text(encoding="utf-8")
 
 checks = {
@@ -69,6 +70,11 @@ checks = {
         "[self refreshAll];",
     )),
     "README documents server search and online/offline filters": "online/offline filters" in readme,
+    "TCP status ping sockets suppress SIGPIPE before connecting or sending": (
+        "SO_NOSIGPIPE" in pinger and
+        "setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE" in pinger and
+        pinger.index("SO_NOSIGPIPE") < pinger.index("connect(fd, entry->ai_addr")
+    ),
 }
 failed = [name for name, passed in checks.items() if not passed]
 for name, passed in checks.items():
