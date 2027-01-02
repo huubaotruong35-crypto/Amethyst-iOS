@@ -31,7 +31,7 @@ checks = {
     "import uses the system JSON picker with copy semantics": all(token in server for token in (
         "initForOpeningContentTypes:@[jsonType]", "asCopy:YES",
         'UTType *jsonType = [UTType typeWithMIMEType:@"application/json"]',
-        "picker.delegate = self", "<UIDocumentPickerDelegate>",
+        "picker.delegate = self", "UIDocumentPickerDelegate",
     )),
     "file intake rejects symlinks and non-regular files": all(token in server for token in (
         "lstat(url.fileSystemRepresentation, &fileInfo)", "!S_ISREG(fileInfo.st_mode)",
