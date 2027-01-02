@@ -41,13 +41,11 @@ checks = {
         "deviceReadinessLabel", "physicalMemory", "NSFileSystemFreeSize",
         "NSByteCountFormatter",
     )),
-    "home only reports complete Java runtimes as installed": all(token in home for token in (
-        "- (BOOL)isUsableJavaRuntimeAtPath:(NSString *)runtimePath",
-        '"release"',
-        '"lib/server/libjvm.dylib"',
-        '"lib/libawt_xawt.dylib"',
-        "[self isUsableJavaRuntimeAtPath:runtimePath]",
-    )),
+    "home shares the exact Java runtime validator used by Play": all(token in home for token in (
+        "- (BOOL)isUsableJavaRuntimeName:(NSString *)runtimeName major:(NSInteger)major",
+        "ZLJavaRuntimeIsUsableForMajor(runtimeName, major)",
+        "[self isUsableJavaRuntimeName:runtimeName major:major]",
+    )) and "isUsableJavaRuntimeAtPath" not in home,
     "home distinguishes incomplete Java runtimes and offers repair guidance": all(token in home for token in (
         "incompleteJavaMajors",
         '"Needs repair: %@. Open Runtime Manager to replace them."',

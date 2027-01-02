@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 preferences = (ROOT / "LauncherPreferences.m").read_text(encoding="utf-8")
 launcher = (ROOT / "JavaLauncher.m").read_text(encoding="utf-8")
 workflow = (ROOT.parent / ".github" / "workflows" / "development.yml").read_text(encoding="utf-8")
+home = (ROOT / "LauncherNewsViewController.m").read_text(encoding="utf-8")
 
 resolver = preferences.split("static NSInteger ZLJavaMajorFromKey", 1)[1].split("#pragma mark Renderer", 1)[0]
 selection = preferences.split("NSString* getSelectedJavaHome", 1)[1].split("#pragma mark Renderer", 1)[0]
@@ -54,6 +55,10 @@ checks = {
     ),
     "JavaLauncher continues to consume the centralized resolver": (
         "getSelectedJavaHome(defaultJRETag, minVersion)" in launcher
+    ),
+    "Home uses the same path-confined runtime validator as Play": (
+        "ZLJavaRuntimeIsUsableForMajor(runtimeName, major)" in preferences
+        and "ZLJavaRuntimeIsUsableForMajor(runtimeName, major)" in home
     ),
     "CI executes the Java runtime resolver regression contracts": (
         "test_zlauncher_java_runtime_resolver.py" in workflow

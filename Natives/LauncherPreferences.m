@@ -232,6 +232,17 @@ static NSString *ZLRuntimeHomePath(void) {
     return [NSString stringWithUTF8String:rawHome];
 }
 
+BOOL ZLJavaRuntimeIsUsableForMajor(NSString *runtimeName, NSInteger major) {
+    if (![runtimeName isKindOfClass:NSString.class] || runtimeName.length == 0 || major <= 0) return NO;
+
+    NSDictionary *runtimePreferences = @{[@(major) stringValue]: runtimeName};
+    BOOL isExternalRuntime = NO;
+    NSString *candidatePath = ZLJavaRuntimePathForMajor(runtimePreferences, major,
+                                                         ZLRuntimeHomePath(), &isExternalRuntime);
+    return candidatePath.length > 0 &&
+        ZLJavaRuntimeIsUsableAtPath(candidatePath, major, isExternalRuntime);
+}
+
 NSString* getSelectedJavaHome(NSString* defaultJRETag, int minVersion) {
     if (minVersion <= 0) return nil;
     id rawPreferences = getPrefObject(@"java.java_homes");
