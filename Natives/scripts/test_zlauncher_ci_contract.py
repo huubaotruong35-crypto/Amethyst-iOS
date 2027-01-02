@@ -36,8 +36,8 @@ checks = {
     ),
     "existing Java runtimes skip unpacking and new archives are removed safely": (
         'if [ ! -f "java-$(1)-openjdk/release" ]; then' in jre_unpack
-        and 'tar xvf "$1" -C java-$(1)-openjdk || exit $?;' in jre_unpack
-        and 'rm -f "$1";' in jre_unpack
+        and 'tar xvf "$$1" -C java-$(1)-openjdk || exit $$?;' in jre_unpack
+        and 'rm -f "$$1";' in jre_unpack
         and 'if [ -f "$(ls jre*.tar.xz)"' not in makefile
     ),
     "workflow can read the prior successful debug artifact": (
