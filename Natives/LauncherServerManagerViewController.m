@@ -12,10 +12,14 @@ static NSString * const ZLServerArchiveFormat = @"org.zlauncher.server-list";
 static const NSUInteger ZLServerArchiveMaximumBytes = 2 * 1024 * 1024;
 static const NSUInteger ZLServerArchiveMaximumEntries = 500;
 
-@interface LauncherServerManagerViewController () <UIDocumentPickerDelegate>
+@interface LauncherServerManagerViewController () <UIDocumentPickerDelegate, UISearchResultsUpdating>
 @property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *servers;
+@property(nonatomic, copy) NSArray<NSDictionary *> *displayedServers;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, id> *statuses;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *pingRequestTokens;
+@property(nonatomic, strong) UISearchController *serverSearchController;
 @property(nonatomic) NSUInteger pingGeneration;
+@property(nonatomic) NSUInteger pingRequestSequence;
 @end
 
 @implementation LauncherServerManagerViewController
@@ -29,7 +33,9 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.servers = [NSMutableArray array];
+    self.displayedServers = @[];
     self.statuses = [NSMutableDictionary dictionary];
+    self.pingRequestTokens = [NSMutableDictionary dictionary];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 78.0;
 
@@ -38,7 +44,7 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
         for (id entry in saved) {
             if (![entry isKindOfClass:NSDictionary.class]) continue;
             NSDictionary *server = entry;
-            if (![server[@"id"] isKindOfClass:NSString.class] ||
+            if (![server[@"id"] isKindOfClass:NSString.class] || [server[@"id"] length] == 0 ||
                 ![server[@"name"] isKindOfClass:NSString.class] ||
                 ![server[@"address"] isKindOfClass:NSString.class]) continue;
             [self.servers addObject:server.mutableCopy];
@@ -68,13 +74,22 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
     self.navigationItem.rightBarButtonItems = @[refresh, add, more];
     self.navigationItem.leftBarButtonItem = self.splitViewController.displayModeButtonItem;
     self.navigationItem.leftItemsSupplementBackButton = YES;
-    [self updateEmptyState];
+    self.serverSearchController = [[UISearchController alloc] initWithSearchResultsController:nil];
+    self.serverSearchController.searchResultsUpdater = self;
+    self.serverSearchController.obscuresBackgroundDuringPresentation = NO;
+    self.serverSearchController.searchBar.placeholder = @"Search servers by name or address";
+    self.serverSearchController.searchBar.scopeButtonTitles = @[@"All", @"Online", @"Offline"];
+    self.serverSearchController.searchBar.showsScopeBar = YES;
+    self.navigationItem.searchController = self.serverSearchController;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.definesPresentationContext = YES;
+    [self updateDisplayedServers];
     [self refreshAll];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self.tableView reloadData];
+    [self updateDisplayedServers];
 }
 
 - (void)saveServers {
@@ -82,12 +97,14 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
 }
 
 - (void)updateEmptyState {
-    if (self.servers.count > 0) {
+    if (self.displayedServers.count > 0) {
         self.tableView.backgroundView = nil;
         return;
     }
     UILabel *label = [[UILabel alloc] initWithFrame:self.tableView.bounds];
-    label.text = @"No saved servers yet. Tap + to add a Java Edition server.";
+    label.text = self.servers.count == 0
+        ? @"No saved servers yet. Tap + to add a Java Edition server."
+        : @"No servers match this search or status filter.";
     label.textColor = UIColor.secondaryLabelColor;
     label.textAlignment = NSTextAlignmentCenter;
     label.numberOfLines = 0;
@@ -95,8 +112,42 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
     self.tableView.backgroundView = label;
 }
 
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    [self updateDisplayedServers];
+}
+
+- (void)updateDisplayedServers {
+    NSString *query = [self.serverSearchController.searchBar.text
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    NSInteger scope = self.serverSearchController.searchBar.selectedScopeButtonIndex;
+    NSMutableArray<NSDictionary *> *filtered = [NSMutableArray array];
+
+    for (NSDictionary *server in self.servers) {
+        NSString *name = [server[@"name"] isKindOfClass:NSString.class] ? server[@"name"] : @"";
+        NSString *address = [server[@"address"] isKindOfClass:NSString.class] ? server[@"address"] : @"";
+        NSString *searchableText = [NSString stringWithFormat:@"%@ %@", name, address];
+        if (query.length > 0 &&
+            [searchableText rangeOfString:query
+                                  options:(NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch)].location == NSNotFound) {
+            continue;
+        }
+
+        id status = self.statuses[server[@"id"]];
+        BOOL isOnline = [status isKindOfClass:NSDictionary.class];
+        BOOL isOffline = [status isKindOfClass:NSString.class] &&
+            ![(NSString *)status isEqualToString:@"Checking…"];
+        if (scope == 1 && !isOnline) continue;
+        if (scope == 2 && !isOffline) continue;
+        [filtered addObject:server];
+    }
+
+    self.displayedServers = filtered.copy;
+    [self.tableView reloadData];
+    [self updateEmptyState];
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.servers.count;
+    return self.displayedServers.count;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -104,7 +155,7 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
 
-    NSDictionary *server = self.servers[indexPath.row];
+    NSDictionary *server = self.displayedServers[indexPath.row];
     cell.textLabel.text = server[@"name"];
     cell.textLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
     NSString *serverID = server[@"id"];
@@ -135,14 +186,15 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSDictionary *server = self.servers[indexPath.row];
+    if (indexPath.row >= self.displayedServers.count) return;
+    NSDictionary *server = self.displayedServers[indexPath.row];
     UIPasteboard.generalPasteboard.string = server[@"address"];
     [self showMessage:@"Server address copied" message:server[@"address"]];
 }
 
 - (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point API_AVAILABLE(ios(13.0)) {
-    if (indexPath.row >= self.servers.count) return nil;
-    NSDictionary *server = self.servers[indexPath.row];
+    if (indexPath.row >= self.displayedServers.count) return nil;
+    NSDictionary *server = self.displayedServers[indexPath.row];
     NSString *serverID = server[@"id"];
     return [UIContextMenuConfiguration configurationWithIdentifier:serverID previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggestedActions) {
         UIAction *ping = [UIAction actionWithTitle:@"Refresh status" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *action) {
@@ -204,8 +256,7 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
     }
 
     [self saveServers];
-    [self updateEmptyState];
-    [self.tableView reloadData];
+    [self updateDisplayedServers];
     [self refreshAll];
     [self showMessage:@"Server import complete"
               message:[NSString stringWithFormat:@"Added %lu new server(s) from the selected installation's servers.dat. The original file was not changed.", (unsigned long)added]];
@@ -365,7 +416,13 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
         NSString *rawAddress = [server[@"address"] isKindOfClass:NSString.class] ? server[@"address"] : @"";
         NSError *addressError = nil;
         NSString *address = [ZLauncherServerStatusPinger normalizedAddress:rawAddress error:&addressError];
-        if (name.length == 0 || name.length > 64 || address.length == 0) continue;
+        if (name.length == 0 || name.length > 64 ||
+            [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+            address.length == 0) {
+            [self showMessage:@"Backup failed"
+                      message:@"One or more saved servers have an invalid name or address. Edit or remove the invalid entry before exporting."];
+            return;
+        }
         NSString *key = address.lowercaseString;
         if ([seenAddresses containsObject:key]) continue;
         [seenAddresses addObject:key];
@@ -421,8 +478,13 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
 }
 
 - (void)importServerArchive {
+    UTType *jsonType = [UTType typeWithMIMEType:@"application/json"];
+    if (jsonType == nil) {
+        [self showMessage:@"Import unavailable" message:@"This iOS version could not resolve the JSON document type."];
+        return;
+    }
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-        initForOpeningContentTypes:@[UTType.json]
+        initForOpeningContentTypes:@[jsonType]
                             asCopy:YES];
     picker.allowsMultipleSelection = NO;
     picker.delegate = self;
@@ -527,8 +589,8 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
 
         [self.servers addObjectsFromArray:stagedServers];
         [self saveServers];
-        [self updateEmptyState];
-        [self.tableView reloadData];
+        [self updateDisplayedServers];
+        [self refreshAll];
         [self showMessage:@"Server backup imported"
                   message:[NSString stringWithFormat:@"Added %lu server(s). Skipped %lu duplicate address(es). Existing servers were kept.",
                            (unsigned long)stagedServers.count, (unsigned long)duplicateCount]];
@@ -563,14 +625,20 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
         NSString *rawAddress = [alert.textFields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         NSError *error = nil;
         NSString *address = [ZLauncherServerStatusPinger normalizedAddress:rawAddress error:&error];
-        if (name.length == 0 || name.length > 64 || address.length == 0) {
-            [self showMessage:@"Invalid server" message:error.localizedDescription ?: @"Enter a server name from 1-64 characters and a valid address."];
+        if (name.length == 0 || name.length > 64 ||
+            [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+            address.length == 0) {
+            [self showMessage:@"Invalid server" message:error.localizedDescription ?: @"Enter a server name from 1-64 characters without control characters and a valid address."];
             return;
         }
 
         for (NSDictionary *server in self.servers) {
-            if (![server[@"id"] isEqualToString:existing[@"id"]] &&
-                [server[@"address"] caseInsensitiveCompare:address] == NSOrderedSame) {
+            if ([server[@"id"] isEqualToString:existing[@"id"]]) continue;
+            NSString *savedRawAddress = [server[@"address"] isKindOfClass:NSString.class] ? server[@"address"] : @"";
+            NSError *savedAddressError = nil;
+            NSString *savedAddress = [ZLauncherServerStatusPinger normalizedAddress:savedRawAddress error:&savedAddressError];
+            if (savedAddress.length > 0 &&
+                [savedAddress caseInsensitiveCompare:address] == NSOrderedSame) {
                 [self showMessage:@"Server already saved" message:@"This address is already in your server list."];
                 return;
             }
@@ -590,7 +658,7 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
         }
         [self saveServers];
         [self.statuses removeObjectForKey:updated[@"id"]];
-        [self.tableView reloadData];
+        [self updateDisplayedServers];
         [self pingServer:updated];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -606,9 +674,9 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
         }];
         [self.servers removeObjectsAtIndexes:indexes];
         [self.statuses removeObjectForKey:server[@"id"]];
+        [self.pingRequestTokens removeObjectForKey:server[@"id"]];
         [self saveServers];
-        [self updateEmptyState];
-        [self.tableView reloadData];
+        [self updateDisplayedServers];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
     alert.popoverPresentationController.sourceView = self.view;
@@ -619,37 +687,51 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
 - (void)refreshAll {
     self.pingGeneration += 1;
     NSUInteger generation = self.pingGeneration;
+    [self.pingRequestTokens removeAllObjects];
     [self.statuses removeAllObjects];
     for (NSDictionary *server in self.servers) self.statuses[server[@"id"]] = @"Checking…";
-    [self.tableView reloadData];
+    [self updateDisplayedServers];
 
     dispatch_semaphore_t limit = dispatch_semaphore_create(3);
     for (NSDictionary *server in self.servers.copy) {
+        NSString *serverID = server[@"id"];
+        self.pingRequestSequence += 1;
+        NSNumber *requestToken = @(self.pingRequestSequence);
+        self.pingRequestTokens[serverID] = requestToken;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             dispatch_semaphore_wait(limit, DISPATCH_TIME_FOREVER);
             NSError *error = nil;
             NSDictionary *result = [ZLauncherServerStatusPinger pingAddress:server[@"address"] error:&error];
             dispatch_semaphore_signal(limit);
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (generation != self.pingGeneration) return;
-                self.statuses[server[@"id"]] = result ?: (error.localizedDescription ?: @"Offline or timed out");
-                [self.tableView reloadData];
+                if (generation != self.pingGeneration ||
+                    ![self.pingRequestTokens[serverID] isEqualToNumber:requestToken]) return;
+                [self.pingRequestTokens removeObjectForKey:serverID];
+                self.statuses[serverID] = result ?: (error.localizedDescription ?: @"Offline or timed out");
+                [self updateDisplayedServers];
             });
         });
     }
 }
 
 - (void)pingServer:(NSDictionary *)server {
+    NSString *serverID = [server[@"id"] isKindOfClass:NSString.class] ? server[@"id"] : @"";
+    if (serverID.length == 0) return;
     NSUInteger generation = self.pingGeneration;
-    self.statuses[server[@"id"]] = @"Checking…";
-    [self.tableView reloadData];
+    self.pingRequestSequence += 1;
+    NSNumber *requestToken = @(self.pingRequestSequence);
+    self.pingRequestTokens[serverID] = requestToken;
+    self.statuses[serverID] = @"Checking…";
+    [self updateDisplayedServers];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *error = nil;
         NSDictionary *result = [ZLauncherServerStatusPinger pingAddress:server[@"address"] error:&error];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation != self.pingGeneration) return;
-            self.statuses[server[@"id"]] = result ?: (error.localizedDescription ?: @"Offline or timed out");
-            [self.tableView reloadData];
+            if (generation != self.pingGeneration ||
+                ![self.pingRequestTokens[serverID] isEqualToNumber:requestToken]) return;
+            [self.pingRequestTokens removeObjectForKey:serverID];
+            self.statuses[serverID] = result ?: (error.localizedDescription ?: @"Offline or timed out");
+            [self updateDisplayedServers];
         });
     });
 }

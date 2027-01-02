@@ -29,7 +29,7 @@ checks = {
         "popover.sourceRect = CGRectMake(",
     )),
     "import uses the system JSON picker with copy semantics": all(token in server for token in (
-        "initForOpeningContentTypes:@[UTType.json]", "asCopy:YES",
+        'initForOpeningContentTypes:@[[UTType typeWithMIMEType:@"application/json"]]', "asCopy:YES",
         "picker.delegate = self", "<UIDocumentPickerDelegate>",
     )),
     "file intake rejects symlinks and non-regular files": all(token in server for token in (
@@ -66,6 +66,15 @@ checks = {
     )) and server.index("@finally") < server.index("stopAccessingSecurityScopedResource"),
     "the import summary reports additions and skipped duplicates": (
         "Added %lu server(s). Skipped %lu duplicate address(es)." in server
+    ),
+    "export rejects names that the importer would refuse": all(token in server for token in (
+        "NSCharacterSet.controlCharacterSet",
+        "One or more saved servers have an invalid name or address",
+        "address.length == 0)",
+    )),
+    "JSON picker uses a MIME-resolved type supported by the project SDK": (
+        '[UTType typeWithMIMEType:@"application/json"]' in server
+        and "UTType.json" not in server
     ),
     "README documents portable server backups": "portable JSON backups" in readme,
 }
