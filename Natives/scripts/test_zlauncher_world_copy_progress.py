@@ -12,11 +12,19 @@ checks = {
         "- (BOOL)validateImportedWorldAtURL:(NSURL *)source error:(NSError **)error totalBytes:(unsigned long long *)totalBytesOut progress:(NSProgress *)progress" in world
         and "if (totalBytesOut) *totalBytesOut = totalBytes;" in world
         and "World validation was cancelled." in world,
-    "import, backup and restore use one shared streaming copier":
+    "import, duplicate, backup and restore use one shared streaming copier":
         "- (BOOL)copyWorldAtPath:(NSString *)sourcePath" in world
         and "copyWorldAtPath:coordinatedURL.path" in world
+        and "copyWorldAtPath:sourcePath toPath:stagingPath" in world
         and "copyWorldAtPath:sourcePath toPath:stagingWorld" in world
-        and "copyWorldAtPath:sourcePath toPath:stagingPath" in world,
+        and "copyWorldAtPath:sourcePath toPath:duplicateStagingPath" in world,
+    "duplicate exposes byte progress and can be cancelled before its staged copy commits":
+        "Cancel duplicate" in world
+        and "Duplicated %@ of %@ (%lu%%)" in world
+        and "World duplication was cancelled" in world
+        and "Duplicate cancelled" in world
+        and "cancelDuplicateAction.enabled = NO" in world
+        and "removeItemAtPath:duplicateStagingPath error:nil" in world,
     "copy streams bounded chunks rather than using a single blocking recursive copy":
         "readDataOfLength:chunkSize" in world
         and "const NSUInteger chunkSize = 1024 * 1024" in world
@@ -48,7 +56,7 @@ checks = {
         "removeItemAtPath:stagingPath error:nil" in world
         and "removeItemAtPath:staging error:nil" in world
         and "if (copyProgress.cancelled)" in world
-        and world.count("cancelAction.enabled = NO") == 3,
+        and world.count("cancelAction.enabled = NO") + world.count("cancelDuplicateAction.enabled = NO") == 4,
     "CI executes the world-copy regression contracts":
         "test_zlauncher_world_copy_progress.py" in workflow,
 }

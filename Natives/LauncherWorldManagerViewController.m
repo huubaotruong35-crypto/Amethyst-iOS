@@ -209,66 +209,107 @@
         destination = [savesDirectory stringByAppendingPathComponent:folderName];
     }
 
-    NSString *stagingName = [NSString stringWithFormat:@".zlauncher-world-copy-%@", NSUUID.UUID.UUIDString];
-    NSString *stagingPath = [savesDirectory stringByAppendingPathComponent:stagingName];
+    NSString *duplicateStagingPath = [savesDirectory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".zlauncher-world-copy-%@", NSUUID.UUID.UUIDString]];
     if (suffix >= 1000 || ![self isSafeWorldFolderName:folderName] ||
         ![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory] ||
-        ![ZLauncherGameDataUtils isPath:stagingPath insideDirectory:savesDirectory]) {
+        ![ZLauncherGameDataUtils isPath:duplicateStagingPath insideDirectory:savesDirectory]) {
         [self showMessage:@"Cannot duplicate world" message:@"A safe destination folder could not be created."];
         return;
     }
 
+    NSProgress *copyProgress = [NSProgress progressWithTotalUnitCount:1];
     UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Duplicating world"
-                                                                       message:@"Checking the save folder and copying it into this installation…"
-                                                                preferredStyle:UIAlertControllerStyleAlert];
+        message:@"Checking the save folder and preparing a cancellable copy…"
+        preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *cancelDuplicateAction = [UIAlertAction actionWithTitle:@"Cancel duplicate"
+        style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) { [copyProgress cancel]; }];
+    [progress addAction:cancelDuplicateAction];
     [self presentViewController:progress animated:YES completion:nil];
-    NSURL *sourceURL = [NSURL fileURLWithPath:sourcePath isDirectory:YES];
-    NSURL *stagingURL = [NSURL fileURLWithPath:stagingPath isDirectory:YES];
-    __weak typeof(self) weakSelf = self;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *operationError = nil;
-        BOOL success = weakSelf != nil && [weakSelf validateImportedWorldAtURL:sourceURL error:&operationError];
-        if (success && ([NSFileManager.defaultManager fileExistsAtPath:destination] ||
-                        [NSFileManager.defaultManager fileExistsAtPath:stagingPath])) {
+        NSFileManager *manager = NSFileManager.defaultManager;
+        unsigned long long totalBytes = 0;
+        BOOL success = [self validateImportedWorldAtURL:[NSURL fileURLWithPath:sourcePath isDirectory:YES]
+                                                   error:&operationError
+                                              totalBytes:&totalBytes
+                                                progress:copyProgress];
+        if (success) {
+            copyProgress.totalUnitCount = (int64_t)MAX(totalBytes, 1ULL);
+            copyProgress.completedUnitCount = 0;
+        }
+        if (success && copyProgress.cancelled) {
+            operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"World duplication was cancelled before copying began."}];
+            success = NO;
+        }
+        if (success && ([manager fileExistsAtPath:destination] || [manager fileExistsAtPath:duplicateStagingPath])) {
             operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:1
                 userInfo:@{NSLocalizedDescriptionKey:@"The destination already exists. Nothing was replaced."}];
             success = NO;
         }
-        if (success && ![ZLauncherGameDataUtils isPath:stagingPath insideDirectory:savesDirectory]) {
-            operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:2
-                userInfo:@{NSLocalizedDescriptionKey:@"The temporary folder failed path validation."}];
+
+        if (success) {
+            success = [self copyWorldAtPath:sourcePath toPath:duplicateStagingPath progress:copyProgress
+                updateHandler:^(unsigned long long copiedBytes, unsigned long long total) {
+                    NSString *copied = [NSByteCountFormatter stringFromByteCount:(long long)copiedBytes countStyle:NSByteCountFormatterCountStyleFile];
+                    NSString *expected = [NSByteCountFormatter stringFromByteCount:(long long)total countStyle:NSByteCountFormatterCountStyleFile];
+                    NSUInteger percent = total > 0 ? (NSUInteger)MIN(100ULL, copiedBytes * 100ULL / total) : 100;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (progress.presentingViewController && !progress.isBeingDismissed) {
+                            progress.message = [NSString stringWithFormat:@"Duplicated %@ of %@ (%lu%%). The original world stays untouched.", copied, expected, (unsigned long)percent];
+                        }
+                    });
+                } error:&operationError];
+        }
+
+        if (success && copyProgress.cancelled) {
+            operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"World duplication was cancelled. The partial copy will be removed."}];
             success = NO;
         }
-        if (success && ![NSFileManager.defaultManager copyItemAtURL:sourceURL toURL:stagingURL error:&operationError]) {
-            success = NO;
-        }
-        if (success && [ZLauncherNBTReader readWorldMetadataAtPath:[stagingPath stringByAppendingPathComponent:@"level.dat"] error:&operationError] == nil) {
+        if (success && [ZLauncherNBTReader readWorldMetadataAtPath:[duplicateStagingPath stringByAppendingPathComponent:@"level.dat"] error:&operationError] == nil) {
             success = NO;
             if (!operationError) operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:3
                 userInfo:@{NSLocalizedDescriptionKey:@"The copied world failed its metadata check."}];
         }
-        if (success && [NSFileManager.defaultManager fileExistsAtPath:destination]) {
+        if (success && [manager fileExistsAtPath:destination]) {
             operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:4
                 userInfo:@{NSLocalizedDescriptionKey:@"A world folder with that name appeared during the copy. The existing folder was preserved."}];
             success = NO;
         }
-        if (success && ![NSFileManager.defaultManager moveItemAtPath:stagingPath toPath:destination error:&operationError]) {
-            success = NO;
+
+        if (success) {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                cancelDuplicateAction.enabled = NO;
+                progress.message = @"Finalizing the verified world duplicate…";
+            });
+            if (copyProgress.cancelled) {
+                operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:5
+                    userInfo:@{NSLocalizedDescriptionKey:@"World duplication was cancelled before the duplicate could be activated."}];
+                success = NO;
+            }
         }
-        if (!success) [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
+        if (success && ![manager moveItemAtPath:duplicateStagingPath toPath:destination error:&operationError]) success = NO;
+        if (!success) [manager removeItemAtPath:duplicateStagingPath error:nil];
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            LauncherWorldManagerViewController *strongSelf = weakSelf;
-            if (!strongSelf) return;
-            [progress dismissViewControllerAnimated:YES completion:^{
-                if (success) {
-                    [strongSelf showMessage:@"World duplicated" message:[NSString stringWithFormat:@"Created %@ in the selected installation.", folderName]];
+            void (^showResult)(void) = ^{
+                if (copyProgress.cancelled) {
+                    [self showMessage:@"Duplicate cancelled" message:@"The partial copy was removed. The original world was not changed."];
+                } else if (success) {
+                    [self showMessage:@"World duplicated" message:[NSString stringWithFormat:@"Created %@ in the selected installation.", folderName]];
                 } else {
-                    [strongSelf showMessage:@"Duplicate failed" message:operationError.localizedDescription ?: @"Unable to duplicate this world."];
+                    [self showMessage:@"Duplicate failed" message:operationError.localizedDescription ?: @"Unable to duplicate this world."];
                 }
-                [strongSelf reloadWorlds];
-            }];
+                [self reloadWorlds];
+            };
+            if (progress.presentingViewController && !progress.isBeingDismissed) {
+                [progress dismissViewControllerAnimated:YES completion:showResult];
+            } else {
+                showResult();
+            }
         });
     });
 }
