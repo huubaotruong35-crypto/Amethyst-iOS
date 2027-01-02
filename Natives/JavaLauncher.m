@@ -79,15 +79,23 @@ void init_loadCustomEnv() {
     }
 }
 
-void init_loadCustomJvmFlags(int* argc, const char** argv) {
-    NSString *jvmargs = [PLProfiles resolveKeyForCurrentProfile:@"javaArgs"];
-    if (jvmargs == nil) return;
-    // Make the separator happy
-    jvmargs = [jvmargs stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+static BOOL init_loadCustomJvmFlags(int *argc,
+                                    const char **argv,
+                                    size_t argLimit,
+                                    NSMutableArray<NSString *> *retainedArguments) {
+    if (argc == NULL || argv == NULL || retainedArguments == nil || argLimit == 0 || *argc < -1) {
+        return NO;
+    }
+
+    id rawJvmArgs = [PLProfiles resolveKeyForCurrentProfile:@"javaArgs"];
+    if (![rawJvmArgs isKindOfClass:NSString.class]) return YES;
+
+    NSString *jvmargs = [(NSString *)rawJvmArgs stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (jvmargs.length == 0) return YES;
     jvmargs = [@" " stringByAppendingString:jvmargs];
 
     NSLog(@"[JavaLauncher] Reading custom JVM flags");
-    NSArray *argsToPurge = @[@"Xms", @"Xmx", @"d32", @"d64"];
+    NSArray<NSString *> *argsToPurge = @[@"Xms", @"Xmx", @"d32", @"d64"];
     for (NSString *arg in [jvmargs componentsSeparatedByString:@" -"]) {
         NSString *jvmarg = [arg stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         if (jvmarg.length == 0) continue;
@@ -101,11 +109,21 @@ void init_loadCustomJvmFlags(int* argc, const char** argv) {
         }
         if (ignore) continue;
 
-        ++*argc;
-        argv[*argc] = [@"-" stringByAppendingString:jvmarg].UTF8String;
+        // Keep 32 slots available for the launcher's classpath and main-class tail.
+        if ((size_t)(*argc + 1) >= argLimit) {
+            NSLog(@"[JavaLauncher] Rejected custom JVM flags: argument vector limit (%zu) reached", argLimit);
+            return NO;
+        }
 
-        NSLog(@"[JavaLauncher] Added custom JVM flag: %s", argv[*argc]);
+        NSString *argument = [@"-" stringByAppendingString:jvmarg];
+        [retainedArguments addObject:argument];
+        const char *argumentUTF8 = retainedArguments.lastObject.UTF8String;
+        if (argumentUTF8 == NULL) return NO;
+        argv[++*argc] = argumentUTF8;
+
+        NSLog(@"[JavaLauncher] Added custom JVM flag: %s", argumentUTF8);
     }
+    return YES;
 }
 
 
@@ -816,6 +834,9 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     
     int margc = -1;
     const char *margv[1000];
+    const size_t margvCapacity = sizeof(margv) / sizeof(margv[0]);
+    const size_t margvTailReserve = 32;
+    const size_t margvCustomLimit = margvCapacity - margvTailReserve;
 
     margv[++margc] = [NSString stringWithFormat:@"%@/bin/java", javaHome].UTF8String;
     margv[++margc] = "-XstartOnFirstThread";
@@ -970,13 +991,40 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         margv[++margc] = "-XX:-UseCompressedClassPointers";
     }
 
-    if ([launchTarget isKindOfClass:NSDictionary.class]) {
-        for (NSString *arg in launchTarget[@"arguments"][@"jvm_processed"]) {
-            margv[++margc] = arg.UTF8String;
+    id launchArguments = [launchTarget isKindOfClass:NSDictionary.class] ? launchTarget[@"arguments"] : nil;
+    id rawManifestJvmArgs = [launchArguments isKindOfClass:NSDictionary.class]
+        ? launchArguments[@"jvm_processed"] : nil;
+    if ([rawManifestJvmArgs isKindOfClass:NSArray.class]) {
+        NSArray *manifestJvmArgs = (NSArray *)rawManifestJvmArgs;
+        NSUInteger manifestArgCount = 0;
+        for (id argument in manifestJvmArgs) {
+            if ([argument isKindOfClass:NSString.class]) ++manifestArgCount;
         }
+
+        const size_t currentArgCount = (size_t)(margc + 1);
+        if (currentArgCount > margvCustomLimit ||
+            (size_t)manifestArgCount > margvCustomLimit - currentArgCount) {
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Error", nil),
+                       @"This installation contains too many JVM arguments to launch safely. Review its version arguments and remove unnecessary options.");
+            return 1;
+        }
+
+        for (id argument in manifestJvmArgs) {
+            if (![argument isKindOfClass:NSString.class]) continue;
+            margv[++margc] = [(NSString *)argument UTF8String];
+        }
+    } else if (rawManifestJvmArgs != nil) {
+        NSLog(@"[JavaLauncher] Ignoring malformed jvm_processed argument list.");
     }
 
-    init_loadCustomJvmFlags(&margc, (const char **)margv);
+    NSMutableArray<NSString *> *retainedCustomJvmArguments = [NSMutableArray array];
+    if (!init_loadCustomJvmFlags(&margc, margv, margvCustomLimit, retainedCustomJvmArguments)) {
+        UIKit_returnToSplitView();
+        showDialog(localize(@"Error", nil),
+                   @"This profile has too many custom JVM arguments to launch safely. Remove unnecessary options in Java Settings and try again.");
+        return 1;
+    }
     NSLog(@"[Init] Found JLI lib");
 
     NSString *classpath = [NSString stringWithFormat:@"%@/*", librariesPath];

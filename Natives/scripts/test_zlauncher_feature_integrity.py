@@ -5,6 +5,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 resource_utils = (ROOT / "MinecraftResourceUtils.m").read_text(encoding="utf-8")
+java_launcher = (ROOT / "JavaLauncher.m").read_text(encoding="utf-8")
 resource_header = (ROOT / "MinecraftResourceUtils.h").read_text(encoding="utf-8")
 download_header = (ROOT / "MinecraftResourceDownloadTask.h").read_text(encoding="utf-8")
 download_task = (ROOT / "MinecraftResourceDownloadTask.m").read_text(encoding="utf-8")
@@ -103,6 +104,26 @@ checks = {
         "new byte[string.remaining()]" in clipboard_glfw
         and "nativeClipboard(CallbackBridge.CLIPBOARD_COPY, arr)" in clipboard_glfw
     ),
+    "JVM argv reserves space for launcher-owned arguments": all(token in java_launcher for token in (
+        "margvCapacity = sizeof(margv) / sizeof(margv[0])",
+        "margvTailReserve = 32",
+        "margvCustomLimit = margvCapacity - margvTailReserve",
+    )),
+    "manifest JVM arguments are counted and bounded before writing": all(token in java_launcher for token in (
+        "manifestArgCount > margvCustomLimit - currentArgCount",
+        "This installation contains too many JVM arguments",
+    )),
+    "custom JVM flags check capacity before appending": (
+        "static BOOL init_loadCustomJvmFlags" in java_launcher
+        and "if ((size_t)(*argc + 1) >= argLimit)" in java_launcher
+        and java_launcher.index("if ((size_t)(*argc + 1) >= argLimit)")
+            < java_launcher.index("argv[++*argc]")
+    ),
+    "custom JVM UTF-8 pointers remain alive until JLI launch": all(token in java_launcher for token in (
+        "NSMutableArray<NSString *> *retainedCustomJvmArguments",
+        "retainedArguments.lastObject.UTF8String",
+        "if (!init_loadCustomJvmFlags(&margc, margv, margvCustomLimit, retainedCustomJvmArguments))",
+    )),
 }
 failed = [name for name, passed in checks.items() if not passed]
 for name, passed in checks.items():
