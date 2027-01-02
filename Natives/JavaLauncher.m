@@ -780,8 +780,35 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         }
     } else {
         defaultJRETag = @"execute_jar";
-        gameDir = @(getenv("GAME_DIR"));
         launchJar = YES;
+
+        // Installer JARs must target the currently selected installation, not the
+        // launcher's shared legacy GAME_DIR. This is essential for isolated modpack
+        // profiles that need their exact Forge/NeoForge version installed in-place.
+        NSDictionary *selectedProfile = PLProfiles.current.selectedProfile;
+        NSError *profileDirectoryError = nil;
+        NSString *profileGameDirectory = selectedProfile
+            ? [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile error:&profileDirectoryError]
+            : nil;
+        if (profileGameDirectory.length > 0) {
+            gameDir = profileGameDirectory;
+        } else if (selectedProfile != nil) {
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Error", nil),
+                       profileDirectoryError.localizedDescription ?: @"The selected installation folder is invalid. The installer was not started.");
+            return 1;
+        } else {
+            const char *legacyGameDirectory = getenv("GAME_DIR");
+            gameDir = legacyGameDirectory ? [NSString stringWithUTF8String:legacyGameDirectory] : nil;
+        }
+
+        if (gameDir.length == 0 || ![gameDir isAbsolutePath]) {
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Error", nil), @"No valid installation folder is selected for this installer.");
+            return 1;
+        }
+        setenv("GAME_DIR", gameDir.UTF8String, 1);
+        NSLog(@"[JavaLauncher] Installer target installation: %@", gameDir);
     }
     NSLog(@"[JavaLauncher] Looking for Java %d or later", minVersion);
     NSString *javaHome = getSelectedJavaHome(defaultJRETag, minVersion);

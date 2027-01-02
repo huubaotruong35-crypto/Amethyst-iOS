@@ -136,6 +136,7 @@ jobs:
           python3 Natives/scripts/test_zlauncher_download_progress_ui.py
           python3 Natives/scripts/test_zlauncher_renderer_reliability.py
           python3 Natives/scripts/test_zlauncher_local_modpack_import.py
+          python3 Natives/scripts/test_zlauncher_curseforge_modpack.py
           python3 Natives/scripts/test_zlauncher_feature_integrity.py
           python3 Natives/scripts/test_zlauncher_usability_upgrade.py
           python3 Natives/scripts/test_zlauncher_fps_overlay.py

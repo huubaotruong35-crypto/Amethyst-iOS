@@ -378,6 +378,87 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
     UIApplication.sharedApplication.idleTimerDisabled = !enabled;
 }
 
+
+- (BOOL)validateRequiredModpackLoaderForProfile:(NSDictionary *)profile errorMessage:(NSString **)errorMessage {
+    NSString *requiredVersionID = [profile[@"zlauncher.requiredLoaderVersionID"] isKindOfClass:NSString.class]
+        ? profile[@"zlauncher.requiredLoaderVersionID"] : @"";
+    if (requiredVersionID.length == 0) return YES;
+
+    NSString *loaderType = [profile[@"zlauncher.requiredLoaderType"] isKindOfClass:NSString.class]
+        ? profile[@"zlauncher.requiredLoaderType"] : @"mod loader";
+    NSString *loaderVersion = [profile[@"zlauncher.requiredLoaderVersion"] isKindOfClass:NSString.class]
+        ? profile[@"zlauncher.requiredLoaderVersion"] : @"";
+    NSString *selectedVersionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"";
+
+    NSCharacterSet *validCharacters = [NSCharacterSet characterSetWithCharactersInString:
+        @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-"];
+    BOOL safeVersionID = requiredVersionID.length > 0 &&
+        [requiredVersionID rangeOfCharacterFromSet:validCharacters.invertedSet].location == NSNotFound &&
+        ![requiredVersionID isEqualToString:@"."] && ![requiredVersionID isEqualToString:@".."];
+    if (!safeVersionID || ![selectedVersionID isEqualToString:requiredVersionID]) {
+        if (errorMessage) {
+            *errorMessage = [NSString stringWithFormat:
+                @"This CurseForge modpack requires %@ %@ (%@). Its profile must keep the exact loader version %@ selected. Z Launcher will not silently start the pack with vanilla Minecraft.",
+                loaderType, loaderVersion, requiredVersionID, requiredVersionID];
+        }
+        return NO;
+    }
+
+    NSError *directoryError = nil;
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&directoryError];
+    if (gameDirectory.length == 0) {
+        if (errorMessage) *errorMessage = directoryError.localizedDescription ?: @"The modpack installation directory is invalid.";
+        return NO;
+    }
+
+    NSString *versionsDirectory = [[gameDirectory stringByAppendingPathComponent:@"versions"] stringByStandardizingPath];
+    NSString *versionDirectory = [[versionsDirectory stringByAppendingPathComponent:requiredVersionID] stringByStandardizingPath];
+    NSString *versionJSONPath = [versionDirectory stringByAppendingPathComponent:
+        [requiredVersionID stringByAppendingString:@".json"]];
+    if (![ZLauncherGameDataUtils isPath:versionsDirectory insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:versionDirectory insideDirectory:gameDirectory] ||
+        ![ZLauncherGameDataUtils isPath:versionJSONPath insideDirectory:gameDirectory]) {
+        if (errorMessage) *errorMessage = @"The required mod-loader metadata path is outside this modpack installation.";
+        return NO;
+    }
+
+    NSDictionary *versionsAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:versionsDirectory error:nil];
+    NSDictionary *directoryAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:versionDirectory error:nil];
+    NSDictionary *fileAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:versionJSONPath error:nil];
+    NSString *resolvedGameDirectory = gameDirectory.stringByResolvingSymlinksInPath.stringByStandardizingPath;
+    NSString *resolvedVersionDirectory = versionDirectory.stringByResolvingSymlinksInPath.stringByStandardizingPath;
+    if (![ZLauncherGameDataUtils isPath:resolvedVersionDirectory insideDirectory:resolvedGameDirectory] ||
+        [versionsAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink] ||
+        [directoryAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink] ||
+        ![directoryAttributes[NSFileType] isEqualToString:NSFileTypeDirectory] ||
+        [fileAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink] ||
+        ![fileAttributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
+        if (errorMessage) {
+            *errorMessage = [NSString stringWithFormat:
+                @"This pack needs %@ %@. Install that exact loader into the selected modpack installation first, then press Play again. Its version metadata is not installed yet.",
+                loaderType, loaderVersion];
+        }
+        return NO;
+    }
+
+    NSData *jsonData = [NSData dataWithContentsOfFile:versionJSONPath];
+    NSError *jsonError = nil;
+    id parsedJSON = jsonData ? [NSJSONSerialization JSONObjectWithData:jsonData options:kNilOptions error:&jsonError] : nil;
+    NSString *metadataID = [parsedJSON isKindOfClass:NSDictionary.class] && [parsedJSON[@"id"] isKindOfClass:NSString.class]
+        ? parsedJSON[@"id"] : @"";
+    if (![parsedJSON isKindOfClass:NSDictionary.class] || ![metadataID isEqualToString:requiredVersionID]) {
+        if (errorMessage) {
+            *errorMessage = [NSString stringWithFormat:
+                @"The %@ %@ metadata in this profile is missing or invalid. Open the built-in %@ installer, install this exact version into the selected profile, and try again.",
+                loaderType, loaderVersion, loaderType];
+        }
+        return NO;
+    }
+    return YES;
+}
+
+
 - (void)launchMinecraft:(UIButton *)sender {
     if (!self.versionTextField.hasText) {
         [self.versionTextField becomeFirstResponder];
@@ -392,9 +473,21 @@ static BOOL IsTransientOfflineNetworkError(NSError *error) {
         return;
     }
 
+    NSDictionary *selectedProfile = PLProfiles.current.profiles[self.versionTextField.text];
+    if (![selectedProfile isKindOfClass:NSDictionary.class]) {
+        showDialog(localize(@"Error", nil), @"The selected installation profile could not be found.");
+        return;
+    }
+    NSString *loaderError = nil;
+    if (![self validateRequiredModpackLoaderForProfile:selectedProfile errorMessage:&loaderError]) {
+        showDialog(@"Modpack loader required", loaderError ?: @"Install the required mod loader before launching this modpack.");
+        return;
+    }
+
     [self setInteractionEnabled:NO forDownloading:YES];
 
-    NSString *versionId = PLProfiles.current.profiles[self.versionTextField.text][@"lastVersionId"];
+    NSString *versionId = [selectedProfile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? selectedProfile[@"lastVersionId"] : nil;
     NSDictionary *object = [remoteVersionList filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"(id == %@)", versionId]].firstObject;
     if (!object) {
         object = @{

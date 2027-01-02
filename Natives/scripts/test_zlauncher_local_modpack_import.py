@@ -22,9 +22,13 @@ checks = {
     "remote modpack imports also use the canonical instances root": "instancesBaseDirectory" in task and '"custom_gamedir"' not in task,
     "modpack parser validates the destination against the instances root": "instancesBaseDirectory" in modrinth and "isPath:destPath insideDirectory:instancesBase" in modrinth,
     "loader metadata is written inside the new instance": '"versions/%@"' in modrinth and 'getenv("GAME_DIR"), depInfo' not in modrinth,
-    "profile gameDir is derived relative to the instances root": "relativeGameDir" in modrinth and '"gameDir": relativeGameDir' in modrinth,
-    "CurseForge ZIP files are detected and rejected with an honest explanation": '"manifest.json"' in modrinth and "CurseForge" in modrinth,
+    "profile gameDir is derived relative to the instances root": "relativeGameDir" in modrinth and 'newProfile[@"gameDir"] = relativeGameDir' in modrinth,
+    "selected-profile reads and profile writes stay on the main thread": "dispatch_sync(dispatch_get_main_queue(), captureSelectedProfile)" in modrinth and "dispatch_sync(dispatch_get_main_queue(), createProfile)" in modrinth,
+    "new profiles preserve Java, renderer and control preferences": all(token in modrinth for token in ("javaVersion", "renderer", "defaultTouchCtrl", "defaultGamepadCtrl", "javaArgs")),
+    "CurseForge ZIP files are delegated to their official manifest parser": '"manifest.json"' in modrinth and '[curseForge downloader:downloader submitDownloadTasksFromPackage:packagePath toPath:destPath]' in modrinth,
+    "failed and cancelled modpack installs remove their isolated destination, profile and temporary archive": "registerModpackFailureCleanupForDestination" in task and "removeItemAtPath:standardDestination" in task and "removeObjectForKey:profileName" in task and "removeItemAtPath:archivePath" in task,
     "modpack progress tracks download bytes and releases its setup sentinel": "completeModpackPreparation" in modrinth and "completeModpackPreparation" in task and "progress.totalUnitCount = indexFiles.count" not in modrinth,
+    "CurseForge import uses the shared parser and provider key flow": "CurseForgeAPI *curseForge" in modrinth and "CurseForgeAPI.h" in task,
     "CI executes the local modpack import contracts": "test_zlauncher_local_modpack_import.py" in workflow,
 }
 failed = [name for name, passed in checks.items() if not passed]

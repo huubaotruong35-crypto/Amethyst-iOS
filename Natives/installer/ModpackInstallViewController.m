@@ -1,6 +1,8 @@
 #import "ModpackInstallViewController.h"
 #import "UIKit+AFNetworking.h"
 #import "modpack/ModrinthAPI.h"
+#import "modpack/CurseForgeAPI.h"
+#import "modpack/ModpackAPI.h"
 #import "ZLauncherTheme.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <math.h>
@@ -281,7 +283,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     [content addArrangedSubview:versionsHeading];
 
     if (versions.count == 0) {
-        UILabel *empty = ZLModpackLabel(@"No installable versions were returned by Modrinth for this project.", 14.0, UIFontWeightRegular, ZLThemeSecondaryTextColor(), 0);
+        UILabel *empty = ZLModpackLabel(@"No installable versions were returned by this provider for this project.", 14.0, UIFontWeightRegular, ZLThemeSecondaryTextColor(), 0);
         [content addArrangedSubview:[self cardWithContent:empty]];
     } else {
         [versions enumerateObjectsUsingBlock:^(NSDictionary *version, NSUInteger index, BOOL *stop) {
@@ -334,7 +336,9 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 @property(nonatomic, strong) UISearchController *searchController;
 @property(nonatomic, strong) NSMutableArray<NSMutableDictionary *> *list;
 @property(nonatomic, strong) NSMutableDictionary *filters;
-@property(nonatomic, strong) ModrinthAPI *modrinth;
+@property(nonatomic, strong) ModpackAPI *activeAPI;
+@property(nonatomic, strong) UISegmentedControl *providerSelector;
+@property(nonatomic) BOOL showingCurseForge;
 @property(nonatomic, strong) UIView *catalogHeader;
 @property(nonatomic, strong) UIButton *versionFilterButton;
 @property(nonatomic, strong) UIButton *loaderFilterButton;
@@ -383,8 +387,13 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
                                                                     style:UIBarButtonItemStylePlain
                                                                    target:self
                                                                    action:@selector(importLocalModpackArchive)];
-    importItem.accessibilityLabel = @"Import ZIP or Modrinth modpack";
-    self.navigationItem.rightBarButtonItems = @[importItem, refreshItem];
+    UIBarButtonItem *apiKeyItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"key.horizontal"]
+                                                                  style:UIBarButtonItemStylePlain
+                                                                 target:self
+                                                                 action:@selector(manageCurseForgeAPIKey)];
+    apiKeyItem.accessibilityLabel = @"Manage CurseForge API key";
+    self.navigationItem.rightBarButtonItems = @[apiKeyItem, importItem, refreshItem];
+    importItem.accessibilityLabel = @"Import ZIP, Modrinth or CurseForge modpack";
 
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
     self.searchController.searchResultsUpdater = self;
@@ -395,7 +404,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     self.navigationItem.searchController = self.searchController;
     self.definesPresentationContext = YES;
 
-    self.modrinth = [ModrinthAPI new];
+    self.activeAPI = [ModrinthAPI new];
     self.list = [NSMutableArray new];
     self.filters = [@{
         @"isModpack": @YES,
@@ -441,11 +450,18 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 }
 
 - (void)buildCatalogHeader {
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, self.tableView.bounds.size.width, 126.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, self.tableView.bounds.size.width, 180.0)];
     header.backgroundColor = ZLThemeBackgroundColor();
     self.catalogHeader = header;
 
-    UILabel *eyebrow = ZLModpackLabel(@"MODRINTH  /  MINECRAFT", 10.5, UIFontWeightBold, ZLThemeAccentColor(), 1);
+    self.providerSelector = [[UISegmentedControl alloc] initWithItems:@[@"Modrinth", @"CurseForge"]];
+    self.providerSelector.translatesAutoresizingMaskIntoConstraints = NO;
+    self.providerSelector.selectedSegmentIndex = self.showingCurseForge ? 1 : 0;
+    self.providerSelector.tintColor = ZLThemePrimaryColor();
+    [self.providerSelector addTarget:self action:@selector(changeProvider:) forControlEvents:UIControlEventValueChanged];
+    [header addSubview:self.providerSelector];
+
+    UILabel *eyebrow = ZLModpackLabel(self.showingCurseForge ? @"CURSEFORGE  /  MINECRAFT" : @"MODRINTH  /  MINECRAFT", 10.5, UIFontWeightBold, ZLThemeAccentColor(), 1);
     UILabel *title = ZLModpackLabel(@"Find your next world", 22.0, UIFontWeightBold, ZLThemeTextColor(), 1);
     UILabel *subtitle = ZLModpackLabel(@"Explore modpacks built by the Minecraft community.", 12.5, UIFontWeightRegular, ZLThemeSecondaryTextColor(), 2);
 
@@ -467,15 +483,79 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     [header addSubview:filters];
 
     [NSLayoutConstraint activateConstraints:@[
+        [self.providerSelector.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:15.0],
+        [self.providerSelector.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-15.0],
+        [self.providerSelector.topAnchor constraintEqualToAnchor:header.topAnchor constant:8.0],
+        [self.providerSelector.heightAnchor constraintEqualToConstant:32.0],
         [heading.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:15.0],
         [heading.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-15.0],
-        [heading.topAnchor constraintEqualToAnchor:header.topAnchor constant:10.0],
+        [heading.topAnchor constraintEqualToAnchor:self.providerSelector.bottomAnchor constant:8.0],
         [filters.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:15.0],
         [filters.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-15.0],
-        [filters.topAnchor constraintEqualToAnchor:heading.bottomAnchor constant:11.0],
+        [filters.topAnchor constraintEqualToAnchor:heading.bottomAnchor constant:10.0],
         [filters.heightAnchor constraintEqualToConstant:39.0]
     ]];
     self.tableView.tableHeaderView = header;
+}
+
+
+- (void)changeProvider:(UISegmentedControl *)sender {
+    BOOL wantsCurseForge = sender.selectedSegmentIndex == 1;
+    if (wantsCurseForge && ![CurseForgeAPI hasAPIKey]) {
+        sender.selectedSegmentIndex = 0;
+        [self manageCurseForgeAPIKey];
+        return;
+    }
+    self.showingCurseForge = wantsCurseForge;
+    self.searchController.searchBar.placeholder = wantsCurseForge
+        ? @"Search CurseForge modpacks" : @"Search Modrinth modpacks";
+    [self buildCatalogHeader];
+    [self loadSearchResultsWithPrevList:NO];
+}
+
+- (void)manageCurseForgeAPIKey {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"CurseForge API key"
+        message:@"Add your own approved CurseForge API key. Z Launcher stores it in iOS Keychain and does not display or log the saved value."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Paste API key";
+        field.secureTextEntry = YES;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.spellCheckingType = UITextSpellCheckingTypeNo;
+        field.textContentType = UITextContentTypeNone;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Save key" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *value = alert.textFields.firstObject.text ?: @"";
+        NSError *saveError = nil;
+        if (![CurseForgeAPI saveAPIKey:value error:&saveError]) {
+            UIAlertController *failure = [UIAlertController alertControllerWithTitle:@"Could not save API key"
+                message:saveError.localizedDescription ?: @"iOS Keychain rejected this API key."
+                preferredStyle:UIAlertControllerStyleAlert];
+            [failure addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:failure animated:YES completion:nil];
+            return;
+        }
+        self.showingCurseForge = YES;
+        self.providerSelector.selectedSegmentIndex = 1;
+        self.searchController.searchBar.placeholder = @"Search CurseForge modpacks";
+        [self buildCatalogHeader];
+        [self loadSearchResultsWithPrevList:NO];
+    }]];
+    if ([CurseForgeAPI hasAPIKey]) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"Remove saved key" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [CurseForgeAPI removeAPIKey];
+            if (self.showingCurseForge) {
+                self.showingCurseForge = NO;
+                self.providerSelector.selectedSegmentIndex = 0;
+                self.searchController.searchBar.placeholder = @"Search Modrinth modpacks";
+                [self buildCatalogHeader];
+                [self loadSearchResultsWithPrevList:NO];
+            }
+        }]];
+    }
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)updateFilterTitles {
@@ -612,6 +692,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     NSUInteger generation = ++self.searchGeneration;
     NSDictionary *filterSnapshot = [self.filters copy];
     NSMutableArray *previousResults = previousPage ? self.list.mutableCopy : nil;
+    BOOL useCurseForge = self.showingCurseForge;
     self.errorMessage = nil;
     if (!previousPage) {
         [self.list removeAllObjects];
@@ -624,7 +705,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     self.tableView.allowsSelection = NO;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        ModrinthAPI *api = [ModrinthAPI new];
+        ModpackAPI *api = useCurseForge ? (ModpackAPI *)[CurseForgeAPI new] : (ModpackAPI *)[ModrinthAPI new];
         NSMutableArray *loaded = [api searchModWithFilters:filterSnapshot previousPageResult:previousResults];
         NSError *requestError = api.lastError;
         BOOL reachedLastPage = api.reachedLastPage;
@@ -634,11 +715,13 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
             self.tableView.allowsSelection = !self.isLoadingDetails;
             if (loaded != nil) {
                 self.list = loaded;
+                self.activeAPI = api;
                 self.reachedLastPage = reachedLastPage;
                 self.errorMessage = nil;
                 self.paginationFailed = NO;
             } else {
-                self.errorMessage = requestError.localizedDescription ?: @"Modrinth could not load modpacks. Check your connection and try again.";
+                NSString *providerName = useCurseForge ? @"CurseForge" : @"Modrinth";
+                self.errorMessage = requestError.localizedDescription ?: [NSString stringWithFormat:@"%@ could not load modpacks. Check your connection and try again.", providerName];
                 self.paginationFailed = previousPage;
             }
             [self.tableView reloadData];
@@ -668,8 +751,9 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     [icon.widthAnchor constraintEqualToConstant:34.0].active = YES;
     [icon.heightAnchor constraintEqualToConstant:34.0].active = YES;
 
+    NSString *providerName = self.showingCurseForge ? @"CurseForge" : @"Modrinth";
     NSString *headingText = self.isLoading ? @"Finding modpacks…" : (self.errorMessage.length > 0 ? @"Could not load modpacks" : @"A world of modpacks awaits");
-    NSString *messageText = self.isLoading ? @"Connecting to Modrinth and loading the catalog." :
+    NSString *messageText = self.isLoading ? [NSString stringWithFormat:@"Connecting to %@ and loading the catalog.", providerName] :
         (self.errorMessage.length > 0 ? self.errorMessage : @"Search by name, Minecraft version or loader.");
     UILabel *heading = ZLModpackLabel(headingText, 16.0, UIFontWeightBold, ZLThemeTextColor(), 2);
     heading.textAlignment = NSTextAlignmentCenter;
@@ -787,7 +871,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
         @{@"title": @"Recently updated", @"value": @"updated"}
     ];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Sort modpacks"
-                                                                   message:@"Choose how the Modrinth catalog should be ordered."
+                                                                   message:self.showingCurseForge ? @"Choose how the CurseForge catalog should be ordered." : @"Choose how the Modrinth catalog should be ordered."
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSDictionary *option in options) {
         NSString *value = option[@"value"];
@@ -847,16 +931,18 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
     ZLModpackCardCell *cell = (ZLModpackCardCell *)[tableView cellForRowAtIndexPath:indexPath];
     UIImage *selectedImage = [cell isKindOfClass:ZLModpackCardCell.class] ? cell.projectIconView.image : nil;
     self.isLoadingDetails = YES;
+    BOOL useCurseForge = self.showingCurseForge;
     NSUInteger detailsGeneration = ++self.detailsGeneration;
     self.tableView.allowsSelection = NO;
     self.searchController.searchBar.userInteractionEnabled = NO;
+    self.providerSelector.enabled = NO;
     self.versionFilterButton.enabled = NO;
     self.loaderFilterButton.enabled = NO;
     self.sortFilterButton.enabled = NO;
-    self.navigationItem.rightBarButtonItem.enabled = NO;
+    for (UIBarButtonItem *item in self.navigationItem.rightBarButtonItems) item.enabled = NO;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        ModrinthAPI *api = [ModrinthAPI new];
+        ModpackAPI *api = useCurseForge ? (ModpackAPI *)[CurseForgeAPI new] : (ModpackAPI *)[ModrinthAPI new];
         [api loadDetailsOfMod:selectedProject];
         NSError *requestError = api.lastError;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -864,15 +950,16 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
             self.isLoadingDetails = NO;
             self.tableView.allowsSelection = !self.isLoading;
             self.searchController.searchBar.userInteractionEnabled = YES;
+            self.providerSelector.enabled = YES;
             self.versionFilterButton.enabled = YES;
             self.loaderFilterButton.enabled = YES;
             self.sortFilterButton.enabled = YES;
-            self.navigationItem.rightBarButtonItem.enabled = YES;
+            for (UIBarButtonItem *item in self.navigationItem.rightBarButtonItems) item.enabled = YES;
             if (![selectedProject[@"versionDetailsLoaded"] boolValue]) {
                 [self presentLoadError:requestError];
                 return;
             }
-            self.modrinth = api;
+            self.activeAPI = api;
             ZLModpackDetailViewController *details = [[ZLModpackDetailViewController alloc] initWithProject:selectedProject image:selectedImage];
             __weak typeof(self) weakSelf = self;
             details.onInstallVersion = ^(NSUInteger versionIndex) {
@@ -885,7 +972,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
 
 - (void)presentLoadError:(NSError *)error {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could not load modpack details"
-                                                                   message:error.localizedDescription ?: @"Modrinth did not return any installable versions."
+                                                                   message:error.localizedDescription ?: @"The selected provider did not return any installable versions."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -904,7 +991,7 @@ static UILabel *ZLModpackLabel(NSString *text, CGFloat size, UIFontWeight weight
         if (imageData.length > 0) [imageData writeToFile:iconPath atomically:YES];
     }
 
-    ModrinthAPI *installer = self.modrinth ?: [ModrinthAPI new];
+    ModpackAPI *installer = self.activeAPI ?: (self.showingCurseForge ? (ModpackAPI *)[CurseForgeAPI new] : (ModpackAPI *)[ModrinthAPI new]);
     if (self.navigationController.presentingViewController != nil) {
         [self.navigationController dismissViewControllerAnimated:YES completion:^{
             [installer installModpackFromDetail:project atIndex:versionIndex];
