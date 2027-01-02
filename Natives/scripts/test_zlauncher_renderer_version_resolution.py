@@ -44,6 +44,6 @@ assert "ZLDetectRendererMod(gameDirectory)" in renderer
 
 assert "ZLResolveRenderer(requestedRenderer, versionIdentifier, versionGameDirectory, gameDir, &rendererReason)" in launcher
 assert "[ZLauncherGameDataUtils baseGameVersionIdentifierForVersion:versionID" in renderer_settings
-assert "baseGameVersionIdentifierForVersion:" in workflow
+assert "test_zlauncher_renderer_version_resolution.py" in workflow
 
 print("All loader-to-base-Minecraft renderer resolution contracts passed.")
