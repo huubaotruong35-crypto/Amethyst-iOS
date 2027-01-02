@@ -20,6 +20,7 @@
         @"video": @{ // Video & Audio
             @"renderer": @"auto",
             @"resolution": @(100),
+            @"auto_resolution": @YES,
             @"max_framerate": @YES,
             @"performance_hud": @NO,
             @"fps_overlay_enabled": @YES,

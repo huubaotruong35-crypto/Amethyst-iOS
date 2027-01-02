@@ -214,12 +214,24 @@
               @"pickKeys": self.rendererKeys,
               @"pickList": self.rendererList
             },
+            @{@"key": @"auto_resolution",
+              @"title": @"Automatic render scale",
+              @"detail": @"Chooses a device- and Minecraft-aware render scale once when the game surface starts. It does not lower resolution during gameplay. Turn this off to adjust Render scale manually.",
+              @"hasDetail": @YES,
+              @"icon": @"sparkles",
+              @"type": self.typeSwitch,
+              @"enableCondition": whenNotInGame,
+              @"requestReload": @YES
+            },
             @{@"key": @"resolution",
-              @"title": @"Render scale",
-              @"detail": @"Lower values reduce the pixels rendered each frame and may improve FPS; higher values produce a sharper image at greater GPU cost.",
+              @"title": @"Render scale (manual)",
+              @"detail": @"Used only when Automatic render scale is off. Lower values reduce GPU work; higher values produce a sharper image.",
               @"hasDetail": @YES,
               @"icon": @"viewfinder",
               @"type": self.typeSlider,
+              @"enableCondition": ^BOOL(){
+                  return whenNotInGame() && !getPrefBool(@"video.auto_resolution");
+              },
               @"min": @(25),
               @"max": @(150)
             },

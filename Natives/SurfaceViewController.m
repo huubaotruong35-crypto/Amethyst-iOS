@@ -32,7 +32,87 @@
 #include <errno.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 
+
+static NSString *ZLHardwareMachineIdentifier(void) {
+    char machine[128] = {0};
+    size_t length = sizeof(machine);
+    if (sysctlbyname("hw.machine", machine, &length, NULL, 0) != 0 || machine[0] == '\0') {
+        return @"unknown";
+    }
+    return [NSString stringWithUTF8String:machine] ?: @"unknown";
+}
+
+static NSInteger ZLParseMinecraftVersionForRenderPolicy(NSString *version) {
+    if (![version isKindOfClass:NSString.class] || version.length == 0) return 0;
+    NSRegularExpression *expression = [NSRegularExpression
+        regularExpressionWithPattern:@"([0-9]+)\\.([0-9]+)"
+        options:0 error:nil];
+    NSTextCheckingResult *match = [expression firstMatchInString:version
+        options:0 range:NSMakeRange(0, version.length)];
+    if (!match || match.numberOfRanges < 3) return 0;
+    NSInteger major = [[version substringWithRange:[match rangeAtIndex:1]] integerValue];
+    NSInteger minor = [[version substringWithRange:[match rangeAtIndex:2]] integerValue];
+    if (major <= 0 || minor < 0) return 0;
+    return major * 100 + minor;
+}
+
+static CGFloat ZLRecommendedRenderScaleForCurrentDevice(void) {
+    NSString *machine = ZLHardwareMachineIdentifier();
+    CGFloat scale = 0.70;
+
+    // Calibrated starting points by Apple SoC generation. Unknown devices use
+    // a conservative starting point and may still be adjusted manually.
+    if ([machine hasPrefix:@"iPhone11,"]) {
+        scale = 0.65; // A12: XS / XS Max / XR
+    } else if ([machine hasPrefix:@"iPhone12,"]) {
+        scale = 0.72; // A13: iPhone 11 family
+    } else if ([machine hasPrefix:@"iPhone13,"]) {
+        scale = [machine isEqualToString:@"iPhone13,1"] ? 0.78 : 0.80; // A14 / A15
+    } else if ([machine hasPrefix:@"iPhone14,"]) {
+        scale = 0.82; // A15 generation
+    } else if ([machine hasPrefix:@"iPhone15,"]) {
+        scale = [machine isEqualToString:@"iPhone15,2"] || [machine isEqualToString:@"iPhone15,3"]
+            ? 0.88 : 0.85; // A17 Pro / A16
+    } else if ([machine hasPrefix:@"iPhone16,"]) {
+        scale = 0.90; // A18 family
+    } else if ([machine hasPrefix:@"iPhone17,"]) {
+        scale = 0.92; // newer Apple silicon iPhones
+    }
+
+    CGSize nativeSize = UIScreen.mainScreen.nativeBounds.size;
+    CGFloat nativeMegapixels = (nativeSize.width * nativeSize.height) / 1000000.0;
+    if (nativeMegapixels >= 3.6) {
+        scale -= 0.04;
+    } else if (nativeMegapixels <= 1.6) {
+        scale += 0.06;
+    } else if (nativeMegapixels <= 2.4) {
+        scale += 0.03;
+    }
+
+    if (NSProcessInfo.processInfo.physicalMemory <= (4ULL * 1024ULL * 1024ULL * 1024ULL) &&
+        scale > 0.70) {
+        scale -= 0.03;
+    }
+
+    NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
+    NSString *version = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"";
+    NSInteger versionCode = ZLParseMinecraftVersionForRenderPolicy(version);
+    NSString *renderer = [[PLProfiles resolveKeyForCurrentProfile:@"renderer"] description].lowercaseString;
+    if (versionCode > 0 && versionCode < 117 && [renderer containsString:@"gl4es"]) {
+        scale += 0.05; // Older GL4ES titles are generally less demanding on the render path.
+    }
+
+    // Round to 5% increments to avoid unstable, device-specific fractional values.
+    NSInteger percentage = (NSInteger)lroundf((float)(scale * 100.0 / 5.0)) * 5;
+    percentage = MAX(55, MIN(95, percentage));
+    NSLog(@"[Graphics] Automatic render scale: %ld%% | device=%@ | native=%.2f MP | Minecraft=%@ | renderer=%@",
+          (long)percentage, machine, nativeMegapixels, version.length ? version : @"unknown",
+          renderer.length ? renderer : @"unknown");
+    return percentage / 100.0;
+}
 NSNotificationName const ZLauncherGameDidExitWithErrorNotification = @"ZLauncherGameDidExitWithError";
 
 int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *buffer, size_t buffersize);
@@ -631,7 +711,11 @@ static GameSurfaceView* pojavWindow;
         self.surfaceView.frame = self.surfaceView.superview.frame;
     }
 
-    resolutionScale = getPrefFloat(@"video.resolution") / 100.0;
+    BOOL automaticResolution = getPrefBool(@"video.auto_resolution");
+    resolutionScale = automaticResolution
+        ? ZLRecommendedRenderScaleForCurrentDevice()
+        : getPrefFloat(@"video.resolution") / 100.0;
+    resolutionScale = MAX(0.25, MIN(1.50, resolutionScale));
     self.surfaceView.layer.contentsScale = self.screenScale * resolutionScale;
 
     physicalWidth = roundf(self.surfaceView.frame.size.width * self.screenScale);
