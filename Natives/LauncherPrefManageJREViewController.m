@@ -40,6 +40,8 @@ typedef struct {
 static WFWorkflowProgressView* currentProgressView;
 
 @interface LauncherPrefManageJREViewController ()<UIContextMenuInteractionDelegate, UIDocumentPickerDelegate>
++ (NSDictionary *)parseRuntimeInfo:(NSString *)path;
++ (NSString *)validateRuntimeInfo:(NSString *)path;
 @property(nonatomic) NSMutableDictionary<NSNumber *, NSMutableArray *> *javaRuntimes;
 @property(nonatomic) NSMutableArray<NSNumber *> *sortedJavaVersions;
 @property(nonatomic) NSArray<NSString *> *selectedRTTags;
@@ -98,6 +100,7 @@ static NSNumber *ZLJavaRuntimeMajorFromRelease(NSString *version) {
         }];
         for (NSString *runtimeName in runtimeNames) {
             if (![runtimeName isKindOfClass:NSString.class] || runtimeName.length == 0 ||
+                [runtimeName hasPrefix:@"."] ||
                 ![runtimeName.lastPathComponent isEqualToString:runtimeName] ||
                 [runtimeName isEqualToString:@"."] || [runtimeName isEqualToString:@".."]) continue;
 

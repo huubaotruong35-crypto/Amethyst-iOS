@@ -23,6 +23,9 @@ checks = {
     "discovers bundled and per-user Java runtime directories":
         "NSBundle.mainBundle.bundlePath" in manager and
         'getenv("AME_HOME")' in manager and "java_runtimes" in manager,
+    "declares the runtime metadata helpers before they are used":
+        "+ (NSDictionary *)parseRuntimeInfo:(NSString *)path;" in manager and
+        "+ (NSString *)validateRuntimeInfo:(NSString *)path;" in manager,
     "accepts only validated Darwin ARM64 runtime metadata":
         "validateRuntimeInfo:runtimePath" in manager and
         "OS_NAME" in manager and "OS_ARCH" in manager,
@@ -34,6 +37,8 @@ checks = {
         "id existingSelection = selections[majorKey];" in manager and
         "![existingSelection isKindOfClass:NSString.class]" in manager and
         'setPrefObject(@"java.java_homes", selections)' in manager,
+    "ignores hidden and in-progress runtime staging directories":
+        '[runtimeName hasPrefix:@"."]' in manager and "incoming-" in manager,
     "discovers duplicate majors in a deterministic runtime order":
         "sortedArrayUsingComparator" in manager and "compare:right options:NSNumericSearch" in manager,
     "registers Java 25 dynamically from a validated release file":
