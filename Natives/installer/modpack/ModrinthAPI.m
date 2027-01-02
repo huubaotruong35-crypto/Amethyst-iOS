@@ -518,28 +518,30 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
         for (id urlCandidate in downloadURLs) {
             if (![urlCandidate isKindOfClass:NSString.class]) continue;
             NSURL *url = [NSURL URLWithString:urlCandidate];
-            if ([url.scheme.lowercaseString isEqualToString:@"https"] && url.host.length > 0) {
+            if ([url.scheme.lowercaseString isEqualToString:@"https"] && url.host.length > 0 &&
+                url.user.length == 0 && url.password.length == 0) {
                 urlString = urlCandidate;
                 break;
             }
         }
         if (urlString.length == 0) {
-            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"No valid HTTPS download URL was supplied for %@.", relativePath]];
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"No valid credential-free HTTPS download URL was supplied for %@.", relativePath]];
             return;
         }
 
         NSDictionary *hashes = [indexFile[@"hashes"] isKindOfClass:NSDictionary.class] ? indexFile[@"hashes"] : @{};
-        NSString *sha = [hashes[@"sha512"] isKindOfClass:NSString.class] ? hashes[@"sha512"] :
-            ([hashes[@"sha256"] isKindOfClass:NSString.class] ? hashes[@"sha256"] :
-             ([hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : @""));
-        if (sha.length > 0) {
-            NSRegularExpression *hexPattern = [NSRegularExpression regularExpressionWithPattern:@"^[0-9a-fA-F]+$" options:0 error:nil];
-            NSUInteger expectedLength = sha.length == 128 ? 128 : (sha.length == 64 ? 64 : (sha.length == 40 ? 40 : 0));
-            if (expectedLength == 0 || [hexPattern numberOfMatchesInString:sha options:0 range:NSMakeRange(0, sha.length)] != 1) {
-                [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The modpack published an unsupported checksum for %@.", relativePath]];
-                return;
-            }
+        NSString *sha1 = [hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : @"";
+        NSString *sha512 = [hashes[@"sha512"] isKindOfClass:NSString.class] ? hashes[@"sha512"] : @"";
+        NSCharacterSet *invalidHex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"].invertedSet;
+        if (sha1.length != 40 || sha512.length != 128 ||
+            [sha1 rangeOfCharacterFromSet:invalidHex].location != NSNotFound ||
+            [sha512 rangeOfCharacterFromSet:invalidHex].location != NSNotFound) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The Modrinth modpack file %@ is missing its required SHA-1/SHA-512 hashes or contains malformed checksum data.", relativePath]];
+            return;
         }
+        // Verify against the stronger mandatory digest; SHA-1 is validated for
+        // format compatibility with the published Modrinth index specification.
+        NSString *sha = sha512;
 
         NSNumber *fileSize = [indexFile[@"fileSize"] isKindOfClass:NSNumber.class] ? indexFile[@"fileSize"] : nil;
         if (!fileSize || fileSize.longLongValue < 0 ||

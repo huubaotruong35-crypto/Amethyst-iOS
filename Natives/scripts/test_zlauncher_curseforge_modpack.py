@@ -87,6 +87,21 @@ checks = {
         'indexEntry.uncompressedSize <= 4ULL * 1024ULL * 1024ULL' in modrinth and 'indexEntry.posixPermissions & S_IFMT' in modrinth,
     "extracts Modrinth overrides before starting network writes":
         modrinth.index('extractDirectory:@"overrides"') < modrinth.index("for (NSDictionary *item in downloadPlan)"),
+    "requires both spec-mandated SHA-1 and SHA-512 hashes for every Modrinth file":
+        all(token in modrinth for token in (
+            'NSString *sha1 = [hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : @"";',
+            'NSString *sha512 = [hashes[@"sha512"] isKindOfClass:NSString.class] ? hashes[@"sha512"] : @"";',
+            "sha1.length != 40",
+            "sha512.length != 128",
+            "NSString *sha = sha512;",
+            '@"sha": sha',
+        )),
+    "rejects malformed hash hex and HTTPS download URLs containing credentials":
+        all(token in modrinth for token in (
+            'rangeOfCharacterFromSet:invalidHex',
+            "url.user.length == 0",
+            "url.password.length == 0",
+        )),
     "declares the CurseForge parser before local export ZIP routing":
         '#import "CurseForgeAPI.h"' in modrinth and "CurseForgeAPI *curseForge = [CurseForgeAPI new]" in modrinth,
     "keeps plain-ZIP profile names in scope after main-thread creation":
