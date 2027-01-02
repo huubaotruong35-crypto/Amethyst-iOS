@@ -51,9 +51,11 @@ checks = {
     "keeps every diagnostic path inside the selected installation":
         "isPath:path insideDirectory:gameRoot" in diagnostics
         and "isPath:modsDirectory insideDirectory:gameRoot" in diagnostics,
-    "prompts the user before automatic navigation to crash analysis":
+    "prompts the user before automatic navigation and clears duplicate pending alerts":
         "Minecraft vừa thoát bất thường" in menu
-        and "Phân tích ngay" in menu,
+        and "Phân tích ngay" in menu
+        and "if (contentNavigationController.topViewController == diagnosticsController)" in menu
+        and "self.pendingGameExitInfo = nil;" in menu,
     "runs the smart diagnostics contracts in CI":
         "test_zlauncher_smart_diagnostics.py" in workflow,
 }

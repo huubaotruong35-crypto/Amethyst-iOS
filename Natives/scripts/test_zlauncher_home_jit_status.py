@@ -17,8 +17,11 @@ checks = {
         "UIColor.systemRedColor" in menu and "UIColor.systemGreenColor" in menu,
     "opens the existing supported iOS JIT routing flow":
         "[contentNavigationController requestJITFromHome]" in menu and "- (void)requestJITFromHome;" in navigation,
-    "refreshes the state when returning from a JIT helper app":
-        "UIApplicationDidBecomeActiveNotification" in menu and "refreshJITStatus" in menu,
+    "refreshes JIT on UIApplicationDidBecomeActive using a notification-compatible selector":
+        "UIApplicationDidBecomeActiveNotification" in menu
+        and "selector:@selector(applicationDidBecomeActive:)" in menu
+        and "- (void)applicationDidBecomeActive:(NSNotification *)notification" in menu
+        and "[self refreshJITStatus]" in menu,
     "the JIT button has a working touch target and accessibility label":
         "UIControlEventTouchUpInside" in menu
         and "requestJITFromStatusTile" in menu

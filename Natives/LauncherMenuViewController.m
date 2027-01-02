@@ -179,7 +179,7 @@ extern NSNotificationName const ZLauncherGameDidExitWithErrorNotification;
     self.tableView.tableFooterView = [UIView new];
     [self setupJITStatusHeader];
     [[NSNotificationCenter defaultCenter] addObserver:self
-        selector:@selector(refreshJITStatus)
+        selector:@selector(applicationDidBecomeActive:)
         name:UIApplicationDidBecomeActiveNotification
         object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -308,6 +308,10 @@ extern NSNotificationName const ZLauncherGameDidExitWithErrorNotification;
     [self refreshJITStatus];
 }
 
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    [self refreshJITStatus];
+}
+
 - (void)refreshJITStatus {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshJITStatus]; });
@@ -344,7 +348,10 @@ extern NSNotificationName const ZLauncherGameDidExitWithErrorNotification;
     self.pendingGameExitInfo = [notification.userInfo copy] ?: @{};
     LauncherMenuCustomItem *diagnosticsItem = self.options.count > 4 ? self.options[4] : nil;
     UIViewController *diagnosticsController = diagnosticsItem.vcArray.firstObject;
-    if (contentNavigationController.topViewController == diagnosticsController) return;
+    if (contentNavigationController.topViewController == diagnosticsController) {
+        self.pendingGameExitInfo = nil;
+        return;
+    }
 
     if (self.isViewLoaded && self.view.window != nil) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -359,7 +366,10 @@ extern NSNotificationName const ZLauncherGameDidExitWithErrorNotification;
 
     LauncherMenuCustomItem *diagnosticsItem = self.options.count > 4 ? self.options[4] : nil;
     UIViewController *diagnosticsController = diagnosticsItem.vcArray.firstObject;
-    if (contentNavigationController.topViewController == diagnosticsController) return;
+    if (contentNavigationController.topViewController == diagnosticsController) {
+        self.pendingGameExitInfo = nil;
+        return;
+    }
 
     NSInteger exitCode = [self.pendingGameExitInfo[@"exitCode"] integerValue];
     NSString *version = [self.pendingGameExitInfo[@"version"] isKindOfClass:NSString.class]
