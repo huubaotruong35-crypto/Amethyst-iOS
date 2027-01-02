@@ -4,6 +4,7 @@
 #import "PLPreferences.h"
 #import "UIKit+hook.h"
 #import "ZLauncherGameDataUtils.h"
+#include <stdint.h>
 #import <CoreFoundation/CoreFoundation.h>
 
 static PLPreferences* pref;
@@ -142,10 +143,25 @@ static NSDictionary<NSString *, NSString *> *ZLJavaReleaseValuesAtPath(NSString 
     return values;
 }
 
-static BOOL ZLJavaRuntimeHasUsableFile(NSString *path) {
+static BOOL ZLJavaRuntimeHasArm64MachO(NSString *path) {
     NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
-    return [attributes[NSFileType] isEqualToString:NSFileTypeRegular] &&
-        [attributes[NSFileSize] unsignedLongLongValue] >= 8;
+    if (![attributes[NSFileType] isEqualToString:NSFileTypeRegular] ||
+        [attributes[NSFileSize] unsignedLongLongValue] < 8) return NO;
+
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return NO;
+    NSData *header = [handle readDataOfLength:8];
+    [handle closeFile];
+    if (header.length != 8) return NO;
+
+    const uint8_t *bytes = header.bytes;
+    uint32_t cpuType = (uint32_t)bytes[4] |
+        ((uint32_t)bytes[5] << 8) |
+        ((uint32_t)bytes[6] << 16) |
+        ((uint32_t)bytes[7] << 24);
+    return bytes[0] == 0xcf && bytes[1] == 0xfa &&
+        bytes[2] == 0xed && bytes[3] == 0xfe &&
+        cpuType == 0x0100000C;
 }
 
 static NSString *ZLJavaRuntimePathForMajor(NSDictionary *runtimePreferences,
@@ -200,12 +216,12 @@ static BOOL ZLJavaRuntimeIsUsableAtPath(NSString *candidatePath,
     NSString *awtPath = [candidatePath stringByAppendingPathComponent:@"lib/libawt_xawt.dylib"];
     NSString *jliRelativePath = major == 8 ? @"lib/jli/libjli.dylib" : @"lib/libjli.dylib";
     NSString *jliPath = [candidatePath stringByAppendingPathComponent:jliRelativePath];
-    if (!ZLJavaRuntimeHasUsableFile(jvmPath) || !ZLJavaRuntimeHasUsableFile(jliPath)) return NO;
+    if (!ZLJavaRuntimeHasArm64MachO(jvmPath) || !ZLJavaRuntimeHasArm64MachO(jliPath)) return NO;
 
-    if (!ZLJavaRuntimeHasUsableFile(awtPath)) {
+    if (!ZLJavaRuntimeHasArm64MachO(awtPath)) {
         NSString *bundledAwt = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:
             @"Frameworks/libawt_xawt.dylib"];
-        if (!isExternalRuntime || !ZLJavaRuntimeHasUsableFile(bundledAwt)) return NO;
+        if (!isExternalRuntime || !ZLJavaRuntimeHasArm64MachO(bundledAwt)) return NO;
     }
     return YES;
 }

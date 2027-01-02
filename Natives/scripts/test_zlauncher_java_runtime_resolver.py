@@ -28,13 +28,15 @@ checks = {
     "runtime release version must match the registered Java major": all(token in resolver for token in (
         'release[@"JAVA_VERSION"]', '@"1.8."', 'stringWithFormat:@"%ld."'
     )),
-    "runtime must contain a usable JVM and JLI library": all(token in resolver for token in (
-        '@"lib/server/libjvm.dylib"', "ZLJavaRuntimeHasUsableFile",
-        '@"lib/jli/libjli.dylib"', '@"lib/libjli.dylib"'
+    "runtime must contain ARM64 Mach-O JVM and JLI libraries": all(token in resolver for token in (
+        '@"lib/server/libjvm.dylib"', "ZLJavaRuntimeHasArm64MachO",
+        '@"lib/jli/libjli.dylib"', '@"lib/libjli.dylib"',
+        "0xcf", "0xfa", "0xed", "0xfe", "0x0100000C"
     )),
-    "external runtimes may use the app-bundled AWT bridge, internal runtimes may not": all(token in resolver for token in (
+    "AWT bridge is checked as ARM64 Mach-O, with external-only app fallback": all(token in resolver for token in (
         "BOOL *isExternalRuntime", "BOOL isExternalRuntime",
-        '@"Frameworks/libawt_xawt.dylib"', "!isExternalRuntime"
+        '@"Frameworks/libawt_xawt.dylib"', "!isExternalRuntime",
+        "ZLJavaRuntimeHasArm64MachO(awtPath)", "ZLJavaRuntimeHasArm64MachO(bundledAwt)"
     )),
     "a selected runtime is preferred before fallback candidates": (
         "preferredMajor" in selection and "orderedMajors" in selection
