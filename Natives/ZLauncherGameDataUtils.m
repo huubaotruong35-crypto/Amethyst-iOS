@@ -54,8 +54,10 @@ static BOOL ZLCopyLegacyVersionDataItem(NSString *name, NSString *sourceRoot,
     }
     struct stat destinationInfo;
     if (lstat(destination.fileSystemRepresentation, &destinationInfo) == 0) {
-        if (S_ISLNK(destinationInfo.st_mode)) {
-            return ZLVersionDataError(error, 23, @"A symbolic link already exists in this version's data folder. It was not overwritten.");
+        if (S_ISLNK(destinationInfo.st_mode) ||
+            (!S_ISDIR(destinationInfo.st_mode) && !S_ISREG(destinationInfo.st_mode)) ||
+            !ZLValidateVersionDataTreeAtPath(destination, versionRoot, error)) {
+            return ZLVersionDataError(error, 23, @"Existing version data is unsafe and was not overwritten.");
         }
         return YES;
     }
@@ -63,15 +65,30 @@ static BOOL ZLCopyLegacyVersionDataItem(NSString *name, NSString *sourceRoot,
     if (![ZLauncherGameDataUtils isPath:source insideDirectory:sourceRoot] ||
         ![ZLauncherGameDataUtils isPath:destination insideDirectory:versionRoot] ||
         !ZLValidateVersionDataTreeAtPath(source, sourceRoot, error)) return NO;
+    NSString *staging = [versionRoot stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".zlauncher-migration-%@", NSUUID.UUID.UUIDString]];
+    if (![ZLauncherGameDataUtils isPath:staging insideDirectory:versionRoot]) {
+        return ZLVersionDataError(error, 27, @"The migration staging path failed validation.");
+    }
+    NSFileManager *manager = NSFileManager.defaultManager;
     NSError *copyError = nil;
-    if (![NSFileManager.defaultManager copyItemAtPath:source toPath:destination error:&copyError]) {
+    if (![manager copyItemAtPath:source toPath:staging error:&copyError]) {
         if (error) *error = copyError;
         return NO;
     }
-    return ZLValidateVersionDataTreeAtPath(destination, versionRoot, error);
+    if (!ZLValidateVersionDataTreeAtPath(staging, versionRoot, error)) {
+        [manager removeItemAtPath:staging error:nil];
+        return NO;
+    }
+    if (![manager moveItemAtPath:staging toPath:destination error:&copyError]) {
+        [manager removeItemAtPath:staging error:nil];
+        if (error) *error = copyError;
+        return NO;
+    }
+    return YES;
 }
 
-static NSString *ZLResolvedVersionIdentifier(NSString *raw) {
+static NSString *ZLResolvedVersionIdentifier(NSString *raw, NSString *base) {
     NSString *resolved = [raw isKindOfClass:NSString.class] ? raw : @"";
     if ([resolved isEqualToString:@"latest-release"]) {
         NSString *latest = getPrefObject(@"internal.latest_version.release");
@@ -85,7 +102,35 @@ static NSString *ZLResolvedVersionIdentifier(NSString *raw) {
     if (resolved.length == 0 || resolved.length > 128 ||
         [resolved rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound ||
         [resolved isEqualToString:@"."] || [resolved isEqualToString:@".."]) return nil;
-    return resolved;
+    NSString *current = resolved;
+    NSMutableSet<NSString *> *visited = [NSMutableSet set];
+    for (NSUInteger depth = 0; depth < 8 && current.length > 0; depth++) {
+        if ([visited containsObject:current]) break;
+        [visited addObject:current];
+        NSString *jsonPath = [[base stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"versions/%@/%@.json", current, current]] stringByStandardizingPath];
+        if (![ZLauncherGameDataUtils isPath:jsonPath insideDirectory:base]) break;
+        struct stat info;
+        if (lstat(jsonPath.fileSystemRepresentation, &info) != 0 ||
+            !S_ISREG(info.st_mode) || S_ISLNK(info.st_mode) || info.st_size <= 0 ||
+            info.st_size > 2 * 1024 * 1024) break;
+        NSData *data = [NSData dataWithContentsOfFile:jsonPath];
+        NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSString *parent = [json[@"inheritsFrom"] isKindOfClass:NSString.class] ? json[@"inheritsFrom"] : nil;
+        if (parent.length == 0 || [parent isEqualToString:current] ||
+            [parent rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) break;
+        current = parent;
+    }
+    NSString *pattern = ([current hasPrefix:@"fabric-loader-"] || [current hasPrefix:@"quilt-loader-"])
+        ? @"([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$"
+        : @"^([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)";
+    NSRegularExpression *expression = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+    NSTextCheckingResult *match = [expression firstMatchInString:current options:0 range:NSMakeRange(0, current.length)];
+    if (match) current = [current substringWithRange:[match rangeAtIndex:1]];
+    if (current.length == 0 || current.length > 128 ||
+        [current rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound ||
+        [current isEqualToString:@"."] || [current isEqualToString:@".."]) return nil;
+    return current;
 }
 
 static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *base,
@@ -109,7 +154,7 @@ static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *
     NSString *sourceVersion = [profile[@"versionIsolationSourceVersion"] isKindOfClass:NSString.class]
         ? profile[@"versionIsolationSourceVersion"]
         : ([profile[@"lastVersionId"] isKindOfClass:NSString.class] ? profile[@"lastVersionId"] : @"");
-    sourceVersion = ZLResolvedVersionIdentifier(sourceVersion) ?: sourceVersion;
+    sourceVersion = ZLResolvedVersionIdentifier(sourceVersion, base) ?: sourceVersion;
     if ([sourceVersion isEqualToString:versionID]) {
         // Migrate the old shared data only into the version it belonged to.
         // New versions start clean instead of inheriting incompatible mods/config.
@@ -190,7 +235,7 @@ static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *
     id isolation = profile[@"versionIsolation"];
     if ([isolation isKindOfClass:NSNumber.class] && ![isolation boolValue]) return base;
 
-    NSString *resolvedVersion = ZLResolvedVersionIdentifier(versionIdentifier);
+    NSString *resolvedVersion = ZLResolvedVersionIdentifier(versionIdentifier, base);
     if (resolvedVersion.length == 0) {
         ZLVersionDataError(error, 5, @"Select a valid Minecraft version before opening its isolated data folder.");
         return nil;
@@ -233,11 +278,10 @@ static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *
 + (NSString *)mobileGluesConfigurationDirectoryForProfile:(NSDictionary *)profile
                                         versionIdentifier:(NSString *)versionIdentifier
                                                     error:(NSError **)error {
-    NSString *gameDirectory = [self gameDataDirectoryForProfile:profile error:error];
+    NSString *gameDirectory = [self gameDataDirectoryForProfile:profile
+                                              versionIdentifier:versionIdentifier
+                                                          error:error];
     if (gameDirectory.length == 0) return nil;
-
-    NSString *rawIdentifier = [versionIdentifier isKindOfClass:NSString.class] && versionIdentifier.length > 0
-        ? versionIdentifier : @"latest-release";
     NSMutableCharacterSet *allowed = [NSMutableCharacterSet alphanumericCharacterSet];
     [allowed addCharactersInString:@"._-"];
     NSArray<NSString *> *parts = [rawIdentifier componentsSeparatedByCharactersInSet:[allowed invertedSet]];
@@ -251,8 +295,7 @@ static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *
     }
     if (safeIdentifier.length > 80) safeIdentifier = [safeIdentifier substringToIndex:80];
 
-    NSString *configurationRoot = [gameDirectory stringByAppendingPathComponent:@".zlauncher/renderer/mobileglues"];
-    NSString *configurationDirectory = [[configurationRoot stringByAppendingPathComponent:safeIdentifier]
+    NSString *configurationDirectory = [[gameDirectory stringByAppendingPathComponent:@".zlauncher/renderer/mobileglues"]
         stringByStandardizingPath];
     if (![self isPath:configurationDirectory insideDirectory:gameDirectory]) {
         if (error) *error = [NSError errorWithDomain:@"ZLauncherGameData" code:4

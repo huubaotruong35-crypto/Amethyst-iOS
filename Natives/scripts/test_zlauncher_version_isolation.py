@@ -29,6 +29,10 @@ assert 'DIR_GAME_PROFILE = System.getProperty("user.dir")' in tools
 assert 'varArgMap.put("game_directory", gameDir.getAbsolutePath())' in tools
 assert "versionIdentifier:versionID" in content and "versionIdentifier:versionID" in worlds
 assert "versionIdentifier:self.activeVersionID" in renderer
+assert "ZLResolvedVersionIdentifier(NSString *raw, NSString *base)" in game_data
+assert 'versions/%@/%@.json' in game_data
+assert 'stringByAppendingPathComponent:@".zlauncher/renderer/mobileglues"' in game_data
+assert "versionIdentifier:versionIdentifier" in game_data
 assert "ZLParseRendererVersionID" in renderer
 assert 'hasPrefix:@"fabric-loader-"] || [versionID hasPrefix:@"quilt-loader-"]' in renderer
 assert '[versionID hasPrefix:@"neoforge-"]' in renderer

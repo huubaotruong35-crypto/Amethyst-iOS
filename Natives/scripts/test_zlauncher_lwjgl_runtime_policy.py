@@ -1,24 +1,40 @@
 #!/usr/bin/env python3
-"""Regression contracts for matched legacy and modern iOS LWJGL runtimes."""
+"""Regression contracts for exact Java/native LWJGL runtime selection."""
 from pathlib import Path
+
 root = Path("Natives")
 launcher = (root / "JavaLauncher.m").read_text(encoding="utf-8")
-build = (root / "scripts/build_lwjgl34_ios.sh").read_text(encoding="utf-8")
+build341 = (root / "scripts/build_lwjgl341_ios.sh").read_text(encoding="utf-8")
+build343 = (root / "scripts/build_lwjgl34_ios.sh").read_text(encoding="utf-8")
 workflow = Path(".github/workflows/development.yml").read_text(encoding="utf-8")
-assert "ZLValidateBundledLWJGL343Runtime(BOOL requireSDL3)" in launcher
-assert 'hasPrefix:@"fabric-loader-"] || [version hasPrefix:@"quilt-loader-"]' in launcher
-assert 'pattern = @"^([0-9]+)\\\\.([0-9]+)(?:\\\\.([0-9]+))?"' in launcher
-assert 'versionJSON[@"inheritsFrom"]' in launcher
-assert '[version hasPrefix:@"neoforge-"]' in launcher
+makefile = Path("Makefile").read_text(encoding="utf-8")
+
+assert "ZLValidateBundledLWJGLRuntime(NSString *runtimeSuffix, BOOL requireSDL3)" in launcher
+assert 'ZLValidateBundledLWJGLRuntime(@"341", NO)' in launcher
+assert 'ZLValidateBundledLWJGLRuntime(@"343", NO)' in launcher
+assert 'ZLValidateBundledLWJGLRuntime(@"343", YES)' in launcher
 assert '[required isEqualToString:@"3.4.1"]' in launcher
-assert "ZLValidateBundledLWJGL343Runtime(NO)" in launcher
-assert "ZLValidateBundledLWJGL343Runtime(YES)" in launcher
-assert "usesVersionedLWJGL" in launcher
-assert "versionedFrameworksPath, frameworksPath" in launcher
-assert "versionedLibrariesPath, librariesPath" in launcher
-assert 'stringWithFormat:@"-Duser.dir=%@", effectiveGameDirectory' in launcher
-assert '"glfwBridge": "zlauncher-ios"' in build
-assert 'for key in ("lwjglVersion", "glfwBridge", "sdlVersion", "moltenVKVersion"):' in build
-assert "org/lwjgl/glfw/GLFW.class" in build
+assert '[required isEqualToString:@"3.4.3"]' in launcher
+assert "Frameworks341" in launcher and "libs341" in launcher
+assert "Frameworks343" in launcher and "libs343" in launcher
+assert "Frameworks343/libSDL3.dylib" in launcher
+
+assert 'LWJGL_VERSION="3.4.1"' in build341
+assert 'LIBFFI_VERSION="3.8.3"' in build341
+assert "-DLWJGL_arm64" in build341
+for method in ("glfwPlatformSupported", "glfwGetMonitorName", "glfwSetPreeditCallback", "glfwGetInputMode"):
+    assert method in build341
+assert '"lwjglVersion": "$LWJGL_VERSION"' in build341
+assert "Frameworks341/liblwjgl.dylib" in build341
+assert "libs341/lwjgl.jar" in build341
+
+assert 'LWJGL_VERSION="3.4.3"' in build343
+assert "Frameworks343" in build343 and "libs343" in build343
+assert '"glfwBridge": "zlauncher-ios"' in build343
+assert "sdlVersion" in build343 and "moltenVKVersion" in build343
+assert "build_lwjgl341_ios.sh" in makefile and "build_lwjgl34_ios.sh" in makefile
+assert "lwjgl341/Frameworks341" in makefile and "lwjgl343/Frameworks343" in makefile
+assert "bash -n Natives/scripts/build_lwjgl341_ios.sh" in workflow
+assert "bash -n Natives/scripts/build_lwjgl34_ios.sh" in workflow
 assert "python3 Natives/scripts/test_zlauncher_lwjgl_runtime_policy.py" in workflow
-print("All matched LWJGL runtime policy contracts passed.")
+print("Exact LWJGL 3.4.1/3.4.3 runtime contracts passed.")

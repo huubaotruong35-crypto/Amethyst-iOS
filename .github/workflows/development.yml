@@ -137,6 +137,7 @@ jobs:
       - name: Validate platform build scripts
         run: |
           set -euo pipefail
+          bash -n Natives/scripts/build_lwjgl341_ios.sh
           bash -n Natives/scripts/build_lwjgl34_ios.sh
           bash -n Natives/scripts/build_gl4es_ios.sh
           bash -n Natives/scripts/test_renderer_policy.sh

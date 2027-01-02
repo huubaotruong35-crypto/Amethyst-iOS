@@ -340,7 +340,9 @@ dep_gl4es:
 
 dep_lwjgl34: java
 	echo '[Z Launcher v$(VERSION)] dep_lwjgl34 - start'
-	bash "$(SOURCEDIR)/Natives/scripts/build_lwjgl34_ios.sh" "$(SOURCEDIR)" "$(WORKINGDIR)/lwjgl34" "$(BOOTJDK)" "$(JOBS)"
+	bash "$(SOURCEDIR)/Natives/scripts/build_lwjgl34_ios.sh" "$(SOURCEDIR)" "$(WORKINGDIR)/lwjgl343" "$(BOOTJDK)" "$(JOBS)"
+	bash "$(SOURCEDIR)/Natives/scripts/build_lwjgl341_ios.sh" "$(SOURCEDIR)" "$(WORKINGDIR)/lwjgl341" "$(BOOTJDK)" "$(JOBS)"
+	cp "$(WORKINGDIR)/lwjgl343/Frameworks343/libspirv-cross.dylib" "$(WORKINGDIR)/lwjgl341/Frameworks341/libspirv-cross.dylib"
 	echo '[Z Launcher v$(VERSION)] dep_lwjgl34 - end'
 
 assets:
@@ -363,7 +365,9 @@ assets:
 payload: native dep_mg java jre assets dep_lwjgl34
 	echo '[Z Launcher v$(VERSION)] payload - start'
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks341)
+	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks343)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs341)
+	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs343)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo17)
@@ -373,10 +377,13 @@ payload: native dep_mg java jre assets dep_lwjgl34
 	rm -f $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/libgl4es_114.dylib
 	cp -R $(SOURCEDIR)/JavaApp/libs/others/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
 	cp $(SOURCEDIR)/JavaApp/build/*.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs/ || exit 1
-	cp -R $(WORKINGDIR)/lwjgl34/Frameworks341/* $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks341/ || exit 1
-	cp -R $(WORKINGDIR)/lwjgl34/Frameworks/MoltenVK.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
-	cp $(WORKINGDIR)/lwjgl34/libs341/lwjgl.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs341/lwjgl.jar || exit 1
-	cp $(WORKINGDIR)/lwjgl34/manifest.json $(WORKINGDIR)/AngelAuraAmethyst.app/libs341/manifest.json || exit 1
+	cp -R $(WORKINGDIR)/lwjgl341/Frameworks341/* $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks341/ || exit 1
+	cp -R $(WORKINGDIR)/lwjgl343/Frameworks343/* $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks343/ || exit 1
+	cp -R $(WORKINGDIR)/lwjgl343/Frameworks/MoltenVK.framework $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1
+	cp $(WORKINGDIR)/lwjgl341/libs341/lwjgl.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs341/lwjgl.jar || exit 1
+	cp $(WORKINGDIR)/lwjgl341/libs341/manifest.json $(WORKINGDIR)/AngelAuraAmethyst.app/libs341/manifest.json || exit 1
+	cp $(WORKINGDIR)/lwjgl343/libs343/lwjgl.jar $(WORKINGDIR)/AngelAuraAmethyst.app/libs343/lwjgl.jar || exit 1
+	cp $(WORKINGDIR)/lwjgl343/libs343/manifest.json $(WORKINGDIR)/AngelAuraAmethyst.app/libs343/manifest.json || exit 1
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo || exit 1
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo17/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo17 || exit 1
 	$(call METHOD_DIRCHECK,$(OUTPUTDIR)/Payload)
