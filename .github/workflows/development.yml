@@ -123,6 +123,7 @@ jobs:
           bash -n Natives/scripts/test_renderer_policy.sh
           Natives/scripts/test_renderer_policy.sh
           python3 Natives/scripts/test_zlauncher_jre_restore.py
+          python3 Natives/scripts/test_zlauncher_java_runtime_resolver.py
           python3 Natives/scripts/test_zlauncher_ci_contract.py
           python3 Natives/scripts/test_zlauncher_bundle_identity.py
           python3 Natives/scripts/test_gl4es_init_order.py
