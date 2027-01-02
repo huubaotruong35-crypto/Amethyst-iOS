@@ -770,11 +770,14 @@ static GameSurfaceView* pojavWindow;
 - (void)launchMinecraft {
     NSDictionary *selectedProfile = [PLProfiles.current.selectedProfile copy] ?: @{};
     NSString *selectedProfileName = [PLProfiles.current.selectedProfileName copy] ?: @"default";
+    NSString *versionIdentifier = [self.metadata[@"id"] isKindOfClass:NSString.class]
+        ? self.metadata[@"id"]
+        : ([selectedProfile[@"lastVersionId"] isKindOfClass:NSString.class]
+            ? selectedProfile[@"lastVersionId"] : @"latest-release");
     NSError *gameDirectoryError = nil;
     NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile
+                                                                  versionIdentifier:versionIdentifier
                                                                               error:&gameDirectoryError];
-    NSString *versionIdentifier = [self.metadata[@"id"] isKindOfClass:NSString.class]
-        ? self.metadata[@"id"] : selectedProfile[@"lastVersionId"];
     NSString *username = BaseAuthenticator.current.authData[@"username"];
     NSDictionary *launchMetadata = [self.metadata copy] ?: @{};
     NSDate *launchStartedAt = [NSDate date];

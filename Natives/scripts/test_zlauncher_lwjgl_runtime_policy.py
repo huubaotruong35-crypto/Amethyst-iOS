@@ -18,6 +18,9 @@ assert '[required isEqualToString:@"3.4.3"]' in launcher
 assert "Frameworks341" in launcher and "libs341" in launcher
 assert "Frameworks343" in launcher and "libs343" in launcher
 assert "Frameworks343/libSDL3.dylib" in launcher
+renderer_settings = (root / "LauncherRendererSettingsViewController.m").read_text(encoding="utf-8")
+assert "LWJGL 3.4.1 Java/native pair with the iOS GLFW bridge" in renderer_settings
+assert "26.2 GLFW path uses the matched LWJGL 3.4.1 compatibility runtime" in renderer_settings
 
 assert 'LWJGL_VERSION="3.4.1"' in build341
 assert 'LIBFFI_VERSION="3.8.3"' in build341

@@ -228,7 +228,7 @@ static BOOL ZLParseRendererVersionID(NSString *versionID, NSInteger *majorOut, N
         } else if (major > 26 || (major == 26 && minor >= 3)) {
             windowBackendDetail = [NSString stringWithFormat:@"%@ uses SDL3 with LWJGL 3.4.3 and the bundled MoltenVK 1.4.2 runtime. Auto detects this from the version metadata; do not force the legacy GLFW path.", self.activeVersionID];
         } else if (major == 26 && minor == 2) {
-            windowBackendDetail = [NSString stringWithFormat:@"%@ declares LWJGL 3.4.1 with GLFW. Z Launcher selects a matched LWJGL 3.4.3 Java/native pair with the iOS GLFW bridge, not mixed 3.3.3 and 3.4.x files.", self.activeVersionID];
+            windowBackendDetail = [NSString stringWithFormat:@"%@ declares LWJGL 3.4.1 with GLFW. Z Launcher selects a matched LWJGL 3.4.1 Java/native pair with the iOS GLFW bridge, not mixed 3.3.3 and 3.4.x files.", self.activeVersionID];
         } else {
             windowBackendDetail = [NSString stringWithFormat:@"%@ uses the legacy GLFW/LWJGL 3.3.3 bundle when its version metadata declares that runtime. Auto checks the exact LWJGL coordinates before launch.", self.activeVersionID];
         }
@@ -255,7 +255,7 @@ static BOOL ZLParseRendererVersionID(NSString *versionID, NSInteger *majorOut, N
             @"title": @"Minecraft Graphics API",
             @"footer": supportsGraphicsAPI
                 ? @"Saved in this Minecraft version's isolated options.txt. Default leaves Minecraft's fallback policy in control. Prefer Vulkan uses MoltenVK on iOS and remains experimental; Minecraft may fall back to OpenGL if Vulkan cannot initialize."
-                : @"Minecraft added this option in 26.2, but Vulkan preference is exposed only for the verified SDL3 26.3+ path. The 26.2 GLFW path uses the matched LWJGL 3.4.3 compatibility runtime.",
+                : @"Minecraft added this option in 26.2, but Vulkan preference is exposed only for the verified SDL3 26.3+ path. The 26.2 GLFW path uses the matched LWJGL 3.4.1 compatibility runtime.",
             @"rows": @[
                 @{
                     @"key": @"graphicsAPI",

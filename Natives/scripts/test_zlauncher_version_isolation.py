@@ -14,6 +14,7 @@ renderer = (root / "LauncherRendererSettingsViewController.m").read_text(encodin
 tools = (Path("JavaApp") / "src/launcher/net/kdt/pojavlaunch/Tools.java").read_text(encoding="utf-8")
 diagnostics = (root / "LauncherDiagnosticsViewController.m").read_text(encoding="utf-8")
 server_manager = (root / "LauncherServerManagerViewController.m").read_text(encoding="utf-8")
+surface = (root / "SurfaceViewController.m").read_text(encoding="utf-8")
 
 assert "versionIdentifier:(NSString *)versionIdentifier" in game_data_h
 assert "versionIsolation" in game_data and "versionIsolationSourceVersion" in game_data
@@ -70,5 +71,14 @@ server_sync = server_manager[
 ]
 assert 'NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]' in server_sync
 assert "versionIdentifier:versionID" in server_sync
+
+launch_surface = surface[
+    surface.index("- (void)launchMinecraft {"):
+    surface.index("- (void)loadCustomControls")
+]
+assert 'NSString *versionIdentifier = [self.metadata[@"id"] isKindOfClass:NSString.class]' in launch_surface
+assert "versionIdentifier:versionIdentifier" in launch_surface
+assert "ZLCreateWorldBackupAfterGame(gameDirectory" in launch_surface
+assert "latestLogPath" in launch_surface
 
 print("All per-installed-version game-data isolation contracts passed.")
