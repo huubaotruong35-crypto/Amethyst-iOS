@@ -215,6 +215,8 @@
               @"pickList": self.rendererList
             },
             @{@"key": @"resolution",
+              @"title": @"Render scale",
+              @"detail": @"Lower values reduce the pixels rendered each frame and may improve FPS; higher values produce a sharper image at greater GPU cost.",
               @"hasDetail": @YES,
               @"icon": @"viewfinder",
               @"type": self.typeSlider,

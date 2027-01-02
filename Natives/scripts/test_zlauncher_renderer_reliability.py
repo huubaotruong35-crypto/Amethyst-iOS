@@ -16,6 +16,7 @@ preset = settings.split("- (void)applyIOSCompatibilityPreset", 1)[1].split("- (v
 reset = settings.split("- (void)resetRendererSettings", 1)[1].split("- (NSInteger)numberOfSectionsInTableView", 1)[0]
 error_row = settings.split('@\"key\": @\"enableNoError\"', 1)[1].split('],', 1)[0]
 migration = settings.split("- (void)loadConfiguration", 1)[1].split("- (NSArray<NSString *> *)defaultOrderForRow", 1)[0]
+performance_group = settings.split('@"title": @"Performance"', 1)[1].split('@"title": @"Backend availability"', 1)[0]
 jre_macro = makefile.split("METHOD_JAVA_UNPACK =", 1)[1].split("# Function to codesign", 1)[0]
 
 checks = {
@@ -61,6 +62,11 @@ checks = {
         )),
     "renderer reliability tests run in CI":
         "python3 Natives/scripts/test_zlauncher_renderer_reliability.py" in workflow,
+    "default MultiDraw order prefers supported batched paths before unroll": (
+        '@"defaultOrder": @[@"native", @"multiindirect", @"multibasevertex", @"multiarrays", @"indirect", @"basevertex", @"unroll", @"compute"]' in performance_group
+        and "fastest driver-supported MultiDraw path" in performance_group
+        and "checks both the advertised capability and the resolved entry point" in performance_group
+    ),
     "OpenGL selector exposes only supported report values":
         all(f'@\"value\": @{value}' in settings.split('@\"key\": @\"customGLVersion\"', 1)[1].split('],', 1)[0]
             for value in (0, 32, 33, 40, 41, 42, 43, 44, 45, 46))

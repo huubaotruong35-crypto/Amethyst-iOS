@@ -281,6 +281,7 @@ static GameSurfaceView* pojavWindow;
 @property(nonatomic, strong) ZLauncherFPSMonitor *fpsMonitor;
 @property(nonatomic, strong) ZLauncherFPSOverlayView *fpsOverlayView;
 @property(nonatomic, copy) NSArray<NSLayoutConstraint *> *fpsOverlayConstraints;
+@property(nonatomic) BOOL sdl3FPSCaptureAvailabilitySynced;
 - (void)updateFPSOverlay;
 
 @end
@@ -322,6 +323,7 @@ static GameSurfaceView* pojavWindow;
     }
 
     ZLSetFPSCaptureAvailable(NO);
+    self.sdl3FPSCaptureAvailabilitySynced = NO;
     self.fpsMonitor = [ZLauncherFPSMonitor new];
     // DisplayLink drives input and UI sampling; FPS values come only from successful renderer submissions.
     __weak typeof(self) weakSelf = self;
@@ -331,7 +333,10 @@ static GameSurfaceView* pojavWindow;
         SurfaceViewController *strongSelf = weakSelf;
         if (strongSelf && ZLSDL3IsActive()) {
             ZLSDL3AdoptUIKitWindowIntoView(strongSelf.surfaceView);
-            ZLSetFPSCaptureAvailable(ZLSDL3HasFPSCapture());
+            if (!strongSelf.sdl3FPSCaptureAvailabilitySynced) {
+                ZLSetFPSCaptureAvailable(ZLSDL3HasFPSCapture());
+                strongSelf.sdl3FPSCaptureAvailabilitySynced = YES;
+            }
         }
         if (strongSelf && [strongSelf.fpsMonitor refreshIfNeededIncludingProcessMemory:getPrefBool(@"video.fps_overlay_show_memory")]) {
             [strongSelf updateFPSOverlay];

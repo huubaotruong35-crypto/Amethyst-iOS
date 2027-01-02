@@ -311,7 +311,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         },
         @{
             @"title": @"OpenGL",
-            @"footer": @"iOS compatibility default: report OpenGL 3.3, disable Direct State Access, and prefer the unrolled MultiDraw fallback on GLES 3.0. The reported version does not create GPU features. Automatic (0) uses MobileGlues' compiled OpenGL 4.0 default; choose a higher level only for a mod that requires it.",
+            @"footer": @"iOS compatibility default: report OpenGL 3.3 and disable Direct State Access. MobileGlues capability-filters MultiDraw paths against the active GLES driver; unsupported paths fall back to unrolled draws. The reported version does not create GPU features. Automatic (0) uses MobileGlues' compiled OpenGL 4.0 default; choose a higher level only for a mod that requires it.",
             @"rows": @[
                 @{
                     @"key": @"customGLVersion", @"title": @"Reported OpenGL version", @"type": @"choice",
@@ -337,7 +337,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         },
         @{
             @"title": @"Performance",
-            @"footer": @"The safe iOS default puts unrolled draws first for list-based MultiDraw calls, avoiding a dependency on GL_EXT_multi_draw_indirect on GLES 3.0. MobileGlues still capability-filters each path. Explicit per-entry or global orders remain respected, so you can test faster strategies on a driver that actually exposes them.",
+            @"footer": @"Auto prioritizes the fastest driver-supported MultiDraw path, then keeps unrolled compatibility draws as the universal fallback. MobileGlues checks both the advertised capability and the resolved entry point before selecting a backend; unavailable extensions are skipped rather than called blindly.",
             @"rows": @[
                 @{
                     @"key": @"maxGlslCacheSize", @"title": @"Shader cache limit", @"type": @"slider",
@@ -345,7 +345,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 },
                 @{
                     @"key": @"multidrawOrder", @"title": @"Global MultiDraw priority", @"type": @"orderedChoice",
-                    @"defaultOrder": @[@"unroll", @"native", @"multiarrays", @"multiindirect", @"multibasevertex", @"indirect", @"basevertex", @"compute"],
+                    @"defaultOrder": @[@"native", @"multiindirect", @"multibasevertex", @"multiarrays", @"indirect", @"basevertex", @"unroll", @"compute"],
                     @"choices": @[
                         @{@ "title": @"Native / upstream automatic", @"value": @"native", @"detail": @"Use MobileGlues' native strategy for each GL entry point."},
                         @{@ "title": @"MultiDrawIndirect", @"value": @"multiindirect"},

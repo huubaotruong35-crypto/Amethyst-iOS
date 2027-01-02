@@ -116,6 +116,20 @@ typedef bool (*ZLSDLGetWindowRelativeMouseModeFn)(void *);
 typedef bool (*ZLSDLGLSwapWindowFunction)(void *window);
 static ZLSDLGLSwapWindowFunction g_originalSDLGLSwapWindow = NULL;
 
+@interface ZLSDL3UIKitAdoptionCache : NSObject
+@property(nonatomic, weak) UIView *hostView;
+@property(nonatomic, weak) UIWindow *hostWindow;
+@property(nonatomic, weak) UIWindow *sdlWindow;
+@property(nonatomic, weak) UIView *contentView;
+@end
+
+@implementation ZLSDL3UIKitAdoptionCache
+@end
+
+// SDL's UIKit controller is hosted inside the launcher's game surface. Keep only
+// weak references so this optimization never extends a scene or view's lifetime.
+static ZLSDL3UIKitAdoptionCache *g_sdl3UIKitAdoptionCache;
+
 static bool ZLTrackedSDLGLSwapWindow(void *window) {
     if (!g_originalSDLGLSwapWindow) return false;
     bool swapped = g_originalSDLGLSwapWindow(window);
@@ -487,6 +501,20 @@ void ZLSDL3SetFramebufferSize(int width, int height) {
 BOOL ZLSDL3AdoptUIKitWindowIntoView(UIView *hostView) {
     if (!NSThread.isMainThread || !g_sdl3.active || !hostView.window) return NO;
     UIWindow *hostWindow = hostView.window;
+
+    // This runs from a CADisplayLink. Once the SDL view is hosted, avoid allocating
+    // an array and scanning every UIWindow on every game frame. Weak references
+    // naturally invalidate when UIKit tears down or reparents one of these views.
+    if (g_sdl3UIKitAdoptionCache &&
+        g_sdl3UIKitAdoptionCache.hostView == hostView &&
+        g_sdl3UIKitAdoptionCache.hostWindow == hostWindow &&
+        g_sdl3UIKitAdoptionCache.contentView.superview == hostView &&
+        g_sdl3UIKitAdoptionCache.sdlWindow.rootViewController.view == g_sdl3UIKitAdoptionCache.contentView &&
+        g_sdl3UIKitAdoptionCache.sdlWindow.hidden) {
+        if (!hostWindow.isKeyWindow) [hostWindow makeKeyWindow];
+        return YES;
+    }
+
     NSMutableArray<UIWindow *> *windows = [NSMutableArray array];
     UIWindowScene *hostScene = hostWindow.windowScene;
     if (hostScene) [windows addObjectsFromArray:hostScene.windows];
@@ -513,6 +541,14 @@ BOOL ZLSDL3AdoptUIKitWindowIntoView(UIView *hostView) {
         }
         window.hidden = YES;
         [hostWindow makeKeyWindow];
+
+        if (!g_sdl3UIKitAdoptionCache) {
+            g_sdl3UIKitAdoptionCache = [ZLSDL3UIKitAdoptionCache new];
+        }
+        g_sdl3UIKitAdoptionCache.hostView = hostView;
+        g_sdl3UIKitAdoptionCache.hostWindow = hostWindow;
+        g_sdl3UIKitAdoptionCache.sdlWindow = window;
+        g_sdl3UIKitAdoptionCache.contentView = content;
         return YES;
     }
     return NO;

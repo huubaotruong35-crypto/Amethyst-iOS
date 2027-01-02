@@ -49,9 +49,26 @@ checks = {
         "SDL_GL_SwapWindow", "rebind_symbols", "ZLTrackedSDLGLSwapWindow",
         "if (swapped) ZLRecordPresentedFrame();", "ZLSetFPSCaptureAvailable(fpsHookInstalled)",
     )),
-    "SDL3 FPS capability survives asynchronous UIKit setup": (
+    "SDL3 FPS capability is synchronized once after the bridge becomes active": (
         "ZLSDL3HasFPSCapture" in sdl_h + sdl
+        and "sdl3FPSCaptureAvailabilitySynced" in surface
+        and "if (!strongSelf.sdl3FPSCaptureAvailabilitySynced)" in surface
+        and "strongSelf.sdl3FPSCaptureAvailabilitySynced = YES;" in surface
         and "ZLSetFPSCaptureAvailable(ZLSDL3HasFPSCapture())" in surface
+    ),
+    "SDL UIKit window adoption uses weak cached references before scanning windows": (
+        "interface ZLSDL3UIKitAdoptionCache" in sdl
+        and "property(nonatomic, weak) UIView *hostView" in sdl
+        and "property(nonatomic, weak) UIView *contentView" in sdl
+        and "g_sdl3UIKitAdoptionCache.contentView.superview == hostView" in sdl
+        and sdl.index("g_sdl3UIKitAdoptionCache.contentView.superview == hostView")
+            < sdl.index("NSMutableArray<UIWindow *> *windows")
+        and all(token in sdl for token in (
+            "g_sdl3UIKitAdoptionCache.hostView = hostView;",
+            "g_sdl3UIKitAdoptionCache.hostWindow = hostWindow;",
+            "g_sdl3UIKitAdoptionCache.sdlWindow = window;",
+            "g_sdl3UIKitAdoptionCache.contentView = content;",
+        ))
     ),
     "overlay is non-interactive and supports number and chart modes": all(token in overlay_h + overlay for token in (
         "ZLauncherFPSOverlayModeNumber", "ZLauncherFPSOverlayModeChart",

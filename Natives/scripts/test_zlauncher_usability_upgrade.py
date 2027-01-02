@@ -8,6 +8,7 @@ profiles = (ROOT / "LauncherProfilesViewController.m").read_text(encoding="utf-8
 home = (ROOT / "LauncherNewsViewController.m").read_text(encoding="utf-8")
 theme = (ROOT / "ZLauncherTheme.m").read_text(encoding="utf-8")
 runtime = (ROOT / "LauncherPrefManageJREViewController.m").read_text(encoding="utf-8")
+preferences = (ROOT / "LauncherPreferencesViewController.m").read_text(encoding="utf-8")
 
 checks = {
     "profiles expose a native scoped search controller": all(token in profiles for token in (
@@ -60,6 +61,11 @@ checks = {
     "invalid Java runtimes explain the fault and offer recovery": all(token in runtime for token in (
         "Java runtime is incomplete or incompatible", "Import replacement",
         "Review removal", "commitEditingStyle:UITableViewCellEditingStyleDelete",
+    )),
+    "render scale explains its FPS and GPU-quality tradeoff": all(token in preferences for token in (
+        '@"title": @"Render scale"',
+        "Lower values reduce the pixels rendered each frame and may improve FPS",
+        "higher values produce a sharper image at greater GPU cost",
     )),
 }
 failed = [name for name, passed in checks.items() if not passed]
