@@ -155,7 +155,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Sort world saves by last played while falling back to the folder modification time for unsupported legacy metadata.
 - [x] Validate imported world folders before copying, reject symbolic links and path escapes, enforce file-count/size bounds, and recheck copied world metadata.
 - [x] Import and duplicate saves through hidden staging folders, verify copied metadata, then move into place without overwriting a destination that appeared during the copy.
-- [ ] Add backup/restore and byte-level progress/cancel controls for very large world copies.
+- [x] Add byte-level progress and safe cancellation to world import, backup and restore; copy through verified staging and preserve/rollback the active save before committing.
 
 ## Competitor feature review (iOS-adapted)
 

@@ -56,8 +56,8 @@ checks = {
     "JavaLauncher continues to consume the centralized resolver": (
         "getSelectedJavaHome(defaultJRETag, minVersion)" in launcher
     ),
-    "Home uses the same path-confined runtime validator as Play through its UI wrapper": (
-        "ZLJavaRuntimeIsUsableForMajor(runtimeName, major)" in preferences
+    "Home and Play share the same path-confined runtime validation implementation": (
+        "BOOL ZLJavaRuntimeIsUsableForMajor(NSString *runtimeName, NSInteger major)" in preferences
         and "return ZLJavaRuntimeIsUsableForMajor(runtimeName, major);" in home
         and "if ([self isUsableJavaRuntimeName:runtimeName major:major])" in home
     ),
