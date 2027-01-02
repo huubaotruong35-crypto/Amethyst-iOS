@@ -79,6 +79,16 @@ launch_surface = surface[
 assert 'NSString *versionIdentifier = [self.metadata[@"id"] isKindOfClass:NSString.class]' in launch_surface
 assert "versionIdentifier:versionIdentifier" in launch_surface
 assert "ZLCreateWorldBackupAfterGame(gameDirectory" in launch_surface
+
+# Automatic world-snapshot retention must be independent per installed version.
+backup_start = surface.index("static void ZLCreateWorldBackupAfterGame")
+backup_end = surface.index("static int currentHotbarSlot", backup_start)
+backup = surface[backup_start:backup_end]
+assert "safeVersionName" in backup
+assert "versionBackupRoot" in backup
+assert "contentsOfDirectoryAtPath:versionBackupRoot" in backup
+assert "NSString *rawVersionName = [versionIdentifier isKindOfClass:NSString.class]" in backup
+
 assert "latestLogPath" in launch_surface
 
 print("All per-installed-version game-data isolation contracts passed.")

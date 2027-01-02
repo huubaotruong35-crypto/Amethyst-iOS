@@ -22,7 +22,7 @@ Z Launcher is an independent, iOS-first Minecraft: Java Edition launcher. It com
 | **Modpack imports** | Modrinth `.mrpack`, CurseForge export ZIP (official API resolution for required files; user key required), and guarded raw ZIP imports for supported game folders. Failed imports clean up their isolated destination. |
 | **Mod loaders** | Fabric/Quilt installer and Forge/NeoForge installer handoff. CurseForge packs prepare Fabric/Quilt metadata in the instance and record exact Forge/NeoForge requirements; Play is blocked until the matching loader metadata exists in that isolated installation. |
 | **In-game HUD** | Top-center renderer-backed FPS number/chart, optional app resident-memory readout and opacity control. Unsupported presentation paths show `FPS --` rather than fabricated numbers. |
-| **Worlds & files** | World browsing, backup, restore, duplicate, rename and export; large world imports, backups and restores show byte progress and support safe cancellation. Also includes a file manager and text editor. |
+| **Worlds & files** | World browsing, backup, restore, duplicate, rename and export; automatic snapshots are retained separately for each Minecraft version; large world imports, backups and restores show byte progress and support safe cancellation. Also includes a file manager and text editor. |
 | **Multiplayer** | Server bookmarks with search and online/offline filters, Minecraft `servers.dat` import/export, portable JSON backups (share/import), connection checks and MOTD display. |
 | **Touch controls** | Native layout editor, import/export, undo and safety checks for the inherited control-layout format. |
 | **Diagnostics** | Log and crash-report viewer, redacted report tools and Crash Detective hints based on recent log output. |

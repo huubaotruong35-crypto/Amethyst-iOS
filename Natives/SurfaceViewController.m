@@ -253,8 +253,22 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
         [safeProfileName isEqualToString:@".."]) safeProfileName = [@"default" mutableCopy];
 
     NSString *profileBackupRoot = [backupRoot stringByAppendingPathComponent:safeProfileName];
+    NSString *rawVersionName = [versionIdentifier isKindOfClass:NSString.class] ? versionIdentifier : @"unknown";
+    NSMutableString *safeVersionName = [NSMutableString string];
+    for (NSUInteger index = 0; index < rawVersionName.length && safeVersionName.length < 64; index++) {
+        unichar character = [rawVersionName characterAtIndex:index];
+        unichar safeCharacter = [allowed characterIsMember:character] ? character : (unichar)'_';
+        [safeVersionName appendFormat:@"%C", safeCharacter];
+    }
+    if (safeVersionName.length == 0 || [safeVersionName isEqualToString:@"."] ||
+        [safeVersionName isEqualToString:@".."]) safeVersionName = [@"unknown" mutableCopy];
+
+    // Keep retention independent for each Minecraft version so launching one
+    // version cannot prune another version's most recent world snapshots.
+    NSString *versionBackupRoot = [profileBackupRoot stringByAppendingPathComponent:safeVersionName];
     if (!ZLEnsurePlainDirectory(backupRoot, &backupError) ||
-        !ZLEnsurePlainDirectory(profileBackupRoot, &backupError)) {
+        !ZLEnsurePlainDirectory(profileBackupRoot, &backupError) ||
+        !ZLEnsurePlainDirectory(versionBackupRoot, &backupError)) {
         NSLog(@"[WorldBackup] Could not prepare backup directory: %@", backupError.localizedDescription);
         return;
     }
@@ -271,7 +285,7 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
     }
 
     NSString *identifier = NSUUID.UUID.UUIDString;
-    NSString *pendingPath = [profileBackupRoot stringByAppendingPathComponent:
+    NSString *pendingPath = [versionBackupRoot stringByAppendingPathComponent:
         [NSString stringWithFormat:@".pending-%@", identifier]];
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
@@ -280,7 +294,7 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
     NSString *snapshotName = [NSString stringWithFormat:@"snapshot-%@-%@",
                               [formatter stringFromDate:NSDate.date],
                               [identifier substringToIndex:8]];
-    NSString *snapshotPath = [profileBackupRoot stringByAppendingPathComponent:snapshotName];
+    NSString *snapshotPath = [versionBackupRoot stringByAppendingPathComponent:snapshotName];
 
     if (![fileManager createDirectoryAtPath:pendingPath
                 withIntermediateDirectories:NO
@@ -319,7 +333,7 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
     }
 
     // Keep only the three newest completed snapshots per installation.
-    NSArray<NSString *> *entries = [fileManager contentsOfDirectoryAtPath:profileBackupRoot error:nil] ?: @[];
+    NSArray<NSString *> *entries = [fileManager contentsOfDirectoryAtPath:versionBackupRoot error:nil] ?: @[];
     NSMutableArray<NSDictionary *> *snapshots = [NSMutableArray array];
     for (NSString *entry in entries) {
         if (![entry hasPrefix:@"snapshot-"]) continue;
