@@ -10,7 +10,8 @@ from pathlib import Path
 import sys
 
 APPLE_MARKER = "// ZLAUNCHER_IOS_CONFIG_V2_0_1"
-MULTIDRAW_MARKER = "// ZLAUNCHER_IOS_ES30_SAFE_MULTIDRAW_DEFAULT"
+MULTIDRAW_MARKER = "// ZLAUNCHER_IOS_DRIVER_PREFERRED_MULTIDRAW_DEFAULT"
+LEGACY_MULTIDRAW_MARKER = "// ZLAUNCHER_IOS_ES30_SAFE_MULTIDRAW_DEFAULT"
 
 OLD_APPLE_BLOCK = """#if defined(__APPLE__)
     global_settings.angle = AngleMode::Disabled;
@@ -93,11 +94,17 @@ OLD_MULTIDRAW_ORDER = """const char* const k_md_default_global_order[] = {
     "native", "multiindirect", "multibasevertex", "multiarrays", "indirect", "basevertex", "unroll", "compute",
 };"""
 
-NEW_MULTIDRAW_ORDER = """const char* const k_md_default_global_order[] = {
+LEGACY_MULTIDRAW_ORDER = """const char* const k_md_default_global_order[] = {
     // ZLAUNCHER_IOS_ES30_SAFE_MULTIDRAW_DEFAULT
     // Put the always-available unrolled implementation first for list-based APIs.
     // Upstream capability filtering still permits a faster backend if configured.
     "unroll", "native", "multiarrays", "multiindirect", "multibasevertex", "indirect", "basevertex", "compute",
+};"""
+
+NEW_MULTIDRAW_ORDER = """const char* const k_md_default_global_order[] = {
+    // ZLAUNCHER_IOS_DRIVER_PREFERRED_MULTIDRAW_DEFAULT
+    // Prefer a supported batched driver path; keep the universally available unroll path as the fallback.
+    "native", "multiindirect", "multibasevertex", "multiarrays", "indirect", "basevertex", "unroll", "compute",
 };"""
 
 
@@ -119,13 +126,21 @@ def patch_source(source: str) -> str:
             raise ValueError("Existing Z Launcher MobileGlues Apple patch is incomplete or has unexpected defaults.")
 
     if MULTIDRAW_MARKER not in source:
-        if OLD_MULTIDRAW_ORDER not in source:
+        if LEGACY_MULTIDRAW_MARKER in source:
+            if LEGACY_MULTIDRAW_ORDER not in source:
+                raise ValueError("Existing legacy Z Launcher MobileGlues MultiDraw patch is incomplete.")
+            source = source.replace(LEGACY_MULTIDRAW_ORDER, NEW_MULTIDRAW_ORDER, 1)
+        elif OLD_MULTIDRAW_ORDER in source:
+            source = source.replace(OLD_MULTIDRAW_ORDER, NEW_MULTIDRAW_ORDER, 1)
+        else:
             raise ValueError(
                 "MobileGlues MultiDraw default order does not match the pinned 2.0.1 source. "
                 "Refusing to patch an unknown source revision."
             )
-        source = source.replace(OLD_MULTIDRAW_ORDER, NEW_MULTIDRAW_ORDER, 1)
-    elif '"unroll", "native", "multiarrays", "multiindirect"' not in source:
+    elif (
+        '"native", "multiindirect", "multibasevertex", "multiarrays"' not in source
+        or '"basevertex", "unroll", "compute"' not in source
+    ):
         raise ValueError("Existing Z Launcher MobileGlues MultiDraw patch is incomplete.")
 
     return source
@@ -146,11 +161,11 @@ def main() -> int:
         raise SystemExit(str(error)) from error
 
     if patched == source:
-        print("MobileGlues 2.0.1 iOS safe config and MultiDraw defaults already applied.")
+        print("MobileGlues 2.0.1 iOS safe config and driver-preferred MultiDraw order already applied.")
         return 0
 
     target.write_text(patched, encoding="utf-8")
-    print("Applied Z Launcher iOS config bridge and GLES 3.0-safe MultiDraw defaults.")
+    print("Applied Z Launcher iOS config bridge and capability-gated, driver-preferred MultiDraw defaults.")
     return 0
 
 

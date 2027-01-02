@@ -55,12 +55,66 @@ assert 'success ? config_get_int("customGLVersion") : -1' in patched
 assert "if (customGLVersionInt < 0) customGLVersionInt = 33;" in patched
 assert "if (!validCustomVersion) customGLVersionInt = 33;" in patched
 
-# GLES 3.0 has no core indirect draw. The unrolled implementation must be the
-# first safe fallback for the list-taking MultiDraw entry points; custom JSON
-# orders are still parsed by upstream and are not overwritten by this default.
-assert '"unroll", "native", "multiarrays", "multiindirect"' in patched
+# MobileGlues walks this preference order and chooses the first supported
+# backend. Unroll is always available, so forcing it to the front bypasses a
+# supported batched driver path and adds avoidable CPU draw-call overhead.
+expected_multidraw_order = (
+    '"native", "multiindirect", "multibasevertex", "multiarrays", '
+    '"indirect", "basevertex", "unroll", "compute"'
+)
+assert expected_multidraw_order in patched
+assert '"unroll", "native"' not in patched
 assert "parse_multidraw_orders();" in patched
 assert 'md_config_string("multidrawOrder")' in patched
+
+# Verify the pinned upstream selector still chooses the first supported backend.
+upstream_settings = ROOT / "Natives/external/MobileGlues/MobileGlues-cpp/config/settings.cpp"
+if upstream_settings.is_file():
+    upstream_source = upstream_settings.read_text(encoding="utf-8")
+    assert expected_multidraw_order in upstream_source, "Pinned upstream MultiDraw default changed; review before patching."
+    assert "case B::Unroll:\n        return true;" in upstream_source
+    assert "if (!md_backend_available(e, cand, md_caps)) continue;" in upstream_source
+
+# Migrate worktrees that still contain the older unroll-first patch.
+legacy_order = """const char* const k_md_default_global_order[] = {
+    // ZLAUNCHER_IOS_ES30_SAFE_MULTIDRAW_DEFAULT
+    // Put the always-available unrolled implementation first for list-based APIs.
+    // Upstream capability filtering still permits a faster backend if configured.
+    "unroll", "native", "multiarrays", "multiindirect", "multibasevertex", "indirect", "basevertex", "compute",
+};"""
+legacy_fixture = fixture.replace(
+    """const char* const k_md_default_global_order[] = {
+    "native", "multiindirect", "multibasevertex", "multiarrays", "indirect", "basevertex", "unroll", "compute",
+};""",
+    legacy_order,
+    1,
+)
+assert legacy_fixture != fixture, "The old unroll-first fixture was not constructed."
+with tempfile.TemporaryDirectory(prefix="zlauncher-mobileglues-legacy-") as temp:
+    source_path = Path(temp) / "settings.cpp"
+    source_path.write_text(legacy_fixture, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(PATCH), str(source_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    migrated = source_path.read_text(encoding="utf-8")
+    assert expected_multidraw_order in migrated
+    assert '"unroll", "native"' not in migrated
+
+# Re-applying the patch is safe and must not change the source a second time.
+with tempfile.TemporaryDirectory(prefix="zlauncher-mobileglues-idempotent-") as temp:
+    source_path = Path(temp) / "settings.cpp"
+    source_path.write_text(patched, encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(PATCH), str(source_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert source_path.read_text(encoding="utf-8") == patched
 
 # The obsolete v1 environment variable is user-customizable, not a v2 API.
 java = (ROOT / "Natives/JavaLauncher.m").read_text(encoding="utf-8")
