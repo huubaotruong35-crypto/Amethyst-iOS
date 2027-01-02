@@ -47,9 +47,19 @@ static NSString *ZLHardwareMachineIdentifier(void) {
 
 static NSInteger ZLParseMinecraftVersionForRenderPolicy(NSString *version) {
     if (![version isKindOfClass:NSString.class] || version.length == 0) return 0;
+    NSString *pattern = nil;
+    if ([version hasPrefix:@"fabric-loader-"] || [version hasPrefix:@"quilt-loader-"]) {
+        // Fabric and Quilt IDs put the Minecraft version at the end.
+        pattern = @"([0-9]+)\\.([0-9]+)(?:\\.[0-9]+)?$";
+    } else if ([version hasPrefix:@"neoforge-"]) {
+        // A NeoForge ID encodes its loader version, not the Minecraft version.
+        return 0;
+    } else {
+        // Vanilla and Forge IDs put the Minecraft version at the start.
+        pattern = @"^([0-9]+)\\.([0-9]+)";
+    }
     NSRegularExpression *expression = [NSRegularExpression
-        regularExpressionWithPattern:@"([0-9]+)\\.([0-9]+)"
-        options:0 error:nil];
+        regularExpressionWithPattern:pattern options:0 error:nil];
     NSTextCheckingResult *match = [expression firstMatchInString:version
         options:0 range:NSMakeRange(0, version.length)];
     if (!match || match.numberOfRanges < 3) return 0;

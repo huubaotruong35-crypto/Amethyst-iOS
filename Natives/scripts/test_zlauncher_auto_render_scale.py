@@ -8,6 +8,14 @@ settings = Path("Natives/LauncherPreferencesViewController.m").read_text(encodin
 
 assert "ZLHardwareMachineIdentifier" in surface
 assert "ZLRecommendedRenderScaleForCurrentDevice" in surface
+version_parser = surface[
+    surface.index("static NSInteger ZLParseMinecraftVersionForRenderPolicy"):
+    surface.index("static CGFloat ZLRecommendedRenderScaleForCurrentDevice")
+]
+assert 'hasPrefix:@"fabric-loader-"] || [version hasPrefix:@"quilt-loader-"' in version_parser
+assert 'hasPrefix:@"neoforge-"' in version_parser
+assert "Minecraft version at the end" in version_parser
+assert "not the Minecraft version" in version_parser
 assert 'hasPrefix:@"iPhone11,"' in surface
 assert "scale = 0.65" in surface
 assert "nativeMegapixels" in surface
