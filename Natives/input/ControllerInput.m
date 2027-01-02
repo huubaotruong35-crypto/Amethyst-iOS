@@ -207,7 +207,7 @@ BOOL leftShiftHeld;
     CGFloat frameTime = CACurrentMediaTime();
     // GameController automatically performs deadzone calculations
     // so we just take the raw input
-    if (lastFrameTime != 0 && (lastXValue != 0 || lastYValue != 0)) {
+    if (lastXValue != 0 || lastYValue != 0) {
         CGFloat acceleration = pow(MathUtils_dist(0, 0, lastXValue, lastYValue), MOUSE_MAX_ACCELERATION); // magnitude
         if (acceleration > 1) acceleration = 1;
 
