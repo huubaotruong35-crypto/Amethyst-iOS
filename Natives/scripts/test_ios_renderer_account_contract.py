@@ -88,8 +88,13 @@ assert '<string>org.angelauramc.amethyst</string>' in info_plist
 assert '$(OUTPUTDIR)/ZLauncher-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX' in makefile
 assert 'ZLauncher-slimmed-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX' in makefile
 assert 'ZLauncher-$(VERSION)-$(PLATFORM_NAME)-trollstore.tipa' in makefile
-assert "ZLauncher-slimmed-*-ios.ipa" in workflow
-assert "ZLauncher-slimmed-*-ios-trollstore.tipa" in workflow
-assert "org.angelauramc.amethyst.slimmed-*-ios.ipa" not in workflow
+# CI must publish only the runtime-complete Z Launcher package variants.
+assert "Verify full runtime-complete build outputs" in workflow
+assert "ZLauncher-*-ios.ipa" in workflow
+assert "ZLauncher-*-ios-trollstore.tipa" in workflow
+assert "SLIMMED=1" not in workflow
+assert "export SLIMMED" not in workflow
+assert "path: artifacts/ZLauncher-*-ios.ipa" in workflow
+assert "path: artifacts/ZLauncher-*-ios-trollstore.tipa" in workflow
 
 print("Renderer, account, JIT and branding contract checks passed")
