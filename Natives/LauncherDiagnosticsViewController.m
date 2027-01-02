@@ -147,7 +147,11 @@ extern NSNotificationName const ZLauncherGameDidExitWithErrorNotification;
 - (void)reloadDiagnostics {
     NSError *pathError = nil;
     NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
-    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"latest-release";
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
+                                                                  versionIdentifier:versionID
+                                                                              error:&pathError];
     self.gameDirectory = gameDirectory;
 
     if (gameDirectory.length == 0) {

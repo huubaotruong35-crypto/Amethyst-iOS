@@ -216,7 +216,11 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
 - (void)importMinecraftServers {
     NSError *pathError = nil;
     NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
-    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"latest-release";
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
+                                                                  versionIdentifier:versionID
+                                                                              error:&pathError];
     if (gameDirectory.length == 0) {
         [self showMessage:@"Cannot import servers" message:pathError.localizedDescription ?: @"The selected installation folder is unavailable."];
         return;
@@ -280,7 +284,11 @@ static const NSUInteger ZLServerArchiveMaximumEntries = 500;
 - (void)syncSavedServersToCurrentInstallation {
     NSError *pathError = nil;
     NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
-    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"latest-release";
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
+                                                                  versionIdentifier:versionID
+                                                                              error:&pathError];
     if (gameDirectory.length == 0) {
         [self showMessage:@"Server sync failed" message:pathError.localizedDescription ?: @"The selected installation folder is unavailable."];
         return;

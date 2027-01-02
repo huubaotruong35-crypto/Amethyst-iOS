@@ -12,6 +12,8 @@ content = (root / "LauncherContentLibraryViewController.m").read_text(encoding="
 worlds = (root / "LauncherWorldManagerViewController.m").read_text(encoding="utf-8")
 renderer = (root / "LauncherRendererSettingsViewController.m").read_text(encoding="utf-8")
 tools = (Path("JavaApp") / "src/launcher/net/kdt/pojavlaunch/Tools.java").read_text(encoding="utf-8")
+diagnostics = (root / "LauncherDiagnosticsViewController.m").read_text(encoding="utf-8")
+server_manager = (root / "LauncherServerManagerViewController.m").read_text(encoding="utf-8")
 
 assert "versionIdentifier:(NSString *)versionIdentifier" in game_data_h
 assert "versionIsolation" in game_data and "versionIsolationSourceVersion" in game_data
@@ -45,5 +47,28 @@ assert "versionIdentifier:self.activeVersionID" in renderer
 library_method = content[content.index("- (NSString *)gameDirectoryForSelectedProfile"):content.index("- (NSString *)targetFolderName")]
 assert "self.gameVersionFilter" not in library_method
 assert '"version-data", @".zlauncher"' in (root / "LauncherProfilesViewController.m").read_text(encoding="utf-8")
+
+# Diagnostics, imported servers and server.dat sync must follow the selected
+# installed version rather than the old installation-wide data root.
+diagnostics_reload = diagnostics[
+    diagnostics.index("- (void)reloadDiagnostics {"):
+    diagnostics.index("- (NSInteger)numberOfSectionsInTableView:")
+]
+assert 'NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]' in diagnostics_reload
+assert "versionIdentifier:versionID" in diagnostics_reload
+
+server_import = server_manager[
+    server_manager.index("- (void)importMinecraftServers {"):
+    server_manager.index("- (void)confirmSyncServersToCurrentInstallation {")
+]
+assert 'NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]' in server_import
+assert "versionIdentifier:versionID" in server_import
+
+server_sync = server_manager[
+    server_manager.index("- (void)syncSavedServersToCurrentInstallation {"):
+    server_manager.index("- (void)exportMinecraftServers {")
+]
+assert 'NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]' in server_sync
+assert "versionIdentifier:versionID" in server_sync
 
 print("All per-installed-version game-data isolation contracts passed.")
