@@ -161,7 +161,7 @@ assert "NSMutableArray *loaded = [api searchModWithFilters:filterSnapshot previo
 assert "self.activeAPI = api;" in modpack_search_method
 
 # User-facing docs must match the actual iOS capabilities and known limitations.
-assert "CurseForge Minecraft-mod catalog" in readme
+assert "CurseForge mods/modpacks" in readme and "CurseForge supports Minecraft mods and modpacks" in readme
 assert "stored in iOS Keychain" in readme
 assert "Fabric/Quilt installer and Forge/NeoForge installer" in readme
 assert "renderer-backed FPS number/chart" in readme
