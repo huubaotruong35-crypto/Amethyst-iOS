@@ -230,23 +230,58 @@ def _api_json(url: str, token: str) -> dict[str, Any]:
     return payload
 
 
-def _download_artifact(url: str, token: str, destination: Path) -> None:
-    request = urllib.request.Request(url, headers={
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Keep the GitHub bearer token scoped to the GitHub API host.
+        return None
+
+
+def _open_artifact_response(url: str, token: str):
+    api_request = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {token}",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "ZLauncher-JRE-Restore/1.0",
     })
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
-        with urllib.request.urlopen(request, timeout=90) as response, destination.open("xb") as output:
+        return opener.open(api_request, timeout=90)
+    except urllib.error.HTTPError as redirect:
+        try:
+            if redirect.code not in (301, 302, 303, 307, 308):
+                raise
+            location = redirect.headers.get("Location")
+        finally:
+            redirect.close()
+
+        if not location:
+            raise RuntimeBundleError("GitHub artifact response did not include a signed download URL")
+        parsed = urllib.parse.urlsplit(location)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not host.endswith(".blob.core.windows.net"):
+            raise RuntimeBundleError("GitHub artifact redirected to an untrusted storage host")
+
+        # The Location URL carries its own short-lived storage signature.
+        # Never forward the GitHub bearer token to the blob host.
+        signed_request = urllib.request.Request(location, headers={
+            "Accept": "application/octet-stream",
+            "User-Agent": "ZLauncher-JRE-Restore/1.0",
+        })
+        return urllib.request.urlopen(signed_request, timeout=90)
+
+
+def _download_artifact(url: str, token: str, destination: Path) -> None:
+    try:
+        with _open_artifact_response(url, token) as response, destination.open("xb") as output:
             length = response.headers.get("Content-Length")
             if length and int(length) > MAX_ARTIFACT_BYTES:
                 raise RuntimeBundleError("Previous build artifact exceeds the 512 MiB safety limit")
             shutil.copyfileobj(response, output, length=CHUNK_SIZE)
+    except RuntimeBundleError:
+        destination.unlink(missing_ok=True)
+        raise
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         destination.unlink(missing_ok=True)
-        if isinstance(exc, RuntimeBundleError):
-            raise
         raise RuntimeBundleError(f"Cannot download prior build artifact: {exc}") from exc
 
 

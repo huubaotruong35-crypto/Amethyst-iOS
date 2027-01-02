@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+from email.message import Message
 import shutil
 import sys
 import tempfile
@@ -123,6 +124,64 @@ class RestoreJreRuntimesTests(unittest.TestCase):
                 )
             self.assertEqual(name, "z-launcher-ios-debug-new")
             self.assertEqual(restore.validate_runtime_set(root / "depends"), (True, []))
+
+    def test_signed_blob_redirect_does_not_receive_github_bearer_token(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            destination = root / "debug.zip"
+            signed_url = "https://runtime-cache.blob.core.windows.net/container/artifact.zip?sig=temporary"
+            github_request_url = "https://api.github.com/repos/owner/repo/actions/artifacts/1/zip"
+
+            class RedirectingOpener:
+                def open(self, request, timeout=0):
+                    self.request = request
+                    headers = Message()
+                    headers["Location"] = signed_url
+                    raise restore.urllib.error.HTTPError(
+                        github_request_url, 302, "Found", headers, None
+                    )
+
+            class BlobResponse(io.BytesIO):
+                headers = {"Content-Length": "8"}
+
+            opener = RedirectingOpener()
+            signed_requests = []
+
+            def open_signed(request, timeout=0):
+                signed_requests.append(request)
+                return BlobResponse(b"debugzip")
+
+            with mock.patch.object(restore.urllib.request, "build_opener", return_value=opener), mock.patch.object(
+                restore.urllib.request, "urlopen", side_effect=open_signed
+            ):
+                restore._download_artifact(github_request_url, "github-secret", destination)
+
+            self.assertEqual(opener.request.get_header("Authorization"), "Bearer github-secret")
+            self.assertEqual(len(signed_requests), 1)
+            self.assertIsNone(signed_requests[0].get_header("Authorization"))
+            self.assertEqual(destination.read_bytes(), b"debugzip")
+
+    def test_rejects_untrusted_artifact_redirect_hosts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            destination = root / "debug.zip"
+            github_request_url = "https://api.github.com/repos/owner/repo/actions/artifacts/1/zip"
+
+            class RedirectingOpener:
+                def open(self, request, timeout=0):
+                    headers = Message()
+                    headers["Location"] = "https://evil.example/payload.zip"
+                    raise restore.urllib.error.HTTPError(
+                        github_request_url, 302, "Found", headers, None
+                    )
+
+            with mock.patch.object(restore.urllib.request, "build_opener", return_value=RedirectingOpener()), mock.patch.object(
+                restore.urllib.request, "urlopen"
+            ) as open_signed:
+                with self.assertRaises(restore.RuntimeBundleError):
+                    restore._download_artifact(github_request_url, "github-secret", destination)
+                open_signed.assert_not_called()
+            self.assertFalse(destination.exists())
 
     def test_partial_cache_is_removed_before_makefile_fallback(self):
         with tempfile.TemporaryDirectory() as temp:
