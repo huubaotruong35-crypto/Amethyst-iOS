@@ -20,7 +20,7 @@ Z Launcher is an independent, iOS-first Minecraft: Java Edition launcher. It com
 | **SDL3 / Vulkan** | Dedicated iOS SDL3 + LWJGL 3.4.3 + MoltenVK build path for newer Minecraft versions. Treat this path as experimental until its IPA passes CI and is tested on a real device. |
 | **Mod library** | Modrinth discovery for mods, modpacks, resource packs and shaders, plus a CurseForge Minecraft-mod catalog with version/loader filters, plus CurseForge modpack discovery and staged installation. CurseForge requires the user's own API key, stored in iOS Keychain. |
 | **Modpack imports** | Modrinth `.mrpack`, CurseForge export ZIP (official API resolution for required files; user key required), and guarded raw ZIP imports for supported game folders. Failed imports clean up their isolated destination. |
-| **Mod loaders** | Fabric/Quilt metadata and Forge/NeoForge installer handoff. CurseForge packs record their exact Forge/NeoForge requirement and block Play until that loader metadata exists in the selected isolated installation. |
+| **Mod loaders** | Fabric/Quilt installer and Forge/NeoForge installer handoff. CurseForge packs prepare Fabric/Quilt metadata in the instance and record exact Forge/NeoForge requirements; Play is blocked until the matching loader metadata exists in that isolated installation. |
 | **In-game HUD** | Top-center renderer-backed FPS number/chart, optional app resident-memory readout and opacity control. Unsupported presentation paths show `FPS --` rather than fabricated numbers. |
 | **Worlds & files** | World browsing, backup, restore, duplicate, rename and export, plus a file manager and text editor. |
 | **Multiplayer** | Server bookmarks, import/export, connection checks and MOTD display. |
