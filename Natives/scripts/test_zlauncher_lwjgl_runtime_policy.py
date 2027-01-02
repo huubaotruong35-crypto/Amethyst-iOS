@@ -14,7 +14,7 @@ assert "versionedFrameworksPath, frameworksPath" in launcher
 assert "versionedLibrariesPath, librariesPath" in launcher
 assert 'stringWithFormat:@"-Duser.dir=%@", effectiveGameDirectory' in launcher
 assert '"glfwBridge": "zlauncher-ios"' in build
-assert 'manifest["glfwBridge"]' in build
+assert 'for key in ("lwjglVersion", "glfwBridge", "sdlVersion", "moltenVKVersion"):' in build
 assert "org/lwjgl/glfw/GLFW.class" in build
 assert "python3 Natives/scripts/test_zlauncher_lwjgl_runtime_policy.py" in workflow
 print("All matched LWJGL runtime policy contracts passed.")
