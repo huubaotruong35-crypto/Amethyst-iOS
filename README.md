@@ -14,16 +14,16 @@ Z Launcher is an independent, iOS-first Minecraft: Java Edition launcher. It com
 
 | Area | Current capabilities |
 |---|---|
-| **Home & profiles** | Z-branded dashboard, installation/profile selection, launch preflight and isolated installation folders. |
+| **Home & profiles** | Z-branded dashboard, installation/profile selection, launch preflight, and separate per-version user data (saves, mods, configs, resource packs, shaders and options) inside each installation. Shared `versions/`, `libraries/` and `assets/` metadata avoids duplicating large downloads. |
 | **Java & JIT** | Java 8, 17, 21 and 25 runtime management; JIT readiness/status guidance. JIT still depends on the device, signing method and a compatible helper. |
 | **Graphics** | GL4ES, MetalANGLE and MobileGlues configuration, per-version overrides and a compatibility-based Auto policy. |
 | **SDL3 / Vulkan** | Dedicated iOS SDL3 + LWJGL 3.4.3 + MoltenVK build path for newer Minecraft versions. Treat this path as experimental until its IPA passes CI and is tested on a real device. |
-| **Mod library** | Modrinth discovery for mods, modpacks, resource packs and shaders, plus a CurseForge Minecraft-mod catalog with version/loader filters and staged, dependency-aware installation. CurseForge requires the user's own API key, stored in iOS Keychain. |
-| **Modpack imports** | Modrinth `.mrpack` imports and guarded raw ZIP imports for supported game folders. Unsupported formats are rejected rather than reported as installed. |
-| **Mod loaders** | Fabric/Quilt installer and Forge/NeoForge installer download + launcher handoff. Specific game/loader combinations still need compatibility testing. |
+| **Mod library** | Modrinth discovery for mods, modpacks, resource packs and shaders; a one-tap iOS-safe FPS pack for exact Fabric/Quilt releases (Lithium, FerriteCore, ImmediatelyFast); and CurseForge mods/modpacks with version/loader filters and staged installation. The installed-content manager updates only the affected row after enable/disable/delete instead of rescanning both content folders. CurseForge requires the user's own API key, stored in iOS Keychain. |
+| **Modpack imports** | Modrinth `.mrpack`, CurseForge export ZIP (official API resolution for required files; user key required), and guarded raw ZIP imports for supported game folders. Failed imports clean up their isolated destination. |
+| **Mod loaders** | Fabric/Quilt installer and Forge/NeoForge installer handoff. CurseForge packs prepare Fabric/Quilt metadata in the instance and record exact Forge/NeoForge requirements; Play is blocked until the matching loader metadata exists in that isolated installation. |
 | **In-game HUD** | Top-center renderer-backed FPS number/chart, optional app resident-memory readout and opacity control. Unsupported presentation paths show `FPS --` rather than fabricated numbers. |
-| **Worlds & files** | World browsing, backup, restore, duplicate, rename and export, plus a file manager and text editor. |
-| **Multiplayer** | Server bookmarks, import/export, connection checks and MOTD display. |
+| **Worlds & files** | World browsing, backup, restore, duplicate, rename and export; automatic snapshots are retained separately for each Minecraft version; large world imports, backups and restores show byte progress and support safe cancellation. Also includes a file manager and text editor. |
+| **Multiplayer** | Server bookmarks with search and online/offline filters, Minecraft `servers.dat` import/export, portable JSON backups (share/import), connection checks and MOTD display. |
 | **Touch controls** | Native layout editor, import/export, undo and safety checks for the inherited control-layout format. |
 | **Diagnostics** | Log and crash-report viewer, redacted report tools and Crash Detective hints based on recent log output. |
 
@@ -40,7 +40,7 @@ Renderer choice is version- and mod-dependent. The Auto option is a compatibilit
 | **MobileGlues 2.0.1** | Modern OpenGL and graphics-heavy mod stacks | iOS-specific build; compatibility checks apply. |
 | **SDL3 + LWJGL 3.4.3 + MoltenVK 1.4.2** | Newer SDL3/Vulkan launch path | Experimental until the matching package and on-device launch are verified. |
 
-The launcher reads the selected Minecraft version's resolved metadata and checks the expected Java/LWJGL/backend combination before launch. It deliberately avoids mixing Java classes and native libraries from unrelated LWJGL releases.
+The one-tap iOS FPS pack is limited to approved client-side Lithium, FerriteCore and ImmediatelyFast releases matching the selected Minecraft version and Fabric/Quilt loader. Sodium is intentionally excluded until its OpenGL translation-layer compatibility is validated on the iOS renderer stack. The launcher reads the selected Minecraft version's resolved metadata and checks the expected Java/LWJGL/backend combination before launch. It deliberately avoids mixing Java classes and native libraries from unrelated LWJGL releases.
 
 Android GPU drivers and `.so` files are not iOS renderer plug-ins. Z Launcher does not offer Android-only drivers such as Turnip, Freedreno or Panfrost as iOS options.
 
@@ -48,12 +48,12 @@ Android GPU drivers and `.so` files are not iOS renderer plug-ins. Z Launcher do
 
 The following areas remain incomplete or need broader device testing:
 
-- Separate `.minecraft` game directories for each Minecraft version inside one installation. Profiles can have separate game-data folders, but Z does not automatically create a distinct folder for every version.
+- Full independent installation roots for every Minecraft version. Z isolates each version's player data, mods and settings under `version-data/<version-id>`, while sharing the installation's `versions/`, `libraries/` and `assets/` download cache; fully separate copies of those large metadata/download folders are not created.
 - Full frame-time and GPU telemetry across all renderers. The current HUD reports successful renderer frame submissions for supported paths; SDL3/Vulkan has no safe generic capture hook and therefore displays `FPS --`.
 - A published, repeatable compatibility matrix covering every Minecraft release, loader, modpack, renderer and iPhone/iPad model.
 - Some Forge/NeoForge and mod combinations may still need manual troubleshooting even though their installer flows are present.
 
-CurseForge browsing is already integrated for Minecraft mods. The user supplies an approved API key in the catalog; Z stores it in iOS Keychain and does not bundle a shared key in the app. Modrinth remains the provider for modpacks, resource packs and shaders.
+CurseForge supports Minecraft mods and modpacks through the user's approved API key, stored in iOS Keychain; Z does not bundle a shared key. Modrinth remains the provider for resource packs and shaders. CurseForge modpacks can install required files and overrides into an isolated profile. Fabric/Quilt metadata is prepared by the launcher; Forge/NeoForge still require the user to run the matching built-in installer for the exact version. Play remains blocked until the required loader metadata is present in that profile.
 
 When an import or compatibility path is unsupported, the launcher should say so rather than silently produce a broken profile.
 
@@ -65,8 +65,8 @@ When an import or compatibility path is unsupported, the launcher should say so 
 2. Select a successful run for the branch or commit you want.
 3. Confirm that build, archive verification and artifact upload steps all succeeded.
 4. Download the matching artifact:
-   - **Sideload IPA:** SideStore, AltStore or another compatible signer.
-   - **TrollStore TIPA:** only for devices and iOS versions supported by TrollStore.
+   - **Sideload IPA (full):** one runtime-complete IPA for SideStore, AltStore or another compatible signer. It bundles Java 8, 17, 21 and 25; the smaller runtime-omitting Lite package is no longer published.
+   - **TrollStore TIPA (full):** one runtime-complete TIPA, only for devices and iOS versions supported by TrollStore.
    - **Debug/runtime bundle:** diagnostic symbols and bundled runtime files.
 5. Install using a trusted tool and follow its signing/JIT requirements.
 

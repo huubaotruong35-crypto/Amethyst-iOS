@@ -74,6 +74,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [ ] Audit old loader installers and historical metadata edge cases; a version appearing in Mojang's manifest does not guarantee every mod loader or renderer supports it.
 
 ### Content library and add-on installation
+- [x] Add an iOS-safe 1-Click FPS Pack for exact Minecraft + Fabric/Quilt releases; resolve Lithium, FerriteCore and ImmediatelyFast with their required dependencies before installation, verify HTTPS/checksums, and reuse the resumable dependency queue. Sodium remains excluded until iOS OpenGL translation compatibility is proven.
 - [x] Modrinth search for mods, modpacks, resource packs, and shaders.
 - [x] Modrinth project-type, exact Minecraft-version, and loader filters.
 - [x] Paginated version choices rather than limiting users to the first eight versions.
@@ -155,7 +156,7 @@ The target experience is high visual and functional parity with Zalith Launcher 
 - [x] Sort world saves by last played while falling back to the folder modification time for unsupported legacy metadata.
 - [x] Validate imported world folders before copying, reject symbolic links and path escapes, enforce file-count/size bounds, and recheck copied world metadata.
 - [x] Import and duplicate saves through hidden staging folders, verify copied metadata, then move into place without overwriting a destination that appeared during the copy.
-- [ ] Add backup/restore and byte-level progress/cancel controls for very large world copies.
+- [x] Add byte-level progress and safe cancellation to world import, backup and restore; copy through verified staging and preserve/rollback the active save before committing.
 
 ## Competitor feature review (iOS-adapted)
 

@@ -112,6 +112,16 @@ static int ZLConnectWithTimeout(NSString *host, uint16_t port, NSString **failur
         int fd = socket(entry->ai_family, entry->ai_socktype, entry->ai_protocol);
         if (fd < 0) continue;
 
+#ifdef SO_NOSIGPIPE
+        // A server may close its socket while we are sending the next ping frame.
+        // Convert that condition to EPIPE instead of terminating the launcher process.
+        int noSigPipe = 1;
+        if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe)) != 0) {
+            close(fd);
+            continue;
+        }
+#endif
+
         int flags = fcntl(fd, F_GETFL, 0);
         if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
         int connectResult = connect(fd, entry->ai_addr, entry->ai_addrlen);

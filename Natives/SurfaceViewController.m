@@ -31,7 +31,100 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
+
+
+static NSString *ZLHardwareMachineIdentifier(void) {
+    char machine[128] = {0};
+    size_t length = sizeof(machine);
+    if (sysctlbyname("hw.machine", machine, &length, NULL, 0) != 0 || machine[0] == '\0') {
+        return @"unknown";
+    }
+    return [NSString stringWithUTF8String:machine] ?: @"unknown";
+}
+
+static NSInteger ZLParseMinecraftVersionForRenderPolicy(NSString *version) {
+    if (![version isKindOfClass:NSString.class] || version.length == 0) return 0;
+    NSString *pattern = nil;
+    if ([version hasPrefix:@"fabric-loader-"] || [version hasPrefix:@"quilt-loader-"]) {
+        // Fabric and Quilt IDs put the Minecraft version at the end.
+        pattern = @"([0-9]+)\\.([0-9]+)(?:\\.[0-9]+)?$";
+    } else if ([version hasPrefix:@"neoforge-"]) {
+        // A NeoForge ID encodes its loader version, not the Minecraft version.
+        return 0;
+    } else {
+        // Vanilla and Forge IDs put the Minecraft version at the start.
+        pattern = @"^([0-9]+)\\.([0-9]+)";
+    }
+    NSRegularExpression *expression = [NSRegularExpression
+        regularExpressionWithPattern:pattern options:0 error:nil];
+    NSTextCheckingResult *match = [expression firstMatchInString:version
+        options:0 range:NSMakeRange(0, version.length)];
+    if (!match || match.numberOfRanges < 3) return 0;
+    NSInteger major = [[version substringWithRange:[match rangeAtIndex:1]] integerValue];
+    NSInteger minor = [[version substringWithRange:[match rangeAtIndex:2]] integerValue];
+    if (major <= 0 || minor < 0) return 0;
+    return major * 100 + minor;
+}
+
+static CGFloat ZLRecommendedRenderScaleForCurrentDevice(void) {
+    NSString *machine = ZLHardwareMachineIdentifier();
+    CGFloat scale = 0.70;
+
+    // Calibrated starting points by Apple SoC generation. Unknown devices use
+    // a conservative starting point and may still be adjusted manually.
+    if ([machine hasPrefix:@"iPhone11,"]) {
+        scale = 0.65; // A12: XS / XS Max / XR
+    } else if ([machine hasPrefix:@"iPhone12,"]) {
+        scale = 0.72; // A13: iPhone 11 family
+    } else if ([machine hasPrefix:@"iPhone13,"]) {
+        scale = [machine isEqualToString:@"iPhone13,1"] ? 0.78 : 0.80; // A14 / A15
+    } else if ([machine hasPrefix:@"iPhone14,"]) {
+        scale = 0.82; // A15 generation
+    } else if ([machine hasPrefix:@"iPhone15,"]) {
+        scale = [machine isEqualToString:@"iPhone15,2"] || [machine isEqualToString:@"iPhone15,3"]
+            ? 0.88 : 0.85; // A17 Pro / A16
+    } else if ([machine hasPrefix:@"iPhone16,"]) {
+        scale = 0.90; // A18 family
+    } else if ([machine hasPrefix:@"iPhone17,"]) {
+        scale = 0.92; // newer Apple silicon iPhones
+    }
+
+    CGSize nativeSize = UIScreen.mainScreen.nativeBounds.size;
+    CGFloat nativeMegapixels = (nativeSize.width * nativeSize.height) / 1000000.0;
+    if (nativeMegapixels >= 3.6) {
+        scale -= 0.04;
+    } else if (nativeMegapixels <= 1.6) {
+        scale += 0.06;
+    } else if (nativeMegapixels <= 2.4) {
+        scale += 0.03;
+    }
+
+    if (NSProcessInfo.processInfo.physicalMemory <= (4ULL * 1024ULL * 1024ULL * 1024ULL) &&
+        scale > 0.70) {
+        scale -= 0.03;
+    }
+
+    NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
+    NSString *version = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"";
+    NSInteger versionCode = ZLParseMinecraftVersionForRenderPolicy(version);
+    NSString *renderer = [[PLProfiles resolveKeyForCurrentProfile:@"renderer"] description].lowercaseString;
+    if (versionCode > 0 && versionCode < 117 && [renderer containsString:@"gl4es"]) {
+        scale += 0.05; // Older GL4ES titles are generally less demanding on the render path.
+    }
+
+    // Round to 5% increments to avoid unstable, device-specific fractional values.
+    NSInteger percentage = (NSInteger)lroundf((float)(scale * 100.0 / 5.0)) * 5;
+    percentage = MAX(55, MIN(95, percentage));
+    NSLog(@"[Graphics] Automatic render scale: %ld%% | device=%@ | native=%.2f MP | Minecraft=%@ | renderer=%@",
+          (long)percentage, machine, nativeMegapixels, version.length ? version : @"unknown",
+          renderer.length ? renderer : @"unknown");
+    return percentage / 100.0;
+}
+NSNotificationName const ZLauncherGameDidExitWithErrorNotification = @"ZLauncherGameDidExitWithError";
 
 int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *buffer, size_t buffersize);
 #define MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT        6
@@ -160,8 +253,22 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
         [safeProfileName isEqualToString:@".."]) safeProfileName = [@"default" mutableCopy];
 
     NSString *profileBackupRoot = [backupRoot stringByAppendingPathComponent:safeProfileName];
+    NSString *rawVersionName = [versionIdentifier isKindOfClass:NSString.class] ? versionIdentifier : @"unknown";
+    NSMutableString *safeVersionName = [NSMutableString string];
+    for (NSUInteger index = 0; index < rawVersionName.length && safeVersionName.length < 64; index++) {
+        unichar character = [rawVersionName characterAtIndex:index];
+        unichar safeCharacter = [allowed characterIsMember:character] ? character : (unichar)'_';
+        [safeVersionName appendFormat:@"%C", safeCharacter];
+    }
+    if (safeVersionName.length == 0 || [safeVersionName isEqualToString:@"."] ||
+        [safeVersionName isEqualToString:@".."]) safeVersionName = [@"unknown" mutableCopy];
+
+    // Keep retention independent for each Minecraft version so launching one
+    // version cannot prune another version's most recent world snapshots.
+    NSString *versionBackupRoot = [profileBackupRoot stringByAppendingPathComponent:safeVersionName];
     if (!ZLEnsurePlainDirectory(backupRoot, &backupError) ||
-        !ZLEnsurePlainDirectory(profileBackupRoot, &backupError)) {
+        !ZLEnsurePlainDirectory(profileBackupRoot, &backupError) ||
+        !ZLEnsurePlainDirectory(versionBackupRoot, &backupError)) {
         NSLog(@"[WorldBackup] Could not prepare backup directory: %@", backupError.localizedDescription);
         return;
     }
@@ -178,7 +285,7 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
     }
 
     NSString *identifier = NSUUID.UUID.UUIDString;
-    NSString *pendingPath = [profileBackupRoot stringByAppendingPathComponent:
+    NSString *pendingPath = [versionBackupRoot stringByAppendingPathComponent:
         [NSString stringWithFormat:@".pending-%@", identifier]];
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
@@ -187,7 +294,7 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
     NSString *snapshotName = [NSString stringWithFormat:@"snapshot-%@-%@",
                               [formatter stringFromDate:NSDate.date],
                               [identifier substringToIndex:8]];
-    NSString *snapshotPath = [profileBackupRoot stringByAppendingPathComponent:snapshotName];
+    NSString *snapshotPath = [versionBackupRoot stringByAppendingPathComponent:snapshotName];
 
     if (![fileManager createDirectoryAtPath:pendingPath
                 withIntermediateDirectories:NO
@@ -226,7 +333,7 @@ static void ZLCreateWorldBackupAfterGame(NSString *gameDirectory,
     }
 
     // Keep only the three newest completed snapshots per installation.
-    NSArray<NSString *> *entries = [fileManager contentsOfDirectoryAtPath:profileBackupRoot error:nil] ?: @[];
+    NSArray<NSString *> *entries = [fileManager contentsOfDirectoryAtPath:versionBackupRoot error:nil] ?: @[];
     NSMutableArray<NSDictionary *> *snapshots = [NSMutableArray array];
     for (NSString *entry in entries) {
         if (![entry hasPrefix:@"snapshot-"]) continue;
@@ -281,6 +388,7 @@ static GameSurfaceView* pojavWindow;
 @property(nonatomic, strong) ZLauncherFPSMonitor *fpsMonitor;
 @property(nonatomic, strong) ZLauncherFPSOverlayView *fpsOverlayView;
 @property(nonatomic, copy) NSArray<NSLayoutConstraint *> *fpsOverlayConstraints;
+@property(nonatomic) BOOL sdl3FPSCaptureAvailabilitySynced;
 - (void)updateFPSOverlay;
 
 @end
@@ -322,6 +430,7 @@ static GameSurfaceView* pojavWindow;
     }
 
     ZLSetFPSCaptureAvailable(NO);
+    self.sdl3FPSCaptureAvailabilitySynced = NO;
     self.fpsMonitor = [ZLauncherFPSMonitor new];
     // DisplayLink drives input and UI sampling; FPS values come only from successful renderer submissions.
     __weak typeof(self) weakSelf = self;
@@ -331,7 +440,10 @@ static GameSurfaceView* pojavWindow;
         SurfaceViewController *strongSelf = weakSelf;
         if (strongSelf && ZLSDL3IsActive()) {
             ZLSDL3AdoptUIKitWindowIntoView(strongSelf.surfaceView);
-            ZLSetFPSCaptureAvailable(ZLSDL3HasFPSCapture());
+            if (!strongSelf.sdl3FPSCaptureAvailabilitySynced) {
+                ZLSetFPSCaptureAvailable(ZLSDL3HasFPSCapture());
+                strongSelf.sdl3FPSCaptureAvailabilitySynced = YES;
+            }
         }
         if (strongSelf && [strongSelf.fpsMonitor refreshIfNeededIncludingProcessMemory:getPrefBool(@"video.fps_overlay_show_memory")]) {
             [strongSelf updateFPSOverlay];
@@ -624,7 +736,11 @@ static GameSurfaceView* pojavWindow;
         self.surfaceView.frame = self.surfaceView.superview.frame;
     }
 
-    resolutionScale = getPrefFloat(@"video.resolution") / 100.0;
+    BOOL automaticResolution = getPrefBool(@"video.auto_resolution");
+    resolutionScale = automaticResolution
+        ? ZLRecommendedRenderScaleForCurrentDevice()
+        : getPrefFloat(@"video.resolution") / 100.0;
+    resolutionScale = MAX(0.25, MIN(1.50, resolutionScale));
     self.surfaceView.layer.contentsScale = self.screenScale * resolutionScale;
 
     physicalWidth = roundf(self.surfaceView.frame.size.width * self.screenScale);
@@ -679,13 +795,17 @@ static GameSurfaceView* pojavWindow;
 - (void)launchMinecraft {
     NSDictionary *selectedProfile = [PLProfiles.current.selectedProfile copy] ?: @{};
     NSString *selectedProfileName = [PLProfiles.current.selectedProfileName copy] ?: @"default";
+    NSString *versionIdentifier = [self.metadata[@"id"] isKindOfClass:NSString.class]
+        ? self.metadata[@"id"]
+        : ([selectedProfile[@"lastVersionId"] isKindOfClass:NSString.class]
+            ? selectedProfile[@"lastVersionId"] : @"latest-release");
     NSError *gameDirectoryError = nil;
     NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile
+                                                                  versionIdentifier:versionIdentifier
                                                                               error:&gameDirectoryError];
-    NSString *versionIdentifier = [self.metadata[@"id"] isKindOfClass:NSString.class]
-        ? self.metadata[@"id"] : selectedProfile[@"lastVersionId"];
     NSString *username = BaseAuthenticator.current.authData[@"username"];
     NSDictionary *launchMetadata = [self.metadata copy] ?: @{};
+    NSDate *launchStartedAt = [NSDate date];
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         int minVersion = [launchMetadata[@"javaVersion"][@"majorVersion"] intValue];
@@ -700,6 +820,27 @@ static GameSurfaceView* pojavWindow;
             ZLCreateWorldBackupAfterGame(gameDirectory, selectedProfileName, versionIdentifier);
         } else if (gameDirectory.length == 0) {
             NSLog(@"[WorldBackup] Skipped: %@", gameDirectoryError.localizedDescription ?: @"invalid installation path");
+        } else if (exitCode != 0) {
+            NSString *latestLogPath = [gameDirectory stringByAppendingPathComponent:@"latestlog.txt"];
+            NSDictionary *logAttributes = [NSFileManager.defaultManager attributesOfItemAtPath:latestLogPath error:nil];
+            NSDate *logModifiedAt = logAttributes[NSFileModificationDate];
+            BOOL freshReadableLog = [logAttributes[NSFileType] isEqualToString:NSFileTypeRegular] &&
+                [logAttributes[NSFileSize] unsignedLongLongValue] > 0 &&
+                [ZLauncherGameDataUtils isPath:latestLogPath insideDirectory:gameDirectory] &&
+                [logModifiedAt isKindOfClass:NSDate.class] &&
+                [logModifiedAt compare:launchStartedAt] != NSOrderedAscending;
+            if (freshReadableLog) {
+                NSDictionary *exitInfo = @{
+                    @"exitCode": @(exitCode),
+                    @"version": versionIdentifier ?: @"Minecraft"
+                };
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [NSNotificationCenter.defaultCenter
+                        postNotificationName:ZLauncherGameDidExitWithErrorNotification
+                        object:nil
+                        userInfo:exitInfo];
+                });
+            }
         }
     });
 }

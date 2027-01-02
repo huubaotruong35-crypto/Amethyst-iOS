@@ -196,24 +196,30 @@ BOOL leftShiftHeld;
  * Send the new mouse position, computing the delta
  */
 + (void)tick {
+    // Touch-only sessions have no controller cursor work to perform. Avoid a
+    // clock read on every display tick until a stick actually moves.
+    if (lastXValue == 0 && lastYValue == 0) {
+        lastFrameTime = 0;
+        return;
+    }
+
     // There isn't a convenient way to get ns, use ms at this point
     CGFloat frameTime = CACurrentMediaTime();
-    // GameController automatically performs deadzone calculations
-    // so we just take the raw input
-    if (lastFrameTime != 0 && (lastXValue != 0 || lastYValue != 0)) {
-        CGFloat acceleration = pow(MathUtils_dist(0, 0, lastXValue, lastYValue), MOUSE_MAX_ACCELERATION); // magnitude
-        if (acceleration > 1) acceleration = 1;
+    // GameController automatically performs deadzone calculations, so use the raw input.
+    CGFloat acceleration = pow(MathUtils_dist(0, 0, lastXValue, lastYValue), MOUSE_MAX_ACCELERATION); // magnitude
+    if (acceleration > 1) acceleration = 1;
 
-        // Compute delta since last tick time
-        CGFloat deltaX = lastXValue * acceleration * 18;
-        CGFloat deltaY = -lastYValue * acceleration * 18;
-        CGFloat deltaTimeScale = (frameTime - lastFrameTime) / (1.0/60.0); // Scale of 1 = 60Hz
-        deltaX *= deltaTimeScale;
-        deltaY *= deltaTimeScale;
+    // Compute delta since last tick time
+    CGFloat deltaX = lastXValue * acceleration * 18;
+    CGFloat deltaY = -lastYValue * acceleration * 18;
+    CGFloat deltaTimeScale = lastFrameTime != 0
+        ? (frameTime - lastFrameTime) / (1.0/60.0)
+        : 1.0; // First active sample keeps normal 60 Hz movement scaling.
+    deltaX *= deltaTimeScale;
+    deltaY *= deltaTimeScale;
 
-        SurfaceViewController *vc = (id)UIWindow.mainWindow.rootViewController;
-        [vc sendTouchPoint:CGPointMake(deltaX, deltaY) withEvent:ACTION_MOVE_MOTION];
-    }
+    SurfaceViewController *vc = (id)UIWindow.mainWindow.rootViewController;
+    [vc sendTouchPoint:CGPointMake(deltaX, deltaY) withEvent:ACTION_MOVE_MOTION];
     lastFrameTime = frameTime;
 }
 

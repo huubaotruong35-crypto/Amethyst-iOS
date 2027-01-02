@@ -43,7 +43,11 @@ checks = {
     "raw ZIP import uses the active installation's selected Minecraft version": 'selectedProfile[@"lastVersionId"]' in modrinth and "internal.latest_version.release" in modrinth,
     "raw ZIP import copies the version metadata inheritance chain": "ZLCopyRawPackVersionMetadata" in modrinth and "inheritsFrom" in modrinth,
     "raw ZIP import creates and selects a separate profile": all(token in modrinth for token in ("relativeGameDir", "PLProfiles.current.profiles[profileName]", "selectedProfileName = profileName")),
-    "raw ZIP import does not mislabel CurseForge exports as complete": "official CurseForge API" in modrinth and "This is a CurseForge export ZIP" in modrinth,
+    "raw ZIP import routes CurseForge exports to the dedicated official manifest parser": all(token in modrinth for token in (
+        'entry.filename isEqualToString:@"manifest.json"',
+        "CurseForgeAPI *curseForge = [CurseForgeAPI new]",
+        '[curseForge downloader:downloader submitDownloadTasksFromPackage:packagePath toPath:destPath]',
+    )),
     "raw ZIP import removes the temporary archive after success": "removeItemAtPath:packagePath error:nil" in modrinth,
     "Crash Detective analyzes a bounded tail of the latest log": all(token in diagnostics for token in ("maximumReadBytes", "seekToFileOffset", "analyzeLatestLog")),
     "Crash Detective covers Java, dependency, mod, graphics, and native crash markers": all(token in diagnostics for token in ("unsupportedclassversionerror", "noclassdeffounderror", "mixinapplyerror", "glfwerror", "exc_bad_access")),

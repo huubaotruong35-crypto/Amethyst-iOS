@@ -1,5 +1,6 @@
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
+#import "LauncherPrefManageJREViewController.h"
 #import "LauncherProfileEditorViewController.h"
 #import "MinecraftResourceUtils.h"
 #import "PickTextField.h"
@@ -11,6 +12,7 @@
 
 @interface LauncherProfileEditorViewController()<UIPickerViewDataSource, UIPickerViewDelegate>
 @property(nonatomic) NSString* oldName;
+@property(nonatomic, copy) NSString *sourceGameVersionID;
 
 @property(nonatomic) NSArray<NSDictionary *> *versionList;
 @property(nonatomic) NSArray<NSDictionary *> *profileLocalVersionList;
@@ -30,24 +32,28 @@
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(actionClose)];
     self.navigationController.modalInPresentation = YES;
     self.prefSectionsVisible = YES;
+    self.sourceGameVersionID = [self.profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? self.profile[@"lastVersionId"] : @"";
 
     // Setup preference getter and setter
     __weak LauncherProfileEditorViewController *weakSelf = self;
     self.getPreference = ^id(NSString *section, NSString *key){
-        NSString *value = weakSelf.profile[key];
-        if (value.length > 0 || ![weakSelf isPickFieldAtSection:section key:key]) {
-            return value;
-        } else {
-            return @"(default)";
-        }
+        id value = weakSelf.profile[key];
+        if ([key isEqualToString:@"versionIsolation"] && value == nil) return @YES;
+        if (value != nil || ![weakSelf isPickFieldAtSection:section key:key]) return value;
+        return @"(default)";
     };
-    self.setPreference = ^(NSString *section, NSString *key, NSString *value){
-        if ([value isEqualToString:@"(default)"] && [weakSelf isPickFieldAtSection:section key:key]) {
+    self.setPreference = ^(NSString *section, NSString *key, id value){
+        if ([value isKindOfClass:NSString.class] &&
+            [value isEqualToString:@"(default)"] && [weakSelf isPickFieldAtSection:section key:key]) {
             [weakSelf.profile removeObjectForKey:key];
         } else if (value) {
             weakSelf.profile[key] = value;
         }
     };
+
+    // Register bundled/external runtimes before creating the per-profile Java picker.
+    [LauncherPrefManageJREViewController registerInstalledRuntimeSelectionsForProfilePicker];
 
     // Obtain all the lists
     self.oldName = self.getPreference(nil, @"name");
@@ -86,7 +92,7 @@
         NSString *versionsDirectory = [[profileGameDirectory stringByAppendingPathComponent:@"versions"] stringByStandardizingPath];
         if ([ZLauncherGameDataUtils isPath:versionsDirectory insideDirectory:profileGameDirectory]) {
             NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:versionsDirectory error:nil];
-            NSCharacterSet *validCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+            NSCharacterSet *validCharacters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._- +()"];
             for (NSString *versionID in entries) {
                 if (versionID.length == 0 ||
                     [versionID rangeOfCharacterFromSet:validCharacters.invertedSet].location != NSNotFound ||
@@ -150,6 +156,11 @@
               @"title": @"preference.title.game_directory",
               @"type": self.typeTextField,
               @"placeholder": [NSString stringWithFormat:@". -> /Documents/instances/%@", getPrefObject(@"general.game_directory")]
+            },
+            @{@"key": @"versionIsolation",
+              @"icon": @"square.stack.3d.up",
+              @"title": @"Separate saves, mods and settings for each Minecraft version",
+              @"type": self.typeSwitch
             },
             // Video and renderer settings
             @{@"key": @"renderer",
@@ -219,6 +230,16 @@
         return;
     }
 
+    if (![self.profile[@"versionIsolation"] isKindOfClass:NSNumber.class]) {
+        self.profile[@"versionIsolation"] = @YES;
+    }
+    if ([self.profile[@"versionIsolation"] boolValue] &&
+        (![self.profile[@"versionIsolationSourceVersion"] isKindOfClass:NSString.class] ||
+         [self.profile[@"versionIsolationSourceVersion"] length] == 0)) {
+        self.profile[@"versionIsolationSourceVersion"] = self.sourceGameVersionID.length > 0
+            ? self.sourceGameVersionID
+            : ([self.profile[@"lastVersionId"] isKindOfClass:NSString.class] ? self.profile[@"lastVersionId"] : @"");
+    }
     if ([self.oldName isEqualToString:self.profile[@"name"]]) {
         // Not a rename, directly create/replace
         PLProfiles.current.profiles[self.oldName] = self.profile;

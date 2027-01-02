@@ -1,7 +1,9 @@
 #include <string.h>
+#include <sys/stat.h>
 
 #import "MinecraftResourceDownloadTask.h"
 #import "ModrinthAPI.h"
+#import "CurseForgeAPI.h"
 #import "PLProfiles.h"
 #import "LauncherPreferences.h"
 #import "ZLauncherGameDataUtils.h"
@@ -248,7 +250,12 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
                       destinationPath:(NSString *)destPath
                            downloader:(MinecraftResourceDownloadTask *)downloader {
     NSError *workError = nil;
-    NSDictionary *selectedProfile = [PLProfiles.current.selectedProfile copy] ?: @{};
+    __block NSDictionary *selectedProfile = nil;
+    void (^captureSelectedProfile)(void) = ^{
+        selectedProfile = [PLProfiles.current.selectedProfile copy] ?: @{};
+    };
+    if (NSThread.isMainThread) captureSelectedProfile();
+    else dispatch_sync(dispatch_get_main_queue(), captureSelectedProfile);
     NSString *sourceGameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile error:&workError];
     NSString *versionID = [selectedProfile[@"lastVersionId"] isKindOfClass:NSString.class]
         ? selectedProfile[@"lastVersionId"] : nil;
@@ -316,19 +323,6 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
         return;
     }
 
-    NSString *profileName = ZLSafeImportedPackProfileName(packagePath.lastPathComponent);
-    NSUInteger suffix = 2;
-    NSString *baseName = profileName;
-    while (PLProfiles.current.profiles[profileName] != nil) {
-        profileName = [NSString stringWithFormat:@"%@ (%lu)", baseName, (unsigned long)suffix++];
-        if (suffix > 10000) {
-            [NSFileManager.defaultManager removeItemAtPath:destPath error:nil];
-            [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
-            [downloader finishDownloadWithErrorString:@"Too many installations already use imported ZIP names."];
-            return;
-        }
-    }
-
     NSString *relativeGameDir = [standardDestination substringFromIndex:standardBase.length + 1];
     if (![ModpackUtils isSafeRelativePath:relativeGameDir]) {
         [NSFileManager.defaultManager removeItemAtPath:destPath error:nil];
@@ -337,40 +331,96 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
         return;
     }
 
-    NSMutableDictionary *newProfile = [NSMutableDictionary dictionary];
-    for (NSString *key in @[@"javaVersion", @"renderer", @"defaultTouchCtrl", @"defaultGamepadCtrl", @"javaArgs"]) {
-        id value = selectedProfile[key];
-        if (value != nil) newProfile[key] = value;
+    __block BOOL profileCreated = NO;
+    __block NSString *profileCreationError = nil;
+    __block NSString *createdProfileName = nil;
+    void (^createProfile)(void) = ^{
+        if (downloader.progress.cancelled) return;
+        NSString *profileName = ZLSafeImportedPackProfileName(packagePath.lastPathComponent);
+        NSString *baseName = profileName;
+        NSUInteger suffix = 2;
+        while (PLProfiles.current.profiles[profileName] != nil) {
+            profileName = [NSString stringWithFormat:@"%@ (%lu)", baseName, (unsigned long)suffix++];
+            if (suffix > 10000) {
+                profileCreationError = @"Too many installations already use imported ZIP names.";
+                return;
+            }
+        }
+        createdProfileName = profileName;
+
+        NSMutableDictionary *newProfile = [NSMutableDictionary dictionary];
+        for (NSString *key in @[@"javaVersion", @"renderer", @"defaultTouchCtrl", @"defaultGamepadCtrl", @"javaArgs"]) {
+            id value = selectedProfile[key];
+            if (value != nil) newProfile[key] = value;
+        }
+        newProfile[@"gameDir"] = relativeGameDir;
+        newProfile[@"name"] = profileName;
+        newProfile[@"lastVersionId"] = versionID;
+        PLProfiles.current.profiles[profileName] = newProfile;
+        PLProfiles.current.selectedProfileName = profileName;
+        [PLProfiles.current save];
+        profileCreated = YES;
+    };
+    if (NSThread.isMainThread) createProfile();
+    else dispatch_sync(dispatch_get_main_queue(), createProfile);
+    if (!profileCreated) {
+        if (!downloader.progress.cancelled) {
+            [downloader finishDownloadWithErrorString:profileCreationError ?: @"The imported ZIP profile could not be created safely."];
+        }
+        return;
     }
-    newProfile[@"gameDir"] = relativeGameDir;
-    newProfile[@"name"] = profileName;
-    newProfile[@"lastVersionId"] = versionID;
-    PLProfiles.current.profiles[profileName] = newProfile;
-    PLProfiles.current.selectedProfileName = profileName;
-    [PLProfiles.current save];
 
     [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
     NSLog(@"[ZLauncherModpack] Imported plain ZIP %@ using Minecraft %@ from the previously selected profile into isolated installation %@.",
-          packagePath.lastPathComponent, versionID, profileName);
+          packagePath.lastPathComponent, versionID, createdProfileName);
     [downloader completeModpackPreparation];
 }
 
 - (void)downloader:(MinecraftResourceDownloadTask *)downloader submitDownloadTasksFromPackage:(NSString *)packagePath toPath:(NSString *)destPath {
     NSError *error = nil;
     UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&error];
-    if (!archive || error) {
-        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to open modpack package: %@", error.localizedDescription ?: @"invalid archive"]];
+    NSArray<UZKFileInfo *> *archiveEntries = archive ? [archive listFileInfo:&error] : nil;
+    if (!archive || error || ![archiveEntries isKindOfClass:NSArray.class] || archiveEntries.count > 10000) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to inspect modpack archive: %@", error.localizedDescription ?: @"invalid ZIP or too many entries"]];
         return;
     }
 
-    NSData *indexData = [archive extractDataFromFile:@"modrinth.index.json" error:&error];
-    id parsedIndex = indexData ? [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error] : nil;
+    UZKFileInfo *indexEntry = nil;
+    NSUInteger indexMatches = 0;
+    NSUInteger curseForgeManifestMatches = 0;
+    for (UZKFileInfo *entry in archiveEntries) {
+        if ([entry.filename isEqualToString:@"modrinth.index.json"]) {
+            indexMatches += 1;
+            indexEntry = entry;
+        } else if ([entry.filename isEqualToString:@"manifest.json"]) {
+            curseForgeManifestMatches += 1;
+        }
+    }
+
+    NSData *indexData = nil;
+    id parsedIndex = nil;
+    if (indexMatches == 1 && indexEntry && !indexEntry.isDirectory &&
+        !indexEntry.isEncryptedWithPassword &&
+        (indexEntry.posixPermissions & S_IFMT) != S_IFLNK &&
+        indexEntry.uncompressedSize > 0 &&
+        indexEntry.uncompressedSize <= 4ULL * 1024ULL * 1024ULL) {
+        indexData = [archive extractData:indexEntry error:&error];
+        if (indexData.length > 0 && indexData.length <= 4ULL * 1024ULL * 1024ULL) {
+            parsedIndex = [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error];
+        }
+    }
+
+    if (indexMatches > 1) {
+        [downloader finishDownloadWithErrorString:@"The ZIP contains duplicate Modrinth index files and cannot be imported safely."];
+        return;
+    }
+
     if (error || ![parsedIndex isKindOfClass:NSDictionary.class]) {
-        NSData *curseForgeManifest = [archive extractDataFromFile:@"manifest.json" error:nil];
-        if (curseForgeManifest.length > 0) {
-            [downloader finishDownloadWithErrorString:@"This is a CurseForge export ZIP. Automatic downloads of files referenced by its manifest still require the official CurseForge API and a user-configured API key. No files were installed."];
-        } else if (indexData.length > 0) {
-            [downloader finishDownloadWithErrorString:@"The ZIP contains modrinth.index.json, but the manifest is invalid or unsupported. The archive was not installed."];
+        if (curseForgeManifestMatches > 0) {
+            CurseForgeAPI *curseForge = [CurseForgeAPI new];
+            [curseForge downloader:downloader submitDownloadTasksFromPackage:packagePath toPath:destPath];
+        } else if (indexMatches > 0) {
+            [downloader finishDownloadWithErrorString:@"The ZIP contains modrinth.index.json, but the manifest is invalid, encrypted, too large or unsupported. The archive was not installed."];
         } else {
             // A plain game-folder ZIP is imported into a new isolated profile using the
             // currently selected Minecraft version and loader. The version JSON chain is
@@ -468,28 +518,30 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
         for (id urlCandidate in downloadURLs) {
             if (![urlCandidate isKindOfClass:NSString.class]) continue;
             NSURL *url = [NSURL URLWithString:urlCandidate];
-            if ([url.scheme.lowercaseString isEqualToString:@"https"] && url.host.length > 0) {
+            if ([url.scheme.lowercaseString isEqualToString:@"https"] && url.host.length > 0 &&
+                url.user.length == 0 && url.password.length == 0) {
                 urlString = urlCandidate;
                 break;
             }
         }
         if (urlString.length == 0) {
-            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"No valid HTTPS download URL was supplied for %@.", relativePath]];
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"No valid credential-free HTTPS download URL was supplied for %@.", relativePath]];
             return;
         }
 
         NSDictionary *hashes = [indexFile[@"hashes"] isKindOfClass:NSDictionary.class] ? indexFile[@"hashes"] : @{};
-        NSString *sha = [hashes[@"sha512"] isKindOfClass:NSString.class] ? hashes[@"sha512"] :
-            ([hashes[@"sha256"] isKindOfClass:NSString.class] ? hashes[@"sha256"] :
-             ([hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : @""));
-        if (sha.length > 0) {
-            NSRegularExpression *hexPattern = [NSRegularExpression regularExpressionWithPattern:@"^[0-9a-fA-F]+$" options:0 error:nil];
-            NSUInteger expectedLength = sha.length == 128 ? 128 : (sha.length == 64 ? 64 : (sha.length == 40 ? 40 : 0));
-            if (expectedLength == 0 || [hexPattern numberOfMatchesInString:sha options:0 range:NSMakeRange(0, sha.length)] != 1) {
-                [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The modpack published an unsupported checksum for %@.", relativePath]];
-                return;
-            }
+        NSString *sha1 = [hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : @"";
+        NSString *sha512 = [hashes[@"sha512"] isKindOfClass:NSString.class] ? hashes[@"sha512"] : @"";
+        NSCharacterSet *invalidHex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"].invertedSet;
+        if (sha1.length != 40 || sha512.length != 128 ||
+            [sha1 rangeOfCharacterFromSet:invalidHex].location != NSNotFound ||
+            [sha512 rangeOfCharacterFromSet:invalidHex].location != NSNotFound) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"The Modrinth modpack file %@ is missing its required SHA-1/SHA-512 hashes or contains malformed checksum data.", relativePath]];
+            return;
         }
+        // Verify against the stronger mandatory digest; SHA-1 is validated for
+        // format compatibility with the published Modrinth index specification.
+        NSString *sha = sha512;
 
         NSNumber *fileSize = [indexFile[@"fileSize"] isKindOfClass:NSNumber.class] ? indexFile[@"fileSize"] : nil;
         if (!fileSize || fileSize.longLongValue < 0 ||
@@ -536,6 +588,24 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
         }
     }
 
+    if (downloader.progress.cancelled) return;
+
+    // Extract both override trees before network writes. This prevents concurrent
+    // downloads from racing with archive files that target the same instance path.
+    [ModpackUtils archive:archive extractDirectory:@"overrides" toPath:destPath error:&error];
+    if (error) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to extract overrides from modpack package: %@", error.localizedDescription]];
+        return;
+    }
+
+    [ModpackUtils archive:archive extractDirectory:@"client-overrides" toPath:destPath error:&error];
+    if (error) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to extract client-overrides from modpack package: %@", error.localizedDescription]];
+        return;
+    }
+
+    if (downloader.progress.cancelled) return;
+
     for (NSDictionary *item in downloadPlan) {
         if (downloader.progress.cancelled) return;
         NSURLSessionDownloadTask *task = [downloader createDownloadTask:item[@"url"]
@@ -551,32 +621,9 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
         }
     }
 
-    [ModpackUtils archive:archive extractDirectory:@"overrides" toPath:destPath error:&error];
-    if (error) {
-        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to extract overrides from modpack package: %@", error.localizedDescription]];
-        return;
-    }
-
-    [ModpackUtils archive:archive extractDirectory:@"client-overrides" toPath:destPath error:&error];
-    if (error) {
-        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to extract client-overrides from modpack package: %@", error.localizedDescription]];
-        return;
-    }
-
     [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
 
     NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:dependencies];
-
-    NSString *profileName = packName;
-    NSUInteger suffix = 2;
-    while (PLProfiles.current.profiles[profileName] != nil) {
-        NSString *candidate = [NSString stringWithFormat:@"%@ (%lu)", packName, (unsigned long)suffix++];
-        profileName = candidate;
-        if (suffix > 10000) {
-            [downloader finishDownloadWithErrorString:@"Too many installations already use this modpack name."];
-            return;
-        }
-    }
 
     NSString *standardBase = instancesBase.stringByStandardizingPath;
     NSString *standardDestination = destPath.stringByStandardizingPath;
@@ -591,16 +638,50 @@ static NSString *ZLSafeImportedPackProfileName(NSString *filename) {
         return;
     }
 
-    NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
-    PLProfiles.current.profiles[profileName] = @{
-        @"gameDir": relativeGameDir,
-        @"name": profileName,
-        @"lastVersionId": depInfo[@"id"] ?: minecraftVersion,
-        @"icon": [NSString stringWithFormat:@"data:image/png;base64,%@",
-            [[NSData dataWithContentsOfFile:tmpIconPath] base64EncodedStringWithOptions:0] ?: @""]
-    }.mutableCopy;
-    PLProfiles.current.selectedProfileName = profileName;
-    [PLProfiles.current save];
+    __block BOOL profileCreated = NO;
+    __block NSString *profileCreationError = nil;
+    void (^createProfile)(void) = ^{
+        if (downloader.progress.cancelled) return;
+        NSString *profileName = packName;
+        NSUInteger suffix = 2;
+        while (PLProfiles.current.profiles[profileName] != nil) {
+            profileName = [NSString stringWithFormat:@"%@ (%lu)", packName, (unsigned long)suffix++];
+            if (suffix > 10000) {
+                profileCreationError = @"Too many installations already use this modpack name.";
+                return;
+            }
+        }
+
+        NSDictionary *selectedProfile = [PLProfiles.current.selectedProfile copy] ?: @{};
+        NSMutableDictionary *newProfile = [NSMutableDictionary new];
+        for (NSString *key in @[@"javaVersion", @"renderer", @"defaultTouchCtrl", @"defaultGamepadCtrl", @"javaArgs"]) {
+            id value = selectedProfile[key];
+            if (value != nil) newProfile[key] = value;
+        }
+        newProfile[@"gameDir"] = relativeGameDir;
+        newProfile[@"name"] = profileName;
+        newProfile[@"lastVersionId"] = depInfo[@"id"] ?: minecraftVersion;
+        newProfile[@"zlauncher.modpackProvider"] = @"Modrinth";
+
+        NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
+        NSData *iconData = [NSData dataWithContentsOfFile:tmpIconPath];
+        if (iconData.length > 0) {
+            newProfile[@"icon"] = [NSString stringWithFormat:@"data:image/png;base64,%@", [iconData base64EncodedStringWithOptions:0]];
+        }
+
+        PLProfiles.current.profiles[profileName] = newProfile;
+        PLProfiles.current.selectedProfileName = profileName;
+        [PLProfiles.current save];
+        profileCreated = YES;
+    };
+    if (NSThread.isMainThread) createProfile();
+    else dispatch_sync(dispatch_get_main_queue(), createProfile);
+    if (!profileCreated) {
+        if (!downloader.progress.cancelled) {
+            [downloader finishDownloadWithErrorString:profileCreationError ?: @"The modpack profile could not be created safely."];
+        }
+        return;
+    }
 
     if ([depInfo[@"json"] isKindOfClass:NSString.class] && [depInfo[@"json"] length] > 0) {
         NSString *versionDirectory = [destPath stringByAppendingPathComponent:

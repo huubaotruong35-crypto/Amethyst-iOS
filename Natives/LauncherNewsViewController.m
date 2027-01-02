@@ -325,7 +325,7 @@
     libraryHeader.alignment = UIStackViewAlignmentCenter;
     libraryHeader.spacing = 9.0;
 
-    UILabel *libraryDescription = [self labelWithText:@"Browse Modrinth mods, resource packs and shaders, or search Minecraft mods on CurseForge with an approved API key. Modpacks use the existing Modrinth installer."
+    UILabel *libraryDescription = [self labelWithText:@"Browse Modrinth mods, modpacks, resource packs and shaders, or search Minecraft mods and modpacks on CurseForge with an approved API key."
                                                   size:14.0
                                                 weight:UIFontWeightRegular
                                                  color:UIColor.secondaryLabelColor];
@@ -471,27 +471,8 @@
     [sender endRefreshing];
 }
 
-- (BOOL)isUsableJavaRuntimeAtPath:(NSString *)runtimePath {
-    if (runtimePath.length == 0) return NO;
-
-    BOOL isDirectory = NO;
-    if (![NSFileManager.defaultManager fileExistsAtPath:runtimePath isDirectory:&isDirectory] || !isDirectory) {
-        return NO;
-    }
-
-    for (NSString *relativePath in @[
-        @"release",
-        @"lib/server/libjvm.dylib",
-        @"lib/libawt_xawt.dylib"
-    ]) {
-        BOOL isRequiredDirectory = NO;
-        NSString *requiredPath = [runtimePath stringByAppendingPathComponent:relativePath];
-        if (![NSFileManager.defaultManager fileExistsAtPath:requiredPath isDirectory:&isRequiredDirectory] ||
-            isRequiredDirectory) {
-            return NO;
-        }
-    }
-    return YES;
+- (BOOL)isUsableJavaRuntimeName:(NSString *)runtimeName major:(NSInteger)major {
+    return ZLJavaRuntimeIsUsableForMajor(runtimeName, major);
 }
 
 - (void)refreshDashboard {
@@ -512,30 +493,18 @@
     NSDictionary *javaHomes = [javaHomesValue isKindOfClass:NSDictionary.class] ? javaHomesValue : @{};
     NSMutableArray<NSNumber *> *availableJavaMajors = [NSMutableArray new];
     NSMutableArray<NSNumber *> *incompleteJavaMajors = [NSMutableArray new];
-    const char *homePath = getenv("AME_HOME");
     for (id rawKey in javaHomes) {
         if (![rawKey isKindOfClass:NSString.class]) continue;
         NSString *majorKey = (NSString *)rawKey;
         NSCharacterSet *nonDigits = NSCharacterSet.decimalDigitCharacterSet.invertedSet;
         if (majorKey.length == 0 || [majorKey rangeOfCharacterFromSet:nonDigits].location != NSNotFound || majorKey.integerValue <= 0) continue;
         NSString *runtimeName = [javaHomes[majorKey] isKindOfClass:NSString.class] ? javaHomes[majorKey] : @"";
-        NSString *runtimePath = nil;
-        if ([runtimeName isEqualToString:@"internal"]) {
-            runtimePath = [[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"java_runtimes"]
-                stringByAppendingPathComponent:[NSString stringWithFormat:@"java-%@-openjdk", majorKey]];
-        } else if (runtimeName.length > 0 && homePath != NULL) {
-            runtimePath = [[[NSString stringWithUTF8String:homePath] stringByAppendingPathComponent:@"java_runtimes"]
-                stringByAppendingPathComponent:runtimeName];
-        }
-        BOOL isDirectory = NO;
-        if (runtimePath.length > 0 &&
-            [NSFileManager.defaultManager fileExistsAtPath:runtimePath isDirectory:&isDirectory] &&
-            isDirectory) {
-            if ([self isUsableJavaRuntimeAtPath:runtimePath]) {
-                [availableJavaMajors addObject:@(majorKey.integerValue)];
-            } else {
-                [incompleteJavaMajors addObject:@(majorKey.integerValue)];
-            }
+        if (runtimeName.length == 0) continue;
+        NSInteger major = majorKey.integerValue;
+        if ([self isUsableJavaRuntimeName:runtimeName major:major]) {
+            [availableJavaMajors addObject:@(major)];
+        } else {
+            [incompleteJavaMajors addObject:@(major)];
         }
     }
     [availableJavaMajors sortUsingComparator:^NSComparisonResult(NSNumber *left, NSNumber *right) {

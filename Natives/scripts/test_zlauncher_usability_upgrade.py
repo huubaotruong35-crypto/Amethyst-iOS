@@ -8,6 +8,7 @@ profiles = (ROOT / "LauncherProfilesViewController.m").read_text(encoding="utf-8
 home = (ROOT / "LauncherNewsViewController.m").read_text(encoding="utf-8")
 theme = (ROOT / "ZLauncherTheme.m").read_text(encoding="utf-8")
 runtime = (ROOT / "LauncherPrefManageJREViewController.m").read_text(encoding="utf-8")
+preferences = (ROOT / "LauncherPreferencesViewController.m").read_text(encoding="utf-8")
 
 checks = {
     "profiles expose a native scoped search controller": all(token in profiles for token in (
@@ -40,13 +41,11 @@ checks = {
         "deviceReadinessLabel", "physicalMemory", "NSFileSystemFreeSize",
         "NSByteCountFormatter",
     )),
-    "home only reports complete Java runtimes as installed": all(token in home for token in (
-        "- (BOOL)isUsableJavaRuntimeAtPath:(NSString *)runtimePath",
-        '"release"',
-        '"lib/server/libjvm.dylib"',
-        '"lib/libawt_xawt.dylib"',
-        "[self isUsableJavaRuntimeAtPath:runtimePath]",
-    )),
+    "home shares the exact Java runtime validator used by Play": all(token in home for token in (
+        "- (BOOL)isUsableJavaRuntimeName:(NSString *)runtimeName major:(NSInteger)major",
+        "ZLJavaRuntimeIsUsableForMajor(runtimeName, major)",
+        "[self isUsableJavaRuntimeName:runtimeName major:major]",
+    )) and "isUsableJavaRuntimeAtPath" not in home,
     "home distinguishes incomplete Java runtimes and offers repair guidance": all(token in home for token in (
         "incompleteJavaMajors",
         '"Needs repair: %@. Open Runtime Manager to replace them."',
@@ -60,6 +59,12 @@ checks = {
     "invalid Java runtimes explain the fault and offer recovery": all(token in runtime for token in (
         "Java runtime is incomplete or incompatible", "Import replacement",
         "Review removal", "commitEditingStyle:UITableViewCellEditingStyleDelete",
+    )),
+    "manual render scale explains its FPS and GPU-quality tradeoff": all(token in preferences for token in (
+        '@"title": @"Render scale (manual)"',
+        "Used only when Automatic render scale is off.",
+        "Lower values reduce the pixels rendered each frame and may improve FPS",
+        "higher values produce a sharper image at greater GPU cost",
     )),
 }
 failed = [name for name, passed in checks.items() if not passed]

@@ -215,6 +215,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 @property(nonatomic, strong) UIButton *loaderFilterButton;
 @property(nonatomic, strong) UIButton *sortButton;
 @property(nonatomic, strong) UIButton *categoryFilterButton;
+@property(nonatomic, strong) UIButton *fpsPackButton;
 @property(nonatomic, copy) NSString *categoryFilterValue;
 @property(nonatomic, copy) NSString *categoryFilterName;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSDictionary *> *> *categoryCache;
@@ -258,6 +259,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (void)refreshFavoriteProjectMetadataIfNeeded;
 - (void)toggleFavoriteFromCell:(UIButton *)sender;
 - (void)quickDownloadFromCell:(UIButton *)sender;
+- (void)installIOSFPSPack:(id)sender;
+- (BOOL)hasValidModrinthDigest:(NSDictionary *)file;
 - (void)openSortOptions:(id)sender;
 - (BOOL)isModrinthVersion:(NSDictionary *)candidate compatibleWithGameVersions:(NSArray<NSString *> *)gameVersions loaders:(NSArray<NSString *> *)loaders;
 - (NSDictionary *)primaryFileForModrinthVersion:(NSDictionary *)version;
@@ -271,6 +274,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (void)clearPendingSingleDownloadState;
 - (void)restorePendingSingleDownloadIfNeeded;
 - (void)startSingleContentDownload:(NSDictionary *)file project:(NSDictionary *)project targetPath:(NSString *)targetPath gameDirectory:(NSString *)gameDirectory identifier:(NSString *)identifier resuming:(BOOL)resuming;
+- (void)updateInstalledContentEntryFromPath:(NSString *)sourcePath toPath:(NSString *)destinationPath disabled:(BOOL)disabled;
+- (void)removeInstalledContentEntryAtPath:(NSString *)path;
 @end
 
 @implementation LauncherContentLibraryViewController
@@ -374,6 +379,23 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.loaderFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.sortButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.categoryFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.fpsPackButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.fpsPackButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.fpsPackButton.backgroundColor = ZLThemePrimaryContainerColor();
+    self.fpsPackButton.layer.cornerRadius = 16.0;
+    self.fpsPackButton.layer.cornerCurve = kCACornerCurveContinuous;
+    self.fpsPackButton.layer.borderWidth = 1.0;
+    self.fpsPackButton.layer.borderColor = ZLThemeOutlineColor().CGColor;
+    self.fpsPackButton.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
+    self.fpsPackButton.contentEdgeInsets = UIEdgeInsetsMake(8.0, 12.0, 8.0, 12.0);
+    self.fpsPackButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+    [self.fpsPackButton setTitle:@"1-Click FPS Pack" forState:UIControlStateNormal];
+    [self.fpsPackButton setTitleColor:ZLThemePrimaryColor() forState:UIControlStateNormal];
+    [self.fpsPackButton setImage:[UIImage systemImageNamed:@"speedometer"] forState:UIControlStateNormal];
+    self.fpsPackButton.tintColor = ZLThemePrimaryColor();
+    self.fpsPackButton.accessibilityLabel = @"Install the compatible Fabric or Quilt FPS optimization pack";
+    [self.fpsPackButton addTarget:self action:@selector(installIOSFPSPack:) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:self.fpsPackButton];
     for (UIButton *filterButton in @[self.gameVersionFilterButton, self.loaderFilterButton, self.sortButton, self.categoryFilterButton]) {
         filterButton.translatesAutoresizingMaskIntoConstraints = NO;
         filterButton.backgroundColor = ZLThemeSurfaceColor();
@@ -415,10 +437,14 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         [self.categoryFilterButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
         [self.categoryFilterButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
         [self.categoryFilterButton.topAnchor constraintEqualToAnchor:self.sortButton.bottomAnchor constant:6.0],
-        [self.categoryFilterButton.heightAnchor constraintEqualToConstant:34.0]
+        [self.categoryFilterButton.heightAnchor constraintEqualToConstant:34.0],
+        [self.fpsPackButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:12.0],
+        [self.fpsPackButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-12.0],
+        [self.fpsPackButton.topAnchor constraintEqualToAnchor:self.categoryFilterButton.bottomAnchor constant:6.0],
+        [self.fpsPackButton.heightAnchor constraintEqualToConstant:38.0]
     ]];
     CGRect catalogHeaderFrame = header.frame;
-    catalogHeaderFrame.size.height = 224.0;
+    catalogHeaderFrame.size.height = 270.0;
     header.frame = catalogHeaderFrame;
     [self updateFilterButtonTitles];
     [self updateSortButtonTitle];
@@ -814,18 +840,23 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 
 - (void)updateCatalogHeaderForCurrentMode {
     BOOL compact = self.showingInstalledContent || self.showingFavorites;
+    BOOL showFPSPack = !compact && !self.showingCurseForge &&
+        [self.projectType isEqualToString:@"mod"];
     self.providerSelector.hidden = compact;
     self.typeSelector.hidden = compact;
     self.gameVersionFilterButton.hidden = compact;
     self.loaderFilterButton.hidden = compact;
     self.sortButton.hidden = compact;
     self.categoryFilterButton.hidden = compact;
+    self.fpsPackButton.hidden = !showFPSPack;
+    self.fpsPackButton.enabled = showFPSPack && !self.isQuickPreparing &&
+        !self.installingDependencyPlan && !self.isResolvingDependencyPlan && self.activeDownloadTask == nil;
     for (NSInteger index = 1; index < self.typeSelector.numberOfSegments; index++) {
         [self.typeSelector setEnabled:!self.showingCurseForge forSegmentAtIndex:index];
     }
 
     CGRect frame = self.catalogHeader.frame;
-    frame.size.height = compact ? 4.0 : 224.0;
+    frame.size.height = compact ? 4.0 : (showFPSPack ? 270.0 : 224.0);
     self.catalogHeader.frame = frame;
     self.tableView.tableHeaderView = self.catalogHeader;
 }
@@ -1081,6 +1112,62 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     [self updateEmptyState];
 }
 
+// Small installed-content actions update the affected row rather than rescanning
+// both enabled and disabled content folders.
+- (NSUInteger)indexOfInstalledContentEntryAtPath:(NSString *)path {
+    NSString *standardPath = path.stringByStandardizingPath;
+    return [self.installedEntries indexOfObjectPassingTest:^BOOL(NSDictionary *candidate, NSUInteger index, BOOL *stop) {
+        NSString *candidatePath = [candidate[@"path"] isKindOfClass:NSString.class]
+            ? [candidate[@"path"] stringByStandardizingPath] : @"";
+        return [candidatePath isEqualToString:standardPath];
+    }];
+}
+
+- (void)updateInstalledContentEntryFromPath:(NSString *)sourcePath
+                                      toPath:(NSString *)destinationPath
+                                    disabled:(BOOL)disabled {
+    if (!self.showingInstalledContent) return;
+    NSUInteger index = [self indexOfInstalledContentEntryAtPath:sourcePath];
+    if (index == NSNotFound) {
+        [self reloadInstalledContent];
+        return;
+    }
+
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:destinationPath error:nil];
+    if (attributes == nil) {
+        [self reloadInstalledContent];
+        return;
+    }
+
+    NSMutableDictionary *updated = [self.installedEntries[index] mutableCopy];
+    updated[@"name"] = destinationPath.lastPathComponent;
+    updated[@"path"] = destinationPath;
+    updated[@"isDirectory"] = @([attributes[NSFileType] isEqualToString:NSFileTypeDirectory]);
+    updated[@"size"] = attributes[NSFileSize] ?: @0;
+    updated[@"disabled"] = @(disabled);
+    self.installedEntries[index] = updated;
+
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:(NSInteger)index inSection:0];
+    [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+    [self updateEmptyState];
+}
+
+- (void)removeInstalledContentEntryAtPath:(NSString *)path {
+    if (!self.showingInstalledContent) return;
+    NSUInteger index = [self indexOfInstalledContentEntryAtPath:path];
+    if (index == NSNotFound) {
+        [self reloadInstalledContent];
+        return;
+    }
+
+    [self.installedEntries removeObjectAtIndex:index];
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:(NSInteger)index inSection:0];
+    [self.tableView beginUpdates];
+    [self.tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationFade];
+    [self.tableView endUpdates];
+    [self updateEmptyState];
+}
+
 - (void)showInstalledContentActionsForEntry:(NSDictionary *)entry {
     NSString *name = entry[@"name"];
     NSString *path = entry[@"path"];
@@ -1129,7 +1216,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             [self showError:moveError.localizedDescription ?: @"Could not change this content item's state."];
             return;
         }
-        [self reloadInstalledContent];
+        [self updateInstalledContentEntryFromPath:path toPath:targetPath disabled:!disabled];
     }]];
 
     [sheet addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
@@ -1143,7 +1230,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
             if (![NSFileManager.defaultManager removeItemAtPath:path error:&deleteError]) {
                 [self showError:deleteError.localizedDescription ?: @"Could not delete this item."];
             } else {
-                [self reloadInstalledContent];
+                [self removeInstalledContentEntryAtPath:path];
             }
         }]];
         [self presentViewController:confirm animated:YES completion:nil];
@@ -1616,7 +1703,11 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (NSString *)gameDirectoryForSelectedProfile {
     NSError *error = nil;
     NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
-    NSString *directory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&error];
+    NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"latest-release";
+    NSString *directory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
+                                                            versionIdentifier:versionID
+                                                                        error:&error];
     if (directory.length == 0 && error != nil) {
         NSLog(@"[ZLauncher] Failed to resolve selected installation game-data path: %@", error.localizedDescription);
     }
@@ -1851,6 +1942,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 }
 
 - (void)presentInstallPlan:(NSArray<NSDictionary *> *)plan targetDirectory:(NSString *)targetDirectory {
+    BOOL isIOSFPSPack = plan.count > 0 && [plan.firstObject[@"zlauncher.iosFPSPack"] boolValue];
     NSMutableArray<NSString *> *lines = [NSMutableArray new];
     for (NSDictionary *item in plan) {
         NSDictionary *file = item[@"file"];
@@ -1858,8 +1950,11 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     }
     NSString *message = [NSString stringWithFormat:@"Z Launcher will install %lu required file(s), in dependency order:\n\n%@\n\nMinecraft version and loader compatibility were checked before downloading.",
         (unsigned long)plan.count, [lines componentsJoinedByString:@"\n"]];
+    if (isIOSFPSPack) {
+        message = [message stringByAppendingString:@"\n\nSodium is not included because its OpenGL translation-layer compatibility is not validated for this iOS renderer stack. The pack uses client-side optimizations with exact release compatibility checks."];
+    }
     UIAlertController *confirmation = [UIAlertController
-        alertControllerWithTitle:@"Install mod and dependencies?"
+        alertControllerWithTitle:(isIOSFPSPack ? @"Install iOS FPS Pack?" : @"Install mod and dependencies?")
         message:message
         preferredStyle:UIAlertControllerStyleAlert];
     [confirmation addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
@@ -1870,6 +1965,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         self.pendingInstallIdentifier = NSUUID.UUID.UUIDString;
         self.cancelledByUser = NO;
         self.installingDependencyPlan = YES;
+        [self updateCatalogHeaderForCurrentMode];
         if (![self persistPendingInstallPlan]) {
             [self clearPendingInstallPlan];
             [self showError:@"Could not save the installation queue. No downloads were started."];
@@ -1898,6 +1994,207 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
         }];
     }]];
     [self presentViewController:confirmation animated:YES completion:nil];
+}
+
+- (BOOL)hasValidModrinthDigest:(NSDictionary *)file {
+    NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
+    NSDictionary<NSString *, NSNumber *> *requiredLengths = @{
+        @"sha512": @(128),
+        @"sha256": @(64),
+        @"sha1": @(40)
+    };
+    NSCharacterSet *nonHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
+    for (NSString *algorithm in @[@"sha512", @"sha256", @"sha1"]) {
+        NSString *digest = [hashes[algorithm] isKindOfClass:NSString.class]
+            ? [hashes[algorithm] lowercaseString] : @"";
+        NSUInteger expectedLength = [requiredLengths[algorithm] unsignedIntegerValue];
+        if (digest.length == expectedLength &&
+            [digest rangeOfCharacterFromSet:nonHex].location == NSNotFound) return YES;
+    }
+    return NO;
+}
+
+- (void)installIOSFPSPack:(id)sender {
+    (void)sender;
+    if (self.showingCurseForge || ![self.projectType isEqualToString:@"mod"]) {
+        [self showError:@"The iOS FPS pack is available from the Modrinth Mods catalog."];
+        return;
+    }
+    if (self.isQuickPreparing || self.isLoading || self.installingDependencyPlan ||
+        self.isResolvingDependencyPlan || self.activeDownloadTask != nil ||
+        self.activeDownloadIdentifier.length > 0 || self.downloadAlert != nil) {
+        [self showError:@"Finish the current search or download before preparing the FPS pack."];
+        return;
+    }
+
+    NSString *gameVersion = [self.gameVersionFilter copy];
+    NSString *loader = [self.loaderFilter.lowercaseString copy];
+    if (gameVersion.length == 0) {
+        [self showError:@"Choose an exact Minecraft version first. The FPS pack will not guess a version."];
+        return;
+    }
+    if (![loader isEqualToString:@"fabric"] && ![loader isEqualToString:@"quilt"]) {
+        [self showError:@"Choose Fabric or Quilt. Forge and NeoForge are not included in this pack yet."];
+        return;
+    }
+
+    NSString *gameDirectory = [self gameDirectoryForSelectedProfile];
+    NSString *targetDirectory = [[gameDirectory stringByAppendingPathComponent:@"mods"] stringByStandardizingPath];
+    if (gameDirectory.length == 0 ||
+        ![ZLauncherGameDataUtils isPath:targetDirectory insideDirectory:gameDirectory] ||
+        ZLauncherContentPathContainsSymlink(targetDirectory, gameDirectory)) {
+        [self showError:@"The selected installation's mods folder is invalid or crosses a symbolic link."];
+        return;
+    }
+
+    NSUInteger generation = self.searchGeneration;
+    self.isQuickPreparing = YES;
+    self.navigationItem.prompt = @"Checking Lithium, FerriteCore and ImmediatelyFast…";
+    [self updateCatalogHeaderForCurrentMode];
+
+    NSArray<NSDictionary *> *curatedProjects = @[
+        @{@"id":@"gvQqBUqZ", @"title":@"Lithium"},
+        @{@"id":@"uXXizFIs", @"title":@"FerriteCore"},
+        @{@"id":@"5ZwdcRci", @"title":@"ImmediatelyFast"}
+    ];
+    NSMutableArray<NSDictionary *> *plan = [NSMutableArray new];
+    NSMutableSet<NSString *> *visited = [NSMutableSet new];
+    ModrinthAPI *api = self.modrinth;
+    __weak typeof(self) weakSelf = self;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *resolutionError = nil;
+        BOOL resolved = YES;
+
+        for (NSDictionary *entry in curatedProjects) {
+            if (!resolved) break;
+            NSString *projectID = entry[@"id"];
+            NSString *title = entry[@"title"];
+
+            api.lastError = nil;
+            id projectValue = [api getEndpoint:[NSString stringWithFormat:@"project/%@", projectID] params:nil];
+            if (![projectValue isKindOfClass:NSDictionary.class]) {
+                resolutionError = api.lastError.localizedDescription ?: [NSString stringWithFormat:@"Could not load the Modrinth project %@.", title];
+                resolved = NO;
+                break;
+            }
+
+            NSDictionary *project = (NSDictionary *)projectValue;
+            NSString *projectStatus = [project[@"status"] isKindOfClass:NSString.class] ? project[@"status"] : @"";
+            NSString *projectType = [project[@"project_type"] isKindOfClass:NSString.class] ? project[@"project_type"] : @"";
+            NSString *clientSide = [project[@"client_side"] isKindOfClass:NSString.class] ? project[@"client_side"] : @"";
+            BOOL supportsClient = [clientSide isEqualToString:@"required"] || [clientSide isEqualToString:@"optional"];
+            if (![projectStatus isEqualToString:@"approved"] ||
+                ![projectType isEqualToString:@"mod"] || !supportsClient) {
+                resolutionError = [NSString stringWithFormat:@"%@ is not approved as a client-side Minecraft mod. No files were queued.", title];
+                resolved = NO;
+                break;
+            }
+
+            api.lastError = nil;
+            id versionsValue = [api getEndpoint:[NSString stringWithFormat:@"project/%@/version", projectID] params:nil];
+            if (![versionsValue isKindOfClass:NSArray.class]) {
+                resolutionError = api.lastError.localizedDescription ?: [NSString stringWithFormat:@"Could not load compatible versions for %@.", title];
+                resolved = NO;
+                break;
+            }
+
+            NSDictionary *bestVersion = nil;
+            NSArray *versions = (NSArray *)versionsValue;
+            for (id candidateValue in versions) {
+                if (![candidateValue isKindOfClass:NSDictionary.class]) continue;
+                NSDictionary *candidate = (NSDictionary *)candidateValue;
+                NSString *versionType = [candidate[@"version_type"] isKindOfClass:NSString.class]
+                    ? candidate[@"version_type"] : @"";
+                if (![versionType isEqualToString:@"release"]) continue;
+                NSArray *candidateGameVersions = [candidate[@"game_versions"] isKindOfClass:NSArray.class]
+                    ? candidate[@"game_versions"] : @[];
+                NSArray *candidateLoaders = [candidate[@"loaders"] isKindOfClass:NSArray.class]
+                    ? candidate[@"loaders"] : @[];
+                if (![candidateGameVersions containsObject:gameVersion] ||
+                    ![candidateLoaders containsObject:loader] ||
+                    ![self isModrinthVersion:candidate compatibleWithGameVersions:@[gameVersion] loaders:@[loader]]) {
+                    continue;
+                }
+
+                NSDictionary *file = [self primaryFileForModrinthVersion:candidate];
+                NSString *filename = [file[@"filename"] isKindOfClass:NSString.class]
+                    ? [file[@"filename"] lastPathComponent] : @"";
+                NSURL *downloadURL = [NSURL URLWithString:[file[@"url"] isKindOfClass:NSString.class] ? file[@"url"] : @""];
+                if (![filename.pathExtension.lowercaseString isEqualToString:@"jar"] ||
+                    ![downloadURL.scheme.lowercaseString isEqualToString:@"https"] ||
+                    downloadURL.host.length == 0 || downloadURL.user.length > 0 ||
+                    downloadURL.password.length > 0 || ![self hasValidModrinthDigest:file]) {
+                    continue;
+                }
+
+                NSString *published = [candidate[@"date_published"] isKindOfClass:NSString.class]
+                    ? candidate[@"date_published"] : @"";
+                NSString *bestPublished = [bestVersion[@"date_published"] isKindOfClass:NSString.class]
+                    ? bestVersion[@"date_published"] : @"";
+                if (bestVersion == nil ||
+                    [published compare:bestPublished options:NSLiteralSearch] == NSOrderedDescending) {
+                    bestVersion = candidate;
+                }
+            }
+
+            if (bestVersion == nil) {
+                resolutionError = [NSString stringWithFormat:@"No stable %@ release of %@ supports Minecraft %@. No part of the FPS pack was installed.",
+                    loader.capitalizedString, title, gameVersion];
+                resolved = NO;
+                break;
+            }
+
+            NSString *dependencyError = nil;
+            if (![self appendModrinthVersionToInstallPlan:bestVersion
+                                                    title:title
+                                             gameVersions:@[gameVersion]
+                                                  loaders:@[loader]
+                                          targetDirectory:targetDirectory
+                                                  visited:visited
+                                                     plan:plan
+                                              errorMessage:&dependencyError]) {
+                resolutionError = dependencyError ?: [NSString stringWithFormat:@"Could not resolve the required dependencies for %@.", title];
+                resolved = NO;
+                break;
+            }
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LauncherContentLibraryViewController *owner = weakSelf;
+            if (!owner) return;
+            owner.isQuickPreparing = NO;
+            owner.navigationItem.prompt = nil;
+            [owner updateCatalogHeaderForCurrentMode];
+            if (owner.viewIfLoaded.window == nil) return;
+
+            NSString *currentGameDirectory = [owner gameDirectoryForSelectedProfile];
+            if (owner.searchGeneration != generation || owner.showingCurseForge ||
+                ![owner.projectType isEqualToString:@"mod"] ||
+                ![owner.gameVersionFilter isEqualToString:gameVersion] ||
+                ![owner.loaderFilter.lowercaseString isEqualToString:loader] ||
+                ![currentGameDirectory isEqualToString:gameDirectory]) {
+                [owner showError:@"The catalog or compatibility filters changed while the FPS pack was being checked. Run it again."];
+                return;
+            }
+            if (!resolved) {
+                [owner showError:resolutionError ?: @"The complete FPS pack could not be resolved. No files were installed."];
+                return;
+            }
+            if (plan.count == 0) {
+                [owner showMessage:@"Already optimized" message:@"Lithium, FerriteCore, ImmediatelyFast and their required dependencies are already installed and verified for this profile."];
+                return;
+            }
+
+            NSMutableArray<NSDictionary *> *taggedPlan = [NSMutableArray new];
+            for (NSDictionary *item in plan) {
+                NSMutableDictionary *tagged = [item mutableCopy];
+                tagged[@"zlauncher.iosFPSPack"] = @YES;
+                [taggedPlan addObject:tagged];
+            }
+            [owner presentInstallPlan:taggedPlan targetDirectory:targetDirectory];
+        });
+    });
 }
 
 - (BOOL)persistPendingInstallPlan {
@@ -1932,6 +2229,7 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
     self.pendingInstallPlanIndex = 0;
     self.activeDownloadIdentifier = nil;
     self.installingDependencyPlan = NO;
+    if (self.viewIfLoaded.window != nil) [self updateCatalogHeaderForCurrentMode];
 }
 
 - (void)downloadNextInstallPlanItem {

@@ -153,6 +153,32 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     return CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
 }
 
+static NSString *ZLRendererBaseGameVersionIdentifier(NSString *versionID, NSDictionary *profile) {
+    if (![versionID isKindOfClass:NSString.class] || versionID.length == 0 || versionID.length > 128) return nil;
+    NSString *baseDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile ?: @{} error:nil];
+    if (baseDirectory.length == 0) return versionID;
+    return [ZLauncherGameDataUtils baseGameVersionIdentifierForVersion:versionID
+                                                  installationDirectory:baseDirectory] ?: versionID;
+}
+
+static BOOL ZLParseRendererVersionID(NSString *versionID, NSDictionary *profile,
+                                     NSInteger *majorOut, NSInteger *minorOut) {
+    NSString *resolvedVersionID = ZLRendererBaseGameVersionIdentifier(versionID, profile);
+    if (resolvedVersionID.length == 0) return NO;
+    NSString *pattern = ([resolvedVersionID hasPrefix:@"fabric-loader-"] ||
+                         [resolvedVersionID hasPrefix:@"quilt-loader-"])
+        ? @"([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?$"
+        : @"^([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?";
+    NSRegularExpression *expression = [NSRegularExpression
+        regularExpressionWithPattern:pattern options:0 error:nil];
+    NSTextCheckingResult *match = [expression firstMatchInString:resolvedVersionID
+        options:0 range:NSMakeRange(0, resolvedVersionID.length)];
+    if (!match || match.numberOfRanges < 3) return NO;
+    if (majorOut) *majorOut = [[resolvedVersionID substringWithRange:[match rangeAtIndex:1]] integerValue];
+    if (minorOut) *minorOut = [[resolvedVersionID substringWithRange:[match rangeAtIndex:2]] integerValue];
+    return YES;
+}
+
 @implementation LauncherRendererSettingsViewController
 
 - (void)viewDidLoad {
@@ -206,15 +232,15 @@ static BOOL ZLIsJSONBooleanValue(id value) {
 
     NSString *windowBackendDetail = @"Select a Minecraft version in Profile settings to see its detected window backend.";
     if (self.activeVersionID.length > 0) {
-        NSArray<NSString *> *versionParts = [self.activeVersionID componentsSeparatedByString:@"."];
-        NSInteger major = versionParts.count > 0 ? [versionParts[0] integerValue] : 0;
-        NSInteger minor = versionParts.count > 1 ? [versionParts[1] integerValue] : 0;
-        if (major > 26 || (major == 26 && minor >= 3)) {
+        NSInteger major = 0, minor = 0;
+        if (!ZLParseRendererVersionID(self.activeVersionID, selectedProfile, &major, &minor)) {
+            windowBackendDetail = [NSString stringWithFormat:@"Could not parse the Minecraft version suffix in %@. Auto will validate the version metadata before launch.", self.activeVersionID];
+        } else if (major > 26 || (major == 26 && minor >= 3)) {
             windowBackendDetail = [NSString stringWithFormat:@"%@ uses SDL3 with LWJGL 3.4.3 and the bundled MoltenVK 1.4.2 runtime. Auto detects this from the version metadata; do not force the legacy GLFW path.", self.activeVersionID];
         } else if (major == 26 && minor == 2) {
-            windowBackendDetail = [NSString stringWithFormat:@"%@ declares the transitional LWJGL 3.4.1 requirement. This exact iOS native bundle is not installed yet, so launch preflight blocks it rather than mixing versions.", self.activeVersionID];
+            windowBackendDetail = [NSString stringWithFormat:@"%@ declares LWJGL 3.4.1 with GLFW. Z Launcher selects a matched LWJGL 3.4.1 Java/native pair with the iOS GLFW bridge, not mixed 3.3.3 and 3.4.x files.", self.activeVersionID];
         } else {
-            windowBackendDetail = [NSString stringWithFormat:@"%@ uses the legacy GLFW/LWJGL 3.3.3 bundle. Auto reads the version JSON and checks the exact LWJGL coordinates before launch.", self.activeVersionID];
+            windowBackendDetail = [NSString stringWithFormat:@"%@ uses the legacy GLFW/LWJGL 3.3.3 bundle when its version metadata declares that runtime. Auto checks the exact LWJGL coordinates before launch.", self.activeVersionID];
         }
     }
 
@@ -238,8 +264,8 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         @{
             @"title": @"Minecraft Graphics API",
             @"footer": supportsGraphicsAPI
-                ? @"Saved in this profile's options.txt, so it applies to versions sharing this game directory; older versions may rewrite options.txt. Default leaves Minecraft's own fallback policy in control. Prefer Vulkan uses MoltenVK on iOS and remains experimental; Minecraft can fall back to OpenGL if Vulkan cannot initialize."
-                : @"Minecraft added this option in 26.2, but this iOS build can configure it only for 26.3+ because the separate 26.2 LWJGL 3.4.1 GLFW runtime is not bundled yet.",
+                ? @"Saved in this Minecraft version's isolated options.txt. Default leaves Minecraft's fallback policy in control. Prefer Vulkan uses MoltenVK on iOS and remains experimental; Minecraft may fall back to OpenGL if Vulkan cannot initialize."
+                : @"Minecraft added this option in 26.2, but Vulkan preference is exposed only for the verified SDL3 26.3+ path. The 26.2 GLFW path uses the matched LWJGL 3.4.1 compatibility runtime.",
             @"rows": @[
                 @{
                     @"key": @"graphicsAPI",
@@ -311,7 +337,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         },
         @{
             @"title": @"OpenGL",
-            @"footer": @"iOS compatibility default: report OpenGL 3.3, disable Direct State Access, and prefer the unrolled MultiDraw fallback on GLES 3.0. The reported version does not create GPU features. Automatic (0) uses MobileGlues' compiled OpenGL 4.0 default; choose a higher level only for a mod that requires it.",
+            @"footer": @"iOS compatibility default: report OpenGL 3.3 and disable Direct State Access. MobileGlues capability-filters MultiDraw paths against the active GLES driver; unsupported paths fall back to unrolled draws. The reported version does not create GPU features. Automatic (0) uses MobileGlues' compiled OpenGL 4.0 default; choose a higher level only for a mod that requires it.",
             @"rows": @[
                 @{
                     @"key": @"customGLVersion", @"title": @"Reported OpenGL version", @"type": @"choice",
@@ -337,7 +363,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         },
         @{
             @"title": @"Performance",
-            @"footer": @"The safe iOS default puts unrolled draws first for list-based MultiDraw calls, avoiding a dependency on GL_EXT_multi_draw_indirect on GLES 3.0. MobileGlues still capability-filters each path. Explicit per-entry or global orders remain respected, so you can test faster strategies on a driver that actually exposes them.",
+            @"footer": @"Auto prioritizes batched MultiDraw paths that the driver confirms it supports, then keeps unrolled compatibility draws as the universal fallback. MobileGlues checks both the advertised capability and the resolved entry point before selecting a backend; unavailable extensions are skipped rather than called blindly.",
             @"rows": @[
                 @{
                     @"key": @"maxGlslCacheSize", @"title": @"Shader cache limit", @"type": @"slider",
@@ -345,7 +371,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
                 },
                 @{
                     @"key": @"multidrawOrder", @"title": @"Global MultiDraw priority", @"type": @"orderedChoice",
-                    @"defaultOrder": @[@"unroll", @"native", @"multiarrays", @"multiindirect", @"multibasevertex", @"indirect", @"basevertex", @"compute"],
+                    @"defaultOrder": @[@"native", @"multiindirect", @"multibasevertex", @"multiarrays", @"indirect", @"basevertex", @"unroll", @"compute"],
                     @"choices": @[
                         @{@ "title": @"Native / upstream automatic", @"value": @"native", @"detail": @"Use MobileGlues' native strategy for each GL entry point."},
                         @{@ "title": @"MultiDrawIndirect", @"value": @"multiindirect"},
@@ -649,18 +675,18 @@ static BOOL ZLIsJSONBooleanValue(id value) {
 }
 
 - (BOOL)activeVersionSupportsGraphicsAPI {
-    if (self.activeVersionID.length == 0) return NO;
-    NSArray<NSString *> *parts = [self.activeVersionID componentsSeparatedByString:@"."];
-    if (parts.count < 2) return NO;
-    NSInteger major = [parts[0] integerValue];
-    NSInteger minor = [parts[1] integerValue];
+    NSInteger major = 0, minor = 0;
+    NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
+    if (!ZLParseRendererVersionID(self.activeVersionID, profile, &major, &minor)) return NO;
     return major > 26 || (major == 26 && minor >= 3);
 }
 
 - (NSString *)graphicsAPIOptionsPath {
     NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
     NSError *error = nil;
-    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&error];
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
+                                                                  versionIdentifier:self.activeVersionID
+                                                                              error:&error];
     if (gameDirectory.length == 0) return nil;
     NSString *optionsPath = [gameDirectory stringByAppendingPathComponent:@"options.txt"];
     if (![ZLauncherGameDataUtils isPath:optionsPath insideDirectory:gameDirectory]) return nil;

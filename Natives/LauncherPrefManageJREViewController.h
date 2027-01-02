@@ -2,5 +2,7 @@
 
 @interface LauncherPrefManageJREViewController : UITableViewController
 
++ (void)registerInstalledRuntimeSelectionsForProfilePicker;
+
 @end
 

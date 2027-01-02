@@ -11,7 +11,8 @@
 @property(nonatomic, copy) NSString *savesDirectory;
 
 - (BOOL)isSafeWorldFolderName:(NSString *)name;
-- (BOOL)validateImportedWorldAtURL:(NSURL *)source error:(NSError **)error;
+- (BOOL)validateImportedWorldAtURL:(NSURL *)source error:(NSError **)error totalBytes:(unsigned long long *)totalBytesOut progress:(NSProgress *)progress;
+- (BOOL)copyWorldAtPath:(NSString *)sourcePath toPath:(NSString *)destinationPath progress:(NSProgress *)progress updateHandler:(void (^)(unsigned long long copiedBytes, unsigned long long totalBytes))updateHandler error:(NSError **)error;
 - (NSString *)backupRootForWorld:(NSDictionary *)world;
 - (void)createBackupForWorld:(NSDictionary *)world;
 - (void)showBackupsForWorld:(NSDictionary *)world sourceView:(UIView *)sourceView;
@@ -51,7 +52,11 @@
     [self.worlds removeAllObjects];
     NSError *pathError = nil;
     NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
-    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"latest-release";
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
+                                                                 versionIdentifier:versionID
+                                                                             error:&pathError];
     if (gameDirectory.length == 0) {
         self.savesDirectory = nil;
         [self updateEmptyState:pathError.localizedDescription ?: @"The selected installation has no valid game-data directory."];
@@ -208,66 +213,107 @@
         destination = [savesDirectory stringByAppendingPathComponent:folderName];
     }
 
-    NSString *stagingName = [NSString stringWithFormat:@".zlauncher-world-copy-%@", NSUUID.UUID.UUIDString];
-    NSString *stagingPath = [savesDirectory stringByAppendingPathComponent:stagingName];
+    NSString *duplicateStagingPath = [savesDirectory stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".zlauncher-world-copy-%@", NSUUID.UUID.UUIDString]];
     if (suffix >= 1000 || ![self isSafeWorldFolderName:folderName] ||
         ![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory] ||
-        ![ZLauncherGameDataUtils isPath:stagingPath insideDirectory:savesDirectory]) {
+        ![ZLauncherGameDataUtils isPath:duplicateStagingPath insideDirectory:savesDirectory]) {
         [self showMessage:@"Cannot duplicate world" message:@"A safe destination folder could not be created."];
         return;
     }
 
+    NSProgress *copyProgress = [NSProgress progressWithTotalUnitCount:1];
     UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Duplicating world"
-                                                                       message:@"Checking the save folder and copying it into this installation…"
-                                                                preferredStyle:UIAlertControllerStyleAlert];
+        message:@"Checking the save folder and preparing a cancellable copy…"
+        preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *cancelDuplicateAction = [UIAlertAction actionWithTitle:@"Cancel duplicate"
+        style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) { [copyProgress cancel]; }];
+    [progress addAction:cancelDuplicateAction];
     [self presentViewController:progress animated:YES completion:nil];
-    NSURL *sourceURL = [NSURL fileURLWithPath:sourcePath isDirectory:YES];
-    NSURL *stagingURL = [NSURL fileURLWithPath:stagingPath isDirectory:YES];
-    __weak typeof(self) weakSelf = self;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *operationError = nil;
-        BOOL success = weakSelf != nil && [weakSelf validateImportedWorldAtURL:sourceURL error:&operationError];
-        if (success && ([NSFileManager.defaultManager fileExistsAtPath:destination] ||
-                        [NSFileManager.defaultManager fileExistsAtPath:stagingPath])) {
+        NSFileManager *manager = NSFileManager.defaultManager;
+        unsigned long long totalBytes = 0;
+        BOOL success = [self validateImportedWorldAtURL:[NSURL fileURLWithPath:sourcePath isDirectory:YES]
+                                                   error:&operationError
+                                              totalBytes:&totalBytes
+                                                progress:copyProgress];
+        if (success) {
+            copyProgress.totalUnitCount = (int64_t)MAX(totalBytes, 1ULL);
+            copyProgress.completedUnitCount = 0;
+        }
+        if (success && copyProgress.cancelled) {
+            operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"World duplication was cancelled before copying began."}];
+            success = NO;
+        }
+        if (success && ([manager fileExistsAtPath:destination] || [manager fileExistsAtPath:duplicateStagingPath])) {
             operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:1
                 userInfo:@{NSLocalizedDescriptionKey:@"The destination already exists. Nothing was replaced."}];
             success = NO;
         }
-        if (success && ![ZLauncherGameDataUtils isPath:stagingPath insideDirectory:savesDirectory]) {
-            operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:2
-                userInfo:@{NSLocalizedDescriptionKey:@"The temporary folder failed path validation."}];
+
+        if (success) {
+            success = [self copyWorldAtPath:sourcePath toPath:duplicateStagingPath progress:copyProgress
+                updateHandler:^(unsigned long long copiedBytes, unsigned long long total) {
+                    NSString *copied = [NSByteCountFormatter stringFromByteCount:(long long)copiedBytes countStyle:NSByteCountFormatterCountStyleFile];
+                    NSString *expected = [NSByteCountFormatter stringFromByteCount:(long long)total countStyle:NSByteCountFormatterCountStyleFile];
+                    NSUInteger percent = total > 0 ? (NSUInteger)MIN(100ULL, copiedBytes * 100ULL / total) : 100;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (progress.presentingViewController && !progress.isBeingDismissed) {
+                            progress.message = [NSString stringWithFormat:@"Duplicated %@ of %@ (%lu%%). The original world stays untouched.", copied, expected, (unsigned long)percent];
+                        }
+                    });
+                } error:&operationError];
+        }
+
+        if (success && copyProgress.cancelled) {
+            operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"World duplication was cancelled. The partial copy will be removed."}];
             success = NO;
         }
-        if (success && ![NSFileManager.defaultManager copyItemAtURL:sourceURL toURL:stagingURL error:&operationError]) {
-            success = NO;
-        }
-        if (success && [ZLauncherNBTReader readWorldMetadataAtPath:[stagingPath stringByAppendingPathComponent:@"level.dat"] error:&operationError] == nil) {
+        if (success && [ZLauncherNBTReader readWorldMetadataAtPath:[duplicateStagingPath stringByAppendingPathComponent:@"level.dat"] error:&operationError] == nil) {
             success = NO;
             if (!operationError) operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:3
                 userInfo:@{NSLocalizedDescriptionKey:@"The copied world failed its metadata check."}];
         }
-        if (success && [NSFileManager.defaultManager fileExistsAtPath:destination]) {
+        if (success && [manager fileExistsAtPath:destination]) {
             operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:4
                 userInfo:@{NSLocalizedDescriptionKey:@"A world folder with that name appeared during the copy. The existing folder was preserved."}];
             success = NO;
         }
-        if (success && ![NSFileManager.defaultManager moveItemAtPath:stagingPath toPath:destination error:&operationError]) {
-            success = NO;
+
+        if (success) {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                cancelDuplicateAction.enabled = NO;
+                progress.message = @"Finalizing the verified world duplicate…";
+            });
+            if (copyProgress.cancelled) {
+                operationError = [NSError errorWithDomain:@"ZLauncherWorldDuplicate" code:5
+                    userInfo:@{NSLocalizedDescriptionKey:@"World duplication was cancelled before the duplicate could be activated."}];
+                success = NO;
+            }
         }
-        if (!success) [NSFileManager.defaultManager removeItemAtPath:stagingPath error:nil];
+        if (success && ![manager moveItemAtPath:duplicateStagingPath toPath:destination error:&operationError]) success = NO;
+        if (!success) [manager removeItemAtPath:duplicateStagingPath error:nil];
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            LauncherWorldManagerViewController *strongSelf = weakSelf;
-            if (!strongSelf) return;
-            [progress dismissViewControllerAnimated:YES completion:^{
-                if (success) {
-                    [strongSelf showMessage:@"World duplicated" message:[NSString stringWithFormat:@"Created %@ in the selected installation.", folderName]];
+            void (^showResult)(void) = ^{
+                if (copyProgress.cancelled) {
+                    [self showMessage:@"Duplicate cancelled" message:@"The partial copy was removed. The original world was not changed."];
+                } else if (success) {
+                    [self showMessage:@"World duplicated" message:[NSString stringWithFormat:@"Created %@ in the selected installation.", folderName]];
                 } else {
-                    [strongSelf showMessage:@"Duplicate failed" message:operationError.localizedDescription ?: @"Unable to duplicate this world."];
+                    [self showMessage:@"Duplicate failed" message:operationError.localizedDescription ?: @"Unable to duplicate this world."];
                 }
-                [strongSelf reloadWorlds];
-            }];
+                [self reloadWorlds];
+            };
+            if (progress.presentingViewController && !progress.isBeingDismissed) {
+                [progress dismissViewControllerAnimated:YES completion:showResult];
+            } else {
+                showResult();
+            }
         });
     });
 }
@@ -335,7 +381,7 @@
     [self presentViewController:picker animated:YES completion:nil];
 }
 
-- (BOOL)validateImportedWorldAtURL:(NSURL *)source error:(NSError **)error {
+- (BOOL)validateImportedWorldAtURL:(NSURL *)source error:(NSError **)error totalBytes:(unsigned long long *)totalBytesOut progress:(NSProgress *)progress {
     NSFileManager *manager = NSFileManager.defaultManager;
     NSArray<NSURLResourceKey> *keys = @[NSURLIsSymbolicLinkKey, NSURLIsDirectoryKey, NSURLIsRegularFileKey, NSURLFileSizeKey];
 
@@ -379,6 +425,11 @@
     NSUInteger entryCount = 0;
     unsigned long long totalBytes = 0;
     for (NSURL *itemURL in enumerator) {
+        if (progress.cancelled) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:22
+                userInfo:@{NSLocalizedDescriptionKey:@"World validation was cancelled."}];
+            return NO;
+        }
         entryCount += 1;
         if (entryCount > maximumEntries) {
             if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:14
@@ -418,16 +469,240 @@
         if (error) *error = enumerationError;
         return NO;
     }
+    if (progress.cancelled) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldImport" code:22
+            userInfo:@{NSLocalizedDescriptionKey:@"World validation was cancelled."}];
+        return NO;
+    }
+    if (totalBytesOut) *totalBytesOut = totalBytes;
     return YES;
+}
+
+- (BOOL)validateImportedWorldAtURL:(NSURL *)source error:(NSError **)error {
+    return [self validateImportedWorldAtURL:source error:error totalBytes:NULL progress:nil];
+}
+
+- (BOOL)copyWorldAtPath:(NSString *)sourcePath
+                 toPath:(NSString *)destinationPath
+               progress:(NSProgress *)progress
+          updateHandler:(void (^)(unsigned long long copiedBytes, unsigned long long totalBytes))updateHandler
+                  error:(NSError **)error {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSString *sourceRoot = sourcePath.stringByStandardizingPath;
+    NSString *destinationRoot = destinationPath.stringByStandardizingPath;
+    NSDictionary *sourceRootAttributes = [manager attributesOfItemAtPath:sourceRoot error:error];
+    if (![sourceRootAttributes[NSFileType] isEqualToString:NSFileTypeDirectory] ||
+        [sourceRootAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink] ||
+        !destinationRoot.isAbsolutePath) {
+        if (error && !*error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:1
+            userInfo:@{NSLocalizedDescriptionKey:@"The source world or staging directory is invalid."}];
+        return NO;
+    }
+    if ([manager fileExistsAtPath:destinationRoot]) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:2
+            userInfo:@{NSLocalizedDescriptionKey:@"The temporary world destination already exists."}];
+        return NO;
+    }
+    if (![manager createDirectoryAtPath:destinationRoot withIntermediateDirectories:NO attributes:nil error:error]) {
+        return NO;
+    }
+
+    NSArray<NSURLResourceKey> *keys = @[NSURLIsSymbolicLinkKey, NSURLIsDirectoryKey, NSURLIsRegularFileKey, NSURLFileSizeKey];
+    NSURL *sourceURL = [NSURL fileURLWithPath:sourceRoot isDirectory:YES];
+    __block NSError *enumerationError = nil;
+    NSDirectoryEnumerator<NSURL *> *enumerator = [manager enumeratorAtURL:sourceURL
+        includingPropertiesForKeys:keys
+                           options:0
+                      errorHandler:^BOOL(NSURL *url, NSError *enumerationFailure) {
+        enumerationError = enumerationFailure;
+        return NO;
+    }];
+    if (!enumerator) {
+        if (error) *error = enumerationError ?: [NSError errorWithDomain:@"ZLauncherWorldCopy" code:3
+            userInfo:@{NSLocalizedDescriptionKey:@"Unable to enumerate the source world."}];
+        return NO;
+    }
+
+    const NSUInteger chunkSize = 1024 * 1024;
+    unsigned long long copiedBytes = 0;
+    NSUInteger lastReportedPercent = NSNotFound;
+    BOOL success = YES;
+    for (NSURL *itemURL in enumerator) {
+        if (progress.cancelled) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:4
+                userInfo:@{NSLocalizedDescriptionKey:@"World copy was cancelled."}];
+            success = NO;
+            break;
+        }
+
+        NSString *itemPath = itemURL.URLByStandardizingPath.path;
+        if (![itemPath hasPrefix:[sourceRoot stringByAppendingString:@"/"]] ||
+            ![ZLauncherGameDataUtils isPath:itemPath insideDirectory:sourceRoot]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"A source item resolved outside the selected world."}];
+            success = NO;
+            break;
+        }
+
+        NSError *valueError = nil;
+        NSDictionary *values = [itemURL resourceValuesForKeys:keys error:&valueError];
+        if (!values) {
+            if (error) *error = valueError ?: [NSError errorWithDomain:@"ZLauncherWorldCopy" code:6
+                userInfo:@{NSLocalizedDescriptionKey:@"Unable to inspect a source world item."}];
+            success = NO;
+            break;
+        }
+        if ([values[NSURLIsSymbolicLinkKey] boolValue]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:7
+                userInfo:@{NSLocalizedDescriptionKey:@"A symbolic link appeared during copying. The operation was stopped."}];
+            success = NO;
+            break;
+        }
+
+        NSString *relativePath = [itemPath substringFromIndex:sourceRoot.length + 1];
+        if (relativePath.length == 0 || [relativePath containsString:@"../"] || [relativePath isEqualToString:@".."]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:8
+                userInfo:@{NSLocalizedDescriptionKey:@"A world item has an unsafe relative path."}];
+            success = NO;
+            break;
+        }
+        NSString *targetPath = [[destinationRoot stringByAppendingPathComponent:relativePath] stringByStandardizingPath];
+        if (![ZLauncherGameDataUtils isPath:targetPath insideDirectory:destinationRoot]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:9
+                userInfo:@{NSLocalizedDescriptionKey:@"A destination item escaped the staging world folder."}];
+            success = NO;
+            break;
+        }
+
+        if ([values[NSURLIsDirectoryKey] boolValue]) {
+            if (![manager createDirectoryAtPath:targetPath withIntermediateDirectories:YES attributes:nil error:error]) {
+                success = NO;
+                break;
+            }
+            continue;
+        }
+        if (![values[NSURLIsRegularFileKey] boolValue]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:10
+                userInfo:@{NSLocalizedDescriptionKey:@"The world contains an unsupported file type."}];
+            success = NO;
+            break;
+        }
+
+        NSDictionary *fileAttributes = [manager attributesOfItemAtPath:itemPath error:error];
+        if (![fileAttributes[NSFileType] isEqualToString:NSFileTypeRegular] ||
+            [fileAttributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
+            if (error && !*error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:11
+                userInfo:@{NSLocalizedDescriptionKey:@"A source file changed into an unsupported file type during copying."}];
+            success = NO;
+            break;
+        }
+        unsigned long long expectedSize = [fileAttributes[NSFileSize] unsignedLongLongValue];
+        if (![manager createDirectoryAtPath:targetPath.stringByDeletingLastPathComponent
+                 withIntermediateDirectories:YES attributes:nil error:error]) {
+            success = NO;
+            break;
+        }
+        NSMutableDictionary *destinationAttributes = [NSMutableDictionary new];
+        if (fileAttributes[NSFilePosixPermissions]) destinationAttributes[NSFilePosixPermissions] = fileAttributes[NSFilePosixPermissions];
+        if (![manager createFileAtPath:targetPath contents:nil attributes:destinationAttributes]) {
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:12
+                userInfo:@{NSLocalizedDescriptionKey:@"Could not create a staged world file."}];
+            success = NO;
+            break;
+        }
+
+        NSFileHandle *input = [NSFileHandle fileHandleForReadingAtPath:itemPath];
+        NSFileHandle *output = [NSFileHandle fileHandleForWritingAtPath:targetPath];
+        if (!input || !output) {
+            @try { [input closeFile]; } @catch (__unused NSException *exception) {}
+            @try { [output closeFile]; } @catch (__unused NSException *exception) {}
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:13
+                userInfo:@{NSLocalizedDescriptionKey:@"Could not open a staged world file for copying."}];
+            success = NO;
+            break;
+        }
+
+        unsigned long long fileBytesCopied = 0;
+        @try {
+            while (YES) {
+                if (progress.cancelled) {
+                    if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:4
+                        userInfo:@{NSLocalizedDescriptionKey:@"World copy was cancelled."}];
+                    success = NO;
+                    break;
+                }
+                NSData *chunk = [input readDataOfLength:chunkSize];
+                if (chunk.length == 0) break;
+                [output writeData:chunk];
+                fileBytesCopied += chunk.length;
+                copiedBytes += chunk.length;
+                progress.completedUnitCount = (int64_t)MIN(copiedBytes, (unsigned long long)progress.totalUnitCount);
+                NSUInteger percent = progress.totalUnitCount > 0
+                    ? (NSUInteger)MIN(100ULL, (copiedBytes * 100ULL) / (unsigned long long)progress.totalUnitCount) : 100;
+                if (updateHandler && percent != lastReportedPercent) {
+                    lastReportedPercent = percent;
+                    updateHandler(copiedBytes, (unsigned long long)progress.totalUnitCount);
+                }
+            }
+            [input closeFile];
+            [output closeFile];
+        } @catch (NSException *exception) {
+            @try { [input closeFile]; } @catch (__unused NSException *ignored) {}
+            @try { [output closeFile]; } @catch (__unused NSException *ignored) {}
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:14
+                userInfo:@{NSLocalizedDescriptionKey:exception.reason ?: @"A world file could not be copied."}];
+            success = NO;
+        }
+
+        if (!success) {
+            [manager removeItemAtPath:targetPath error:nil];
+            break;
+        }
+        if (fileBytesCopied != expectedSize) {
+            [manager removeItemAtPath:targetPath error:nil];
+            if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:15
+                userInfo:@{NSLocalizedDescriptionKey:@"A world file changed size while it was being copied."}];
+            success = NO;
+            break;
+        }
+        NSDate *modificationDate = fileAttributes[NSFileModificationDate];
+        if (modificationDate && ![manager setAttributes:@{NSFileModificationDate:modificationDate} ofItemAtPath:targetPath error:error]) {
+            success = NO;
+            break;
+        }
+    }
+
+    if (success && enumerationError) {
+        if (error) *error = enumerationError;
+        success = NO;
+    }
+    if (success && progress.cancelled) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:4
+            userInfo:@{NSLocalizedDescriptionKey:@"World copy was cancelled."}];
+        success = NO;
+    }
+    if (success && copiedBytes != (unsigned long long)progress.totalUnitCount) {
+        if (error) *error = [NSError errorWithDomain:@"ZLauncherWorldCopy" code:16
+            userInfo:@{NSLocalizedDescriptionKey:@"The source world changed size during copying. Please retry."}];
+        success = NO;
+    }
+    if (success) {
+        progress.completedUnitCount = progress.totalUnitCount;
+        if (updateHandler) updateHandler(copiedBytes, (unsigned long long)progress.totalUnitCount);
+    }
+    return success;
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *source = urls.firstObject;
     if (!source) return;
-
     NSError *pathError = nil;
     NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
-    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&pathError];
+    NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"latest-release";
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
+                                                                 versionIdentifier:versionID
+                                                                             error:&pathError];
     if (gameDirectory.length == 0) {
         [self showMessage:@"Import failed" message:pathError.localizedDescription ?: @"The selected installation folder is unavailable."];
         return;
@@ -446,14 +721,12 @@
         [self showMessage:@"Import failed" message:@"The selected folder has an invalid name."];
         return;
     }
-
     NSString *destination = [savesDirectory stringByAppendingPathComponent:name];
     if ([NSFileManager.defaultManager fileExistsAtPath:destination]) {
         NSUInteger suffix = 2;
-        NSString *candidate = nil;
         do {
-            candidate = [NSString stringWithFormat:@"%@ (%lu)", name, (unsigned long)suffix++];
-            destination = [savesDirectory stringByAppendingPathComponent:candidate];
+            destination = [savesDirectory stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"%@ (%lu)", name, (unsigned long)suffix++]];
         } while ([NSFileManager.defaultManager fileExistsAtPath:destination] && suffix < 1000);
         if (suffix >= 1000) {
             if (accessed) [source stopAccessingSecurityScopedResource];
@@ -470,60 +743,102 @@
         return;
     }
 
+    NSProgress *copyProgress = [NSProgress progressWithTotalUnitCount:1];
     UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Importing world"
-                                                                       message:@"Checking world files and copying the save folder…"
-                                                                preferredStyle:UIAlertControllerStyleAlert];
+        message:@"Checking world files and preparing a cancellable copy…"
+        preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"Cancel import" style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *action) { [copyProgress cancel]; }];
+    [progress addAction:cancelAction];
     [self presentViewController:progress animated:YES completion:nil];
+
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *workError = nil;
         NSFileManager *manager = NSFileManager.defaultManager;
-        if (![self validateImportedWorldAtURL:source error:&workError]) {
-            // Validation failed. No files have been copied.
-        } else if (![manager createDirectoryAtPath:savesDirectory
-                            withIntermediateDirectories:YES
-                                             attributes:nil
-                                                  error:&workError]) {
-            // Preserve the directory creation error.
-        } else if ([manager fileExistsAtPath:destination] || [manager fileExistsAtPath:stagingPath]) {
+        unsigned long long totalBytes = 0;
+        BOOL success = [self validateImportedWorldAtURL:source error:&workError totalBytes:&totalBytes progress:copyProgress];
+        if (success) {
+            copyProgress.totalUnitCount = (int64_t)MAX(totalBytes, 1ULL);
+            copyProgress.completedUnitCount = 0;
+        }
+        if (success && copyProgress.cancelled) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:22
+                userInfo:@{NSLocalizedDescriptionKey:@"World import was cancelled before copying began."}];
+            success = NO;
+        }
+        if (success && ![manager createDirectoryAtPath:savesDirectory withIntermediateDirectories:YES attributes:nil error:&workError]) success = NO;
+        if (success && ([manager fileExistsAtPath:destination] || [manager fileExistsAtPath:stagingPath])) {
             workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:20
                 userInfo:@{NSLocalizedDescriptionKey:@"The destination already exists. No existing world was replaced."}];
-        } else {
+            success = NO;
+        }
+
+        if (success) {
             NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
             __block NSError *copyError = nil;
+            __block BOOL copySucceeded = NO;
             NSError *coordinationError = nil;
-            NSURL *stagingURL = [NSURL fileURLWithPath:stagingPath isDirectory:YES];
-            [coordinator coordinateReadingItemAtURL:source
-                                               options:NSFileCoordinatorReadingWithoutChanges
-                                                 error:&coordinationError
-                                            byAccessor:^(NSURL *coordinatedURL) {
-                [manager copyItemAtURL:coordinatedURL toURL:stagingURL error:&copyError];
-            }];
+            [coordinator coordinateReadingItemAtURL:source options:NSFileCoordinatorReadingWithoutChanges error:&coordinationError
+                byAccessor:^(NSURL *coordinatedURL) {
+                    copySucceeded = [self copyWorldAtPath:coordinatedURL.path toPath:stagingPath progress:copyProgress
+                        updateHandler:^(unsigned long long copiedBytes, unsigned long long total) {
+                            NSString *copied = [NSByteCountFormatter stringFromByteCount:(long long)copiedBytes countStyle:NSByteCountFormatterCountStyleFile];
+                            NSString *expected = [NSByteCountFormatter stringFromByteCount:(long long)total countStyle:NSByteCountFormatterCountStyleFile];
+                            NSUInteger percent = total > 0 ? (NSUInteger)MIN(100ULL, copiedBytes * 100ULL / total) : 100;
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                if (progress.presentingViewController && !progress.isBeingDismissed) {
+                                    progress.message = [NSString stringWithFormat:@"Copied %@ of %@ (%lu%%). The active world is untouched until verification finishes.", copied, expected, (unsigned long)percent];
+                                }
+                            });
+                        } error:&copyError];
+                }];
             workError = copyError ?: coordinationError;
-
-            if (!workError && [ZLauncherNBTReader readWorldMetadataAtPath:[stagingPath stringByAppendingPathComponent:@"level.dat"] error:&workError] == nil && !workError) {
-                workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:19
-                    userInfo:@{NSLocalizedDescriptionKey:@"The copied world failed its final metadata check."}];
-            }
-            if (!workError && [manager fileExistsAtPath:destination]) {
-                workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:21
-                    userInfo:@{NSLocalizedDescriptionKey:@"A world folder with that name appeared during import. The existing folder was preserved."}];
-            }
-            if (!workError && ![manager moveItemAtPath:stagingPath toPath:destination error:&workError]) {
-                // Leave the existing destination untouched.
-            }
-            if (workError) [manager removeItemAtPath:stagingPath error:nil];
+            success = copySucceeded && workError == nil;
         }
+
+        if (success && copyProgress.cancelled) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:22
+                userInfo:@{NSLocalizedDescriptionKey:@"World import was cancelled. The partial copy will be removed."}];
+            success = NO;
+        }
+        if (success && [ZLauncherNBTReader readWorldMetadataAtPath:[stagingPath stringByAppendingPathComponent:@"level.dat"] error:&workError] == nil && !workError) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:19
+                userInfo:@{NSLocalizedDescriptionKey:@"The copied world failed its final metadata check."}];
+            success = NO;
+        }
+        if (success && [manager fileExistsAtPath:destination]) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:21
+                userInfo:@{NSLocalizedDescriptionKey:@"A world folder with that name appeared during import. The existing folder was preserved."}];
+            success = NO;
+        }
+        if (success) {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                cancelAction.enabled = NO;
+                progress.message = @"Finalizing the verified world import…";
+            });
+            if (copyProgress.cancelled) {
+                workError = [NSError errorWithDomain:@"ZLauncherWorldImport" code:22
+                    userInfo:@{NSLocalizedDescriptionKey:@"World import was cancelled before the save could be activated."}];
+                success = NO;
+            }
+        }
+        if (success && ![manager moveItemAtPath:stagingPath toPath:destination error:&workError]) success = NO;
+        if (!success) [manager removeItemAtPath:stagingPath error:nil];
+
         dispatch_async(dispatch_get_main_queue(), ^{
             if (accessed) [source stopAccessingSecurityScopedResource];
-            [progress dismissViewControllerAnimated:YES completion:^{
-                if (workError) [self showMessage:@"Import failed" message:workError.localizedDescription ?: @"Unable to import this world."];
-                else [self showMessage:@"World imported" message:@"The world was copied into the selected installation's saves folder."];
+            void (^showResult)(void) = ^{
+                if (copyProgress.cancelled) [self showMessage:@"Import cancelled" message:@"The temporary copy was removed. Your existing worlds were not changed."];
+                else if (workError) [self showMessage:@"Import failed" message:workError.localizedDescription ?: @"Unable to import this world."];
+                else [self showMessage:@"World imported" message:@"The verified world was copied into the selected installation's saves folder."];
                 [self reloadWorlds];
-            }];
+            };
+            if (progress.presentingViewController && !progress.isBeingDismissed) {
+                [progress dismissViewControllerAnimated:YES completion:showResult];
+            } else showResult();
         });
     });
 }
-
 
 - (NSString *)backupRootForWorld:(NSDictionary *)world {
     NSString *folderName = [world[@"folder"] isKindOfClass:NSString.class] ? world[@"folder"] : nil;
@@ -540,7 +855,6 @@
     }
     return backupRoot;
 }
-
 - (void)createBackupForWorld:(NSDictionary *)world {
     NSString *sourcePath = [world[@"path"] isKindOfClass:NSString.class] ? world[@"path"] : nil;
     NSString *savesDirectory = [self.savesDirectory copy];
@@ -550,94 +864,113 @@
         [self showMessage:@"Backup failed" message:@"The world or backup path is no longer inside the selected installation."];
         return;
     }
-
     NSString *identifier = [NSString stringWithFormat:@"%lld-%@",
-        (long long)llround(NSDate.date.timeIntervalSince1970 * 1000.0),
-        NSUUID.UUID.UUIDString.lowercaseString];
+        (long long)llround(NSDate.date.timeIntervalSince1970 * 1000.0), NSUUID.UUID.UUIDString.lowercaseString];
     NSString *staging = [backupRoot stringByAppendingPathComponent:[@".staging-" stringByAppendingString:identifier]];
     NSString *destination = [backupRoot stringByAppendingPathComponent:identifier];
     NSString *stagingWorld = [staging stringByAppendingPathComponent:@"world"];
-    NSString *destinationWorld = [destination stringByAppendingPathComponent:@"world"];
-
     if (![ZLauncherGameDataUtils isPath:staging insideDirectory:backupRoot] ||
         ![ZLauncherGameDataUtils isPath:destination insideDirectory:backupRoot]) {
         [self showMessage:@"Backup failed" message:@"The backup destination failed path validation."];
         return;
     }
 
+    NSProgress *copyProgress = [NSProgress progressWithTotalUnitCount:1];
     UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Backing up world"
-                                                                       message:@"Validating the save and creating a separate backup…"
-                                                                preferredStyle:UIAlertControllerStyleAlert];
+        message:@"Validating the save and preparing a cancellable backup…"
+        preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"Cancel backup" style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *action) { [copyProgress cancel]; }];
+    [progress addAction:cancelAction];
     [self presentViewController:progress animated:YES completion:nil];
     __weak typeof(self) weakSelf = self;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *workError = nil;
         NSFileManager *manager = NSFileManager.defaultManager;
-        NSURL *sourceURL = [NSURL fileURLWithPath:sourcePath isDirectory:YES];
-        BOOL success = [weakSelf validateImportedWorldAtURL:sourceURL error:&workError];
-
-        if (success && ![manager createDirectoryAtPath:backupRoot
-                           withIntermediateDirectories:YES attributes:nil error:&workError]) {
+        LauncherWorldManagerViewController *strongSelf = weakSelf;
+        unsigned long long totalBytes = 0;
+        BOOL success = strongSelf != nil &&
+            [strongSelf validateImportedWorldAtURL:[NSURL fileURLWithPath:sourcePath isDirectory:YES]
+                                              error:&workError totalBytes:&totalBytes progress:copyProgress];
+        if (!success && workError == nil) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldBackup" code:3
+                userInfo:@{NSLocalizedDescriptionKey:@"The world manager is no longer available."}];
+        }
+        if (success) {
+            copyProgress.totalUnitCount = (int64_t)MAX(totalBytes, 1ULL);
+            copyProgress.completedUnitCount = 0;
+        }
+        if (success && copyProgress.cancelled) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldBackup" code:4
+                userInfo:@{NSLocalizedDescriptionKey:@"World backup was cancelled before copying began."}];
             success = NO;
         }
+        if (success && ![manager createDirectoryAtPath:backupRoot withIntermediateDirectories:YES attributes:nil error:&workError]) success = NO;
         if (success && ([manager fileExistsAtPath:staging] || [manager fileExistsAtPath:destination])) {
             workError = [NSError errorWithDomain:@"ZLauncherWorldBackup" code:1
                 userInfo:@{NSLocalizedDescriptionKey:@"A backup with this identifier already exists."}];
             success = NO;
         }
-        if (success && (![ZLauncherGameDataUtils isPath:backupRoot
-                                      insideDirectory:[self.savesDirectory stringByDeletingLastPathComponent]] ||
+        if (success && (![ZLauncherGameDataUtils isPath:backupRoot insideDirectory:savesDirectory.stringByDeletingLastPathComponent] ||
                         ![ZLauncherGameDataUtils isPath:staging insideDirectory:backupRoot])) {
             workError = [NSError errorWithDomain:@"ZLauncherWorldBackup" code:2
                 userInfo:@{NSLocalizedDescriptionKey:@"The backup folder failed path validation."}];
             success = NO;
         }
-        if (success && ![manager createDirectoryAtPath:staging
-                            withIntermediateDirectories:NO attributes:nil error:&workError]) {
+        if (success && ![manager createDirectoryAtPath:staging withIntermediateDirectories:NO attributes:nil error:&workError]) success = NO;
+        if (success) {
+            success = [strongSelf copyWorldAtPath:sourcePath toPath:stagingWorld progress:copyProgress
+                updateHandler:^(unsigned long long copiedBytes, unsigned long long total) {
+                    NSString *copied = [NSByteCountFormatter stringFromByteCount:(long long)copiedBytes countStyle:NSByteCountFormatterCountStyleFile];
+                    NSString *expected = [NSByteCountFormatter stringFromByteCount:(long long)total countStyle:NSByteCountFormatterCountStyleFile];
+                    NSUInteger percent = total > 0 ? (NSUInteger)MIN(100ULL, copiedBytes * 100ULL / total) : 100;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (progress.presentingViewController && !progress.isBeingDismissed) {
+                            progress.message = [NSString stringWithFormat:@"Backed up %@ of %@ (%lu%%). The original world stays playable.", copied, expected, (unsigned long)percent];
+                        }
+                    });
+                } error:&workError];
+        }
+        if (success && copyProgress.cancelled) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldBackup" code:4
+                userInfo:@{NSLocalizedDescriptionKey:@"World backup was cancelled. The staging copy will be removed."}];
             success = NO;
         }
-        if (success && ![manager copyItemAtPath:sourcePath toPath:stagingWorld error:&workError]) {
-            success = NO;
-        }
-        if (success && ![self validateImportedWorldAtURL:[NSURL fileURLWithPath:stagingWorld isDirectory:YES]
-                                                   error:&workError]) {
-            success = NO;
-        }
+        if (success && ![strongSelf validateImportedWorldAtURL:[NSURL fileURLWithPath:stagingWorld isDirectory:YES] error:&workError totalBytes:NULL progress:copyProgress]) success = NO;
         if (success) {
             NSDictionary *manifest = @{
-                @"formatVersion": @1,
-                @"worldFolder": world[@"folder"] ?: @"World",
+                @"formatVersion": @1, @"worldFolder": world[@"folder"] ?: @"World",
                 @"worldName": world[@"name"] ?: world[@"folder"] ?: @"World",
-                @"createdAt": @([NSDate.date timeIntervalSince1970]),
-                @"backupIdentifier": identifier
+                @"createdAt": @([NSDate.date timeIntervalSince1970]), @"backupIdentifier": identifier
             };
-            NSData *manifestData = [NSJSONSerialization dataWithJSONObject:manifest
-                                                                   options:NSJSONWritingPrettyPrinted
-                                                                     error:&workError];
-            if (manifestData == nil ||
-                ![manifestData writeToFile:[staging stringByAppendingPathComponent:@"manifest.json"]
-                                    options:NSDataWritingAtomic error:&workError]) {
+            NSData *manifestData = [NSJSONSerialization dataWithJSONObject:manifest options:NSJSONWritingPrettyPrinted error:&workError];
+            if (manifestData == nil || ![manifestData writeToFile:[staging stringByAppendingPathComponent:@"manifest.json"] options:NSDataWritingAtomic error:&workError]) success = NO;
+        }
+        if (success) {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                cancelAction.enabled = NO;
+                progress.message = @"Finalizing the verified world backup…";
+            });
+            if (copyProgress.cancelled) {
+                workError = [NSError errorWithDomain:@"ZLauncherWorldBackup" code:4
+                    userInfo:@{NSLocalizedDescriptionKey:@"World backup was cancelled before it could be committed."}];
                 success = NO;
             }
         }
-        if (success && ![manager moveItemAtPath:staging toPath:destination error:&workError]) {
-            success = NO;
-        }
+        if (success && ![manager moveItemAtPath:staging toPath:destination error:&workError]) success = NO;
         if (!success) [manager removeItemAtPath:staging error:nil];
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            LauncherWorldManagerViewController *strongSelf = weakSelf;
-            if (!strongSelf) return;
-            [progress dismissViewControllerAnimated:YES completion:^{
-                if (success) {
-                    [strongSelf showMessage:@"Backup created"
-                                    message:[NSString stringWithFormat:@"A verified backup of %@ was saved inside this installation.", world[@"name"] ?: world[@"folder"]]];
-                } else {
-                    [strongSelf showMessage:@"Backup failed"
-                                    message:workError.localizedDescription ?: @"The world could not be backed up."];
-                }
-            }];
+            LauncherWorldManagerViewController *controller = weakSelf;
+            if (!controller) return;
+            void (^showResult)(void) = ^{
+                if (copyProgress.cancelled) [controller showMessage:@"Backup cancelled" message:@"The incomplete staging copy was removed. Existing backups and the active world were left untouched."];
+                else if (success) [controller showMessage:@"Backup created" message:[NSString stringWithFormat:@"A verified backup of %@ was saved inside this installation.", world[@"name"] ?: world[@"folder"]]];
+                else [controller showMessage:@"Backup failed" message:workError.localizedDescription ?: @"The world could not be backed up."];
+            };
+            if (progress.presentingViewController && !progress.isBeingDismissed) [progress dismissViewControllerAnimated:YES completion:showResult];
+            else showResult();
         });
     });
 }
@@ -730,7 +1063,6 @@
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
-
 - (void)performRestoreBackup:(NSDictionary *)backup
                     forWorld:(NSDictionary *)world
                   backupRoot:(NSString *)backupRoot {
@@ -749,52 +1081,85 @@
     NSString *destination = [savesDirectory stringByAppendingPathComponent:folderName];
     NSString *stagingPath = [savesDirectory stringByAppendingPathComponent:
         [NSString stringWithFormat:@".zlauncher-world-restore-%@", NSUUID.UUID.UUIDString]];
-    NSString *rollbackPath = [savesDirectory stringByAppendingPathComponent:
-        [NSString stringWithFormat:@".zlauncher-world-rollback-%@", NSUUID.UUID.UUIDString]];
     NSString *preRestoreBackup = [backupRoot stringByAppendingPathComponent:
         [NSString stringWithFormat:@"pre-restore-%@-%@", @((long long)llround(NSDate.date.timeIntervalSince1970 * 1000.0)), NSUUID.UUID.UUIDString]];
     NSString *preRestoreWorld = [preRestoreBackup stringByAppendingPathComponent:@"world"];
-
     if (![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory] ||
         ![ZLauncherGameDataUtils isPath:stagingPath insideDirectory:savesDirectory] ||
-        ![ZLauncherGameDataUtils isPath:rollbackPath insideDirectory:savesDirectory] ||
         ![ZLauncherGameDataUtils isPath:preRestoreBackup insideDirectory:backupRoot]) {
         [self showMessage:@"Restore failed" message:@"The restore destination failed path validation."];
         return;
     }
 
+    NSProgress *copyProgress = [NSProgress progressWithTotalUnitCount:1];
     UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Restoring world"
-                                                                       message:@"Verifying the backup and replacing the active save safely…"
-                                                                preferredStyle:UIAlertControllerStyleAlert];
+        message:@"Verifying the backup and preparing a cancellable restore…"
+        preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"Cancel restore" style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *action) { [copyProgress cancel]; }];
+    [progress addAction:cancelAction];
     [self presentViewController:progress animated:YES completion:nil];
     __weak typeof(self) weakSelf = self;
+
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *workError = nil;
         NSFileManager *manager = NSFileManager.defaultManager;
-        BOOL success = [self validateImportedWorldAtURL:[NSURL fileURLWithPath:sourcePath isDirectory:YES]
-                                                  error:&workError];
+        LauncherWorldManagerViewController *strongSelf = weakSelf;
+        unsigned long long totalBytes = 0;
+        BOOL success = strongSelf != nil &&
+            [strongSelf validateImportedWorldAtURL:[NSURL fileURLWithPath:sourcePath isDirectory:YES]
+                                              error:&workError totalBytes:&totalBytes progress:copyProgress];
+        if (!success && workError == nil) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:4
+                userInfo:@{NSLocalizedDescriptionKey:@"The world manager is no longer available."}];
+        }
+        if (success) {
+            copyProgress.totalUnitCount = (int64_t)MAX(totalBytes, 1ULL);
+            copyProgress.completedUnitCount = 0;
+        }
+        if (success && copyProgress.cancelled) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"World restore was cancelled before copying began."}];
+            success = NO;
+        }
         if (success && [manager fileExistsAtPath:stagingPath]) {
             workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:1
                 userInfo:@{NSLocalizedDescriptionKey:@"The temporary restore folder already exists."}];
             success = NO;
         }
-        if (success && ![manager copyItemAtPath:sourcePath toPath:stagingPath error:&workError]) {
+        if (success) {
+            success = [strongSelf copyWorldAtPath:sourcePath toPath:stagingPath progress:copyProgress
+                updateHandler:^(unsigned long long copiedBytes, unsigned long long total) {
+                    NSString *copied = [NSByteCountFormatter stringFromByteCount:(long long)copiedBytes countStyle:NSByteCountFormatterCountStyleFile];
+                    NSString *expected = [NSByteCountFormatter stringFromByteCount:(long long)total countStyle:NSByteCountFormatterCountStyleFile];
+                    NSUInteger percent = total > 0 ? (NSUInteger)MIN(100ULL, copiedBytes * 100ULL / total) : 100;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (progress.presentingViewController && !progress.isBeingDismissed) {
+                            progress.message = [NSString stringWithFormat:@"Restored %@ of %@ into a temporary folder (%lu%%). Your current world is not replaced yet.", copied, expected, (unsigned long)percent];
+                        }
+                    });
+                } error:&workError];
+        }
+        if (success && copyProgress.cancelled) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"World restore was cancelled. The active save has not been touched."}];
             success = NO;
         }
-        if (success && ![self validateImportedWorldAtURL:[NSURL fileURLWithPath:stagingPath isDirectory:YES]
-                                                   error:&workError]) {
-            success = NO;
-        }
+        if (success && ![strongSelf validateImportedWorldAtURL:[NSURL fileURLWithPath:stagingPath isDirectory:YES] error:&workError totalBytes:NULL progress:copyProgress]) success = NO;
 
         BOOL movedCurrent = NO;
+        if (success && copyProgress.cancelled) {
+            workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:5
+                userInfo:@{NSLocalizedDescriptionKey:@"World restore was cancelled before the active save could be moved."}];
+            success = NO;
+        }
         if (success && [manager fileExistsAtPath:destination]) {
             if (![ZLauncherGameDataUtils isPath:destination insideDirectory:savesDirectory] ||
                 [manager fileExistsAtPath:preRestoreBackup]) {
                 workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:2
                     userInfo:@{NSLocalizedDescriptionKey:@"The current save or pre-restore path failed validation."}];
                 success = NO;
-            } else if (![manager createDirectoryAtPath:preRestoreBackup
-                            withIntermediateDirectories:NO attributes:nil error:&workError]) {
+            } else if (![manager createDirectoryAtPath:preRestoreBackup withIntermediateDirectories:NO attributes:nil error:&workError]) {
                 success = NO;
             } else if (![manager moveItemAtPath:destination toPath:preRestoreWorld error:&workError]) {
                 success = NO;
@@ -802,27 +1167,30 @@
             } else {
                 movedCurrent = YES;
                 NSDictionary *manifest = @{
-                    @"formatVersion": @1,
-                    @"worldFolder": folderName,
+                    @"formatVersion": @1, @"worldFolder": folderName,
                     @"worldName": world[@"name"] ?: folderName,
                     @"createdAt": @([NSDate.date timeIntervalSince1970]),
-                    @"backupIdentifier": preRestoreBackup.lastPathComponent,
-                    @"reason": @"pre-restore"
+                    @"backupIdentifier": preRestoreBackup.lastPathComponent, @"reason": @"pre-restore"
                 };
                 NSData *manifestData = [NSJSONSerialization dataWithJSONObject:manifest options:NSJSONWritingPrettyPrinted error:&workError];
-                if (manifestData) {
-                    [manifestData writeToFile:[preRestoreBackup stringByAppendingPathComponent:@"manifest.json"]
-                                      options:NSDataWritingAtomic error:&workError];
-                } else {
-                    success = NO;
-                }
+                if (manifestData) [manifestData writeToFile:[preRestoreBackup stringByAppendingPathComponent:@"manifest.json"] options:NSDataWritingAtomic error:&workError];
+                else success = NO;
                 if (workError) success = NO;
             }
         }
 
-        if (success && ![manager moveItemAtPath:stagingPath toPath:destination error:&workError]) {
-            success = NO;
+        if (success) {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                cancelAction.enabled = NO;
+                progress.message = @"Finalizing the verified world restore…";
+            });
+            if (copyProgress.cancelled) {
+                workError = [NSError errorWithDomain:@"ZLauncherWorldRestore" code:5
+                    userInfo:@{NSLocalizedDescriptionKey:@"World restore was cancelled before the new save could be activated."}];
+                success = NO;
+            }
         }
+        if (success && ![manager moveItemAtPath:stagingPath toPath:destination error:&workError]) success = NO;
         if (!success) {
             [manager removeItemAtPath:stagingPath error:nil];
             if (movedCurrent && ![manager fileExistsAtPath:destination]) {
@@ -838,18 +1206,16 @@
         }
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            LauncherWorldManagerViewController *strongSelf = weakSelf;
-            if (!strongSelf) return;
-            [progress dismissViewControllerAnimated:YES completion:^{
-                if (success) {
-                    [strongSelf showMessage:@"World restored"
-                                    message:@"The selected backup is now active. The previous world was kept in a pre-restore backup."];
-                } else {
-                    [strongSelf showMessage:@"Restore failed"
-                                    message:workError.localizedDescription ?: @"The backup could not be restored."];
-                }
-                [strongSelf reloadWorlds];
-            }];
+            LauncherWorldManagerViewController *controller = weakSelf;
+            if (!controller) return;
+            void (^showResult)(void) = ^{
+                if (copyProgress.cancelled) [controller showMessage:@"Restore cancelled" message:@"The temporary copy was removed and the active world was kept or rolled back safely."];
+                else if (success) [controller showMessage:@"World restored" message:@"The selected backup is now active. The previous world was kept in a pre-restore backup."];
+                else [controller showMessage:@"Restore failed" message:workError.localizedDescription ?: @"The backup could not be restored."];
+                [controller reloadWorlds];
+            };
+            if (progress.presentingViewController && !progress.isBeingDismissed) [progress dismissViewControllerAnimated:YES completion:showResult];
+            else showResult();
         });
     });
 }

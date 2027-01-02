@@ -32,7 +32,7 @@ mkdir -p "$OUTPUT"
 TMP_ROOT="$(printenv TMPDIR || echo /tmp)"
 TMP="$(mktemp -d "$TMP_ROOT/zlauncher-lwjgl34.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$OUTPUT/Frameworks341" "$OUTPUT/Frameworks" "$OUTPUT/libs341"
+mkdir -p "$OUTPUT/Frameworks343" "$OUTPUT/Frameworks" "$OUTPUT/libs343"
 
 download_sha256() {
     local url="$1" expected="$2" destination="$3"
@@ -42,7 +42,7 @@ download_sha256() {
 
 echo "[LWJGL34] Downloading SDL $SDL_VERSION iOS arm64"
 download_sha256 "$SDL_URL" "$SDL_SHA256" "$TMP/libSDL3.dylib"
-cp "$TMP/libSDL3.dylib" "$OUTPUT/Frameworks341/libSDL3.dylib"
+cp "$TMP/libSDL3.dylib" "$OUTPUT/Frameworks343/libSDL3.dylib"
 
 # Minecraft 26.3+ uses Vulkan through SDL3. Bundle the official dynamic iOS
 # MoltenVK framework (not the macOS build and not an Android Vulkan driver).
@@ -62,16 +62,16 @@ echo "[LWJGL34] Downloading LWJGL $LWJGL_VERSION iOS arm64 natives"
 download_sha256 "$LWJGL_URL" "$LWJGL_SHA256" "$TMP/lwjgl-ios-arm64.zip"
 mkdir -p "$TMP/native-unpacked"
 unzip -q "$TMP/lwjgl-ios-arm64.zip" -d "$TMP/native-unpacked"
-find "$TMP/native-unpacked" -type f -name '*.dylib' -exec cp {} "$OUTPUT/Frameworks341/" \;
+find "$TMP/native-unpacked" -type f -name '*.dylib' -exec cp {} "$OUTPUT/Frameworks343/" \;
 
 for dylib in libSDL3.dylib liblwjgl.dylib liblwjgl_opengl.dylib liblwjgl_stb.dylib liblwjgl_tinyfd.dylib; do
-    test -s "$OUTPUT/Frameworks341/$dylib" || {
+    test -s "$OUTPUT/Frameworks343/$dylib" || {
         echo "Required SDL/LWJGL native is missing: $dylib" >&2
         exit 1
     }
 done
 
-for dylib in "$OUTPUT"/Frameworks341/*.dylib; do
+for dylib in "$OUTPUT"/Frameworks343/*.dylib; do
     lipo "$dylib" -verify_arch arm64 >/dev/null
 done
 
@@ -205,17 +205,18 @@ test -s "$TMP/work/JavaApp/build/lwjgl.jar" || {
 }
 "$BOOTJDK/jar" tf "$TMP/work/JavaApp/build/lwjgl.jar" | grep -q '^org/lwjgl/sdl/SDL.class$'
 "$BOOTJDK/jar" tf "$TMP/work/JavaApp/build/lwjgl.jar" | grep -q '^org/lwjgl/glfw/GLFW.class$'
-cp "$TMP/work/JavaApp/build/lwjgl.jar" "$OUTPUT/libs341/lwjgl.jar"
+cp "$TMP/work/JavaApp/build/lwjgl.jar" "$OUTPUT/libs343/lwjgl.jar"
 
-cat > "$OUTPUT/manifest.json" <<EOF
+cat > "$OUTPUT/libs343/manifest.json" <<EOF
 {
   "formatVersion": 1,
   "lwjglVersion": "$LWJGL_VERSION",
+  "glfwBridge": "zlauncher-ios",
   "sdlVersion": "$SDL_VERSION",
   "moltenVKVersion": "$MOLTENVK_VERSION",
-  "sdlLibrary": "Frameworks341/libSDL3.dylib",
+  "sdlLibrary": "Frameworks343/libSDL3.dylib",
   "vulkanLibrary": "Frameworks/MoltenVK.framework/MoltenVK",
-  "javaLibrary": "libs341/lwjgl.jar",
+  "javaLibrary": "libs343/lwjgl.jar",
   "nativeLibraries": [
     "libSDL3.dylib",
     "liblwjgl.dylib",
@@ -234,8 +235,8 @@ cat > "$OUTPUT/manifest.json" <<EOF
 EOF
 
 echo "[LWJGL34] Verifying staged runtime"
-test -s "$OUTPUT/libs341/lwjgl.jar"
-for dylib in "$OUTPUT"/Frameworks341/*.dylib; do
+test -s "$OUTPUT/libs343/lwjgl.jar"
+for dylib in "$OUTPUT"/Frameworks343/*.dylib; do
     lipo "$dylib" -verify_arch arm64 >/dev/null
 done
 # Minecraft 26.3 loads Shaderc at runtime. Java bindings alone are insufficient.
@@ -266,7 +267,7 @@ for symbol in _shaderc_compile_options_initialize _shaderc_compile_options_set_m
     case "$SHADERC_SYMBOLS" in *" T $symbol"*) ;; *) echo "Required Shaderc symbol is missing: $symbol" >&2; exit 1 ;; esac
 done
 install_name_tool -id "@rpath/libshaderc.dylib" "$SHADERC_LIBRARY"
-cp "$SHADERC_LIBRARY" "$OUTPUT/Frameworks341/libshaderc.dylib"
+cp "$SHADERC_LIBRARY" "$OUTPUT/Frameworks343/libshaderc.dylib"
 
 # LWJGL SPVC loads Khronos SPIRV-Cross through the C shared library.
 echo "[LWJGL34] Building pinned SPIRV-Cross commit $SPIRV_CROSS_COMMIT (iOS arm64)"
@@ -295,17 +296,17 @@ for symbol in _spvc_context_create _spvc_context_destroy; do
     case "$SPIRV_SYMBOLS" in *" T $symbol"*) ;; *) echo "Required SPIRV-Cross symbol is missing: $symbol" >&2; exit 1 ;; esac
 done
 install_name_tool -id "@rpath/libspirv-cross.dylib" "$SPIRV_CROSS_LIBRARY"
-cp "$SPIRV_CROSS_LIBRARY" "$OUTPUT/Frameworks341/libspirv-cross.dylib"
+cp "$SPIRV_CROSS_LIBRARY" "$OUTPUT/Frameworks343/libspirv-cross.dylib"
 
 echo "[LWJGL34] Final runtime verification"
 for dylib in \
-    "$OUTPUT/Frameworks341/libSDL3.dylib" \
-    "$OUTPUT/Frameworks341/liblwjgl.dylib" \
-    "$OUTPUT/Frameworks341/liblwjgl_opengl.dylib" \
-    "$OUTPUT/Frameworks341/liblwjgl_stb.dylib" \
-    "$OUTPUT/Frameworks341/liblwjgl_tinyfd.dylib" \
-    "$OUTPUT/Frameworks341/libshaderc.dylib" \
-    "$OUTPUT/Frameworks341/libspirv-cross.dylib"; do
+    "$OUTPUT/Frameworks343/libSDL3.dylib" \
+    "$OUTPUT/Frameworks343/liblwjgl.dylib" \
+    "$OUTPUT/Frameworks343/liblwjgl_opengl.dylib" \
+    "$OUTPUT/Frameworks343/liblwjgl_stb.dylib" \
+    "$OUTPUT/Frameworks343/liblwjgl_tinyfd.dylib" \
+    "$OUTPUT/Frameworks343/libshaderc.dylib" \
+    "$OUTPUT/Frameworks343/libspirv-cross.dylib"; do
     test -s "$dylib" || { echo "Missing native runtime library: $dylib" >&2; exit 1; }
     lipo "$dylib" -verify_arch arm64 >/dev/null
     otool -L "$dylib" > "$TMP/$(basename "$dylib").dependencies.txt"
@@ -316,9 +317,9 @@ test -s "$OUTPUT/Frameworks/MoltenVK.framework/MoltenVK" || {
     exit 1
 }
 lipo "$OUTPUT/Frameworks/MoltenVK.framework/MoltenVK" -verify_arch arm64 >/dev/null
-test -s "$OUTPUT/libs341/lwjgl.jar"
-test -s "$OUTPUT/manifest.json"
-python3 - "$OUTPUT/manifest.json" "$OUTPUT" <<'PY'
+test -s "$OUTPUT/libs343/lwjgl.jar"
+test -s "$OUTPUT/libs343/manifest.json"
+python3 - "$OUTPUT/libs343/manifest.json" "$OUTPUT" <<'PY'
 import json
 import pathlib
 import sys
@@ -327,9 +328,9 @@ manifest_path = pathlib.Path(sys.argv[1])
 output_root = pathlib.Path(sys.argv[2])
 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 for relative in manifest["nativeLibraries"]:
-    if not (output_root / "Frameworks341" / relative).is_file():
+    if not (output_root / "Frameworks343" / relative).is_file():
         raise SystemExit(f"Manifest native library is missing: {relative}")
-for key in ("lwjglVersion", "sdlVersion", "moltenVKVersion"):
+for key in ("lwjglVersion", "glfwBridge", "sdlVersion", "moltenVKVersion"):
     if not manifest.get(key):
         raise SystemExit(f"Manifest metadata is missing: {key}")
 if manifest["vulkanLibrary"] != "Frameworks/MoltenVK.framework/MoltenVK":
