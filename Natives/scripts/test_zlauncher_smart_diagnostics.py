@@ -29,12 +29,17 @@ checks = {
         "exitCode != 0" in surface
         and "logModifiedAt compare:launchStartedAt" in surface
         and '[logAttributes[NSFileSize] unsignedLongLongValue] > 0' in surface,
-    "offers real repair paths into Java, Renderer and Mods":
+    "offers real repair paths into Java, Renderer, JIT and Mods":
         all(token in diagnostics for token in (
             "LauncherRendererSettingsViewController new",
             "LauncherPrefManageJREViewController new",
-            "openModsFolder"
+            "openModsFolder",
+            "requestJITFromHome",
+            'actionTitle = @"Bật JIT"'
         )),
+    "contains only one asynchronous analyzer implementation":
+        diagnostics.count("- (void)analyzeLatestLog {") == 1
+        and "No common failure marker was recognized" not in diagnostics,
     "audits JAR files with a strict workload bound and no symlink traversal":
         "jarCount > 500" in diagnostics
         and "O_NOFOLLOW" in diagnostics

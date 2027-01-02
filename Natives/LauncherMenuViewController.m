@@ -17,6 +17,7 @@
 #import "UIKit+hook.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
+#include <math.h>
 
 extern NSNotificationName const ZLauncherGameDidExitWithErrorNotification;
 
@@ -227,7 +228,6 @@ extern NSNotificationName const ZLauncherGameDidExitWithErrorNotification;
     self.toolbarItems[1].tintColor = ZLThemePrimaryColor();
     [self.tableView reloadData];
     [self updateAccountInfo];
-    [self refreshJITStatus];
     [self refreshJITStatus];
 }
 
