@@ -146,9 +146,10 @@ assert "cancel-in-progress: false" in workflow
 search_method = library.split("- (void)loadSearchResultsWithPreviousPage:(BOOL)previousPage {", 1)[1].split("\n- (", 1)[0]
 assert search_method.count("self.showingCurseForge") == 1
 assert "BOOL useCurseForge = self.showingCurseForge;" in search_method
-assert "ModpackAPI *activeAPI = useCurseForge ?" in search_method
-assert "activeAPI.reachedLastPage" in search_method
-assert "if (useCurseForge)" in search_method
+assert "ModpackAPI *api = useCurseForge ?" in search_method
+assert "api.reachedLastPage" in search_method
+assert "self.activeAPI = api;" in search_method
+assert "NSMutableArray *loaded = [api searchModWithFilters:" in search_method
 
 # User-facing docs must match the actual iOS capabilities and known limitations.
 assert "CurseForge Minecraft-mod catalog" in readme
