@@ -153,19 +153,55 @@ static BOOL ZLIsJSONBooleanValue(id value) {
     return CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
 }
 
-static BOOL ZLParseRendererVersionID(NSString *versionID, NSInteger *majorOut, NSInteger *minorOut) {
-    if (![versionID isKindOfClass:NSString.class] || versionID.length == 0 ||
-        [versionID hasPrefix:@"neoforge-"]) return NO;
-    NSString *pattern = ([versionID hasPrefix:@"fabric-loader-"] || [versionID hasPrefix:@"quilt-loader-"])
+static NSString *ZLRendererBaseGameVersionIdentifier(NSString *versionID, NSDictionary *profile) {
+    if (![versionID isKindOfClass:NSString.class] || versionID.length == 0 || versionID.length > 128) return nil;
+    NSString *baseDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile ?: @{} error:nil];
+    if (baseDirectory.length == 0) return versionID;
+
+    NSCharacterSet *unsafeCharacters = [NSCharacterSet characterSetWithCharactersInString:@"/\\:"];
+    NSString *current = versionID;
+    NSMutableSet<NSString *> *visited = [NSMutableSet set];
+    for (NSUInteger depth = 0; depth < 8 && current.length > 0; depth++) {
+        if ([visited containsObject:current] ||
+            [current rangeOfCharacterFromSet:unsafeCharacters].location != NSNotFound ||
+            [current rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) break;
+        [visited addObject:current];
+
+        NSString *jsonPath = [[baseDirectory stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"versions/%@/%@.json", current, current]] stringByStandardizingPath];
+        if (![ZLauncherGameDataUtils isPath:jsonPath insideDirectory:baseDirectory]) break;
+        struct stat jsonInfo;
+        if (lstat(jsonPath.fileSystemRepresentation, &jsonInfo) != 0 ||
+            !S_ISREG(jsonInfo.st_mode) || S_ISLNK(jsonInfo.st_mode) ||
+            jsonInfo.st_size <= 0 || jsonInfo.st_size > 2 * 1024 * 1024) break;
+
+        NSData *jsonData = [NSData dataWithContentsOfFile:jsonPath];
+        NSDictionary *json = jsonData
+            ? [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil] : nil;
+        NSString *parent = [json[@"inheritsFrom"] isKindOfClass:NSString.class] ? json[@"inheritsFrom"] : nil;
+        if (parent.length == 0 || [parent isEqualToString:current] ||
+            [parent rangeOfCharacterFromSet:unsafeCharacters].location != NSNotFound ||
+            [parent rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) break;
+        current = parent;
+    }
+    return current;
+}
+
+static BOOL ZLParseRendererVersionID(NSString *versionID, NSDictionary *profile,
+                                     NSInteger *majorOut, NSInteger *minorOut) {
+    NSString *resolvedVersionID = ZLRendererBaseGameVersionIdentifier(versionID, profile);
+    if (resolvedVersionID.length == 0) return NO;
+    NSString *pattern = ([resolvedVersionID hasPrefix:@"fabric-loader-"] ||
+                         [resolvedVersionID hasPrefix:@"quilt-loader-"])
         ? @"([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?$"
         : @"^([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?";
     NSRegularExpression *expression = [NSRegularExpression
         regularExpressionWithPattern:pattern options:0 error:nil];
-    NSTextCheckingResult *match = [expression firstMatchInString:versionID
-        options:0 range:NSMakeRange(0, versionID.length)];
+    NSTextCheckingResult *match = [expression firstMatchInString:resolvedVersionID
+        options:0 range:NSMakeRange(0, resolvedVersionID.length)];
     if (!match || match.numberOfRanges < 3) return NO;
-    if (majorOut) *majorOut = [[versionID substringWithRange:[match rangeAtIndex:1]] integerValue];
-    if (minorOut) *minorOut = [[versionID substringWithRange:[match rangeAtIndex:2]] integerValue];
+    if (majorOut) *majorOut = [[resolvedVersionID substringWithRange:[match rangeAtIndex:1]] integerValue];
+    if (minorOut) *minorOut = [[resolvedVersionID substringWithRange:[match rangeAtIndex:2]] integerValue];
     return YES;
 }
 
@@ -223,7 +259,7 @@ static BOOL ZLParseRendererVersionID(NSString *versionID, NSInteger *majorOut, N
     NSString *windowBackendDetail = @"Select a Minecraft version in Profile settings to see its detected window backend.";
     if (self.activeVersionID.length > 0) {
         NSInteger major = 0, minor = 0;
-        if (!ZLParseRendererVersionID(self.activeVersionID, &major, &minor)) {
+        if (!ZLParseRendererVersionID(self.activeVersionID, selectedProfile, &major, &minor)) {
             windowBackendDetail = [NSString stringWithFormat:@"Could not parse the Minecraft version suffix in %@. Auto will validate the version metadata before launch.", self.activeVersionID];
         } else if (major > 26 || (major == 26 && minor >= 3)) {
             windowBackendDetail = [NSString stringWithFormat:@"%@ uses SDL3 with LWJGL 3.4.3 and the bundled MoltenVK 1.4.2 runtime. Auto detects this from the version metadata; do not force the legacy GLFW path.", self.activeVersionID];
@@ -666,7 +702,8 @@ static BOOL ZLParseRendererVersionID(NSString *versionID, NSInteger *majorOut, N
 
 - (BOOL)activeVersionSupportsGraphicsAPI {
     NSInteger major = 0, minor = 0;
-    if (!ZLParseRendererVersionID(self.activeVersionID, &major, &minor)) return NO;
+    NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
+    if (!ZLParseRendererVersionID(self.activeVersionID, profile, &major, &minor)) return NO;
     return major > 26 || (major == 26 && minor >= 3);
 }
 

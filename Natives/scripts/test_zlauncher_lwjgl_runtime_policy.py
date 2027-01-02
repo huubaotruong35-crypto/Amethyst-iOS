@@ -21,6 +21,12 @@ assert "Frameworks343/libSDL3.dylib" in launcher
 renderer_settings = (root / "LauncherRendererSettingsViewController.m").read_text(encoding="utf-8")
 assert "LWJGL 3.4.1 Java/native pair with the iOS GLFW bridge" in renderer_settings
 assert "26.2 GLFW path uses the matched LWJGL 3.4.1 compatibility runtime" in renderer_settings
+assert "ZLRendererBaseGameVersionIdentifier" in renderer_settings
+assert 'json[@"inheritsFrom"]' in renderer_settings
+assert "S_ISREG(jsonInfo.st_mode)" in renderer_settings
+assert "S_ISLNK(jsonInfo.st_mode)" in renderer_settings
+assert "ZLParseRendererVersionID(self.activeVersionID, selectedProfile" in renderer_settings
+assert "ZLParseRendererVersionID(self.activeVersionID, profile" in renderer_settings
 
 assert 'LWJGL_VERSION="3.4.1"' in build341
 assert 'LIBFFI_VERSION="3.8.3"' in build341
