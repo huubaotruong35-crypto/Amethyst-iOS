@@ -64,7 +64,7 @@ checks = {
         "python3 Natives/scripts/test_zlauncher_renderer_reliability.py" in workflow,
     "default MultiDraw order prefers supported batched paths before unroll": (
         '@"defaultOrder": @[@"native", @"multiindirect", @"multibasevertex", @"multiarrays", @"indirect", @"basevertex", @"unroll", @"compute"]' in performance_group
-        and "fastest driver-supported MultiDraw path" in performance_group
+        and "batched MultiDraw paths that the driver confirms it supports" in performance_group
         and "checks both the advertised capability and the resolved entry point" in performance_group
     ),
     "OpenGL selector exposes only supported report values":

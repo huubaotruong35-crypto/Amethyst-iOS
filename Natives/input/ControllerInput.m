@@ -205,24 +205,21 @@ BOOL leftShiftHeld;
 
     // There isn't a convenient way to get ns, use ms at this point
     CGFloat frameTime = CACurrentMediaTime();
-    // GameController automatically performs deadzone calculations
-    // so we just take the raw input
-    if (lastXValue != 0 || lastYValue != 0) {
-        CGFloat acceleration = pow(MathUtils_dist(0, 0, lastXValue, lastYValue), MOUSE_MAX_ACCELERATION); // magnitude
-        if (acceleration > 1) acceleration = 1;
+    // GameController automatically performs deadzone calculations, so use the raw input.
+    CGFloat acceleration = pow(MathUtils_dist(0, 0, lastXValue, lastYValue), MOUSE_MAX_ACCELERATION); // magnitude
+    if (acceleration > 1) acceleration = 1;
 
-        // Compute delta since last tick time
-        CGFloat deltaX = lastXValue * acceleration * 18;
-        CGFloat deltaY = -lastYValue * acceleration * 18;
-        CGFloat deltaTimeScale = lastFrameTime != 0
-            ? (frameTime - lastFrameTime) / (1.0/60.0)
-            : 1.0; // First active sample keeps normal 60 Hz movement scaling.
-        deltaX *= deltaTimeScale;
-        deltaY *= deltaTimeScale;
+    // Compute delta since last tick time
+    CGFloat deltaX = lastXValue * acceleration * 18;
+    CGFloat deltaY = -lastYValue * acceleration * 18;
+    CGFloat deltaTimeScale = lastFrameTime != 0
+        ? (frameTime - lastFrameTime) / (1.0/60.0)
+        : 1.0; // First active sample keeps normal 60 Hz movement scaling.
+    deltaX *= deltaTimeScale;
+    deltaY *= deltaTimeScale;
 
-        SurfaceViewController *vc = (id)UIWindow.mainWindow.rootViewController;
-        [vc sendTouchPoint:CGPointMake(deltaX, deltaY) withEvent:ACTION_MOVE_MOTION];
-    }
+    SurfaceViewController *vc = (id)UIWindow.mainWindow.rootViewController;
+    [vc sendTouchPoint:CGPointMake(deltaX, deltaY) withEvent:ACTION_MOVE_MOTION];
     lastFrameTime = frameTime;
 }
 

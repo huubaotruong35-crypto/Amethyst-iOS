@@ -337,7 +337,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         },
         @{
             @"title": @"Performance",
-            @"footer": @"Auto prioritizes the fastest driver-supported MultiDraw path, then keeps unrolled compatibility draws as the universal fallback. MobileGlues checks both the advertised capability and the resolved entry point before selecting a backend; unavailable extensions are skipped rather than called blindly.",
+            @"footer": @"Auto prioritizes batched MultiDraw paths that the driver confirms it supports, then keeps unrolled compatibility draws as the universal fallback. MobileGlues checks both the advertised capability and the resolved entry point before selecting a backend; unavailable extensions are skipped rather than called blindly.",
             @"rows": @[
                 @{
                     @"key": @"maxGlslCacheSize", @"title": @"Shader cache limit", @"type": @"slider",

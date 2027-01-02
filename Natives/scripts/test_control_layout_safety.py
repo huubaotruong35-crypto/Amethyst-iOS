@@ -141,7 +141,8 @@ idle_guard = "if (lastXValue == 0 && lastYValue == 0)"
 assert idle_guard in controller_tick
 assert controller_tick.index(idle_guard) < controller_tick.index("CACurrentMediaTime()")
 assert "lastFrameTime = 0;" in controller_tick
-assert "if (lastXValue != 0 || lastYValue != 0)" in controller_tick
+assert "if (lastXValue != 0 || lastYValue != 0)" not in controller_tick
+assert "CGFloat acceleration = pow(" in controller_tick
 assert "lastFrameTime != 0 && (lastXValue != 0 || lastYValue != 0)" not in controller_tick
 assert "CGFloat deltaTimeScale = lastFrameTime != 0" in controller_tick
 assert ": 1.0;" in controller_tick
