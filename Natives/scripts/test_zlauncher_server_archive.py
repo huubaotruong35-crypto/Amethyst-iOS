@@ -29,7 +29,8 @@ checks = {
         "popover.sourceRect = CGRectMake(",
     )),
     "import uses the system JSON picker with copy semantics": all(token in server for token in (
-        'initForOpeningContentTypes:@[[UTType typeWithMIMEType:@"application/json"]]', "asCopy:YES",
+        "initForOpeningContentTypes:@[jsonType]", "asCopy:YES",
+        'UTType *jsonType = [UTType typeWithMIMEType:@"application/json"]',
         "picker.delegate = self", "<UIDocumentPickerDelegate>",
     )),
     "file intake rejects symlinks and non-regular files": all(token in server for token in (
