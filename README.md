@@ -18,7 +18,7 @@ Z Launcher is an independent, iOS-first Minecraft: Java Edition launcher. It com
 | **Java & JIT** | Java 8, 17, 21 and 25 runtime management; JIT readiness/status guidance. JIT still depends on the device, signing method and a compatible helper. |
 | **Graphics** | GL4ES, MetalANGLE and MobileGlues configuration, per-version overrides and a compatibility-based Auto policy. |
 | **SDL3 / Vulkan** | Dedicated iOS SDL3 + LWJGL 3.4.3 + MoltenVK build path for newer Minecraft versions. Treat this path as experimental until its IPA passes CI and is tested on a real device. |
-| **Mod library** | Modrinth discovery for mods, modpacks, resource packs and shaders, plus a CurseForge Minecraft-mod catalog with version/loader filters and CurseForge modpack discovery with staged installation. CurseForge requires the user's own API key, stored in iOS Keychain. |
+| **Mod library** | Modrinth discovery for mods, modpacks, resource packs and shaders; a one-tap iOS-safe FPS pack for exact Fabric/Quilt releases (Lithium, FerriteCore, ImmediatelyFast); and CurseForge mods/modpacks with version/loader filters and staged installation. CurseForge requires the user's own API key, stored in iOS Keychain. |
 | **Modpack imports** | Modrinth `.mrpack`, CurseForge export ZIP (official API resolution for required files; user key required), and guarded raw ZIP imports for supported game folders. Failed imports clean up their isolated destination. |
 | **Mod loaders** | Fabric/Quilt installer and Forge/NeoForge installer handoff. CurseForge packs prepare Fabric/Quilt metadata in the instance and record exact Forge/NeoForge requirements; Play is blocked until the matching loader metadata exists in that isolated installation. |
 | **In-game HUD** | Top-center renderer-backed FPS number/chart, optional app resident-memory readout and opacity control. Unsupported presentation paths show `FPS --` rather than fabricated numbers. |
@@ -40,7 +40,7 @@ Renderer choice is version- and mod-dependent. The Auto option is a compatibilit
 | **MobileGlues 2.0.1** | Modern OpenGL and graphics-heavy mod stacks | iOS-specific build; compatibility checks apply. |
 | **SDL3 + LWJGL 3.4.3 + MoltenVK 1.4.2** | Newer SDL3/Vulkan launch path | Experimental until the matching package and on-device launch are verified. |
 
-The launcher reads the selected Minecraft version's resolved metadata and checks the expected Java/LWJGL/backend combination before launch. It deliberately avoids mixing Java classes and native libraries from unrelated LWJGL releases.
+The one-tap iOS FPS pack is limited to approved client-side Lithium, FerriteCore and ImmediatelyFast releases matching the selected Minecraft version and Fabric/Quilt loader. Sodium is intentionally excluded until its OpenGL translation-layer compatibility is validated on the iOS renderer stack. The launcher reads the selected Minecraft version's resolved metadata and checks the expected Java/LWJGL/backend combination before launch. It deliberately avoids mixing Java classes and native libraries from unrelated LWJGL releases.
 
 Android GPU drivers and `.so` files are not iOS renderer plug-ins. Z Launcher does not offer Android-only drivers such as Turnip, Freedreno or Panfrost as iOS options.
 
