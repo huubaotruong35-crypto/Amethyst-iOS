@@ -156,6 +156,68 @@ static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *
 
 @implementation ZLauncherGameDataUtils
 
++ (NSString *)baseGameVersionIdentifierForVersion:(NSString *)versionIdentifier
+                           installationDirectory:(NSString *)installationDirectory {
+    NSString *current = ZLResolvedVersionIdentifier(versionIdentifier);
+    if (current.length == 0 || installationDirectory.length == 0) return nil;
+
+    NSString *versionsRoot = [[installationDirectory stringByAppendingPathComponent:@"versions"] stringByStandardizingPath];
+    if (![self isPath:versionsRoot insideDirectory:installationDirectory]) return nil;
+
+    struct stat versionsInfo;
+    if (lstat(versionsRoot.fileSystemRepresentation, &versionsInfo) != 0) {
+        return errno == ENOENT ? current : nil;
+    }
+    if (S_ISLNK(versionsInfo.st_mode) || !S_ISDIR(versionsInfo.st_mode)) return nil;
+
+    NSCharacterSet *unsafeCharacters = [NSCharacterSet characterSetWithCharactersInString:@"/\\:"];
+    NSMutableSet<NSString *> *visited = [NSMutableSet set];
+
+    // Loader profiles can inherit through another generated profile. Bound the
+    // walk and reject cycles, path traversal, symlinks and oversized metadata.
+    for (NSUInteger depth = 0; depth < 8; depth++) {
+        if (current.length == 0 || current.length > 128 ||
+            [current rangeOfCharacterFromSet:unsafeCharacters].location != NSNotFound ||
+            [current rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+            [current isEqualToString:@"."] || [current isEqualToString:@".."] ||
+            [visited containsObject:current]) return nil;
+        [visited addObject:current];
+
+        NSString *versionDirectory = [[versionsRoot stringByAppendingPathComponent:current] stringByStandardizingPath];
+        if (![self isPath:versionDirectory insideDirectory:versionsRoot]) return nil;
+        struct stat versionInfo;
+        if (lstat(versionDirectory.fileSystemRepresentation, &versionInfo) != 0) {
+            return errno == ENOENT ? current : nil;
+        }
+        if (S_ISLNK(versionInfo.st_mode) || !S_ISDIR(versionInfo.st_mode)) return nil;
+
+        NSString *jsonPath = [versionDirectory stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"%@.json", current]];
+        if (![self isPath:jsonPath insideDirectory:versionDirectory]) return nil;
+        struct stat jsonInfo;
+        if (lstat(jsonPath.fileSystemRepresentation, &jsonInfo) != 0) {
+            return errno == ENOENT ? current : nil;
+        }
+        if (S_ISLNK(jsonInfo.st_mode) || !S_ISREG(jsonInfo.st_mode) ||
+            jsonInfo.st_size <= 0 || jsonInfo.st_size > 2 * 1024 * 1024) return nil;
+
+        NSData *jsonData = [NSData dataWithContentsOfFile:jsonPath
+                                                  options:NSDataReadingMappedIfSafe
+                                                    error:nil];
+        NSDictionary *json = jsonData
+            ? [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil] : nil;
+        if (![json isKindOfClass:NSDictionary.class]) return current;
+
+        NSString *parent = [json[@"inheritsFrom"] isKindOfClass:NSString.class]
+            ? json[@"inheritsFrom"] : nil;
+        if (parent.length == 0) return current;
+        current = parent;
+    }
+
+    return current;
+}
+
+
 + (BOOL)isPath:(NSString *)path insideDirectory:(NSString *)directory {
     if (path.length == 0 || directory.length == 0) return NO;
     // Resolve symbolic links before checking containment. Lexical normalization

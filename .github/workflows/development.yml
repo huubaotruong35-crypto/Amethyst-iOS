@@ -165,6 +165,7 @@ jobs:
           python3 Natives/scripts/test_zlauncher_auto_render_scale.py
           python3 Natives/scripts/test_zlauncher_lwjgl_runtime_policy.py
           python3 Natives/scripts/test_zlauncher_version_isolation.py
+          python3 Natives/scripts/test_zlauncher_renderer_version_resolution.py
           python3 Natives/scripts/test_zlauncher_local_modpack_import.py
           python3 Natives/scripts/test_zlauncher_feature_integrity.py
           python3 Natives/scripts/test_zlauncher_usability_upgrade.py

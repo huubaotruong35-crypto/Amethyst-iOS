@@ -157,34 +157,8 @@ static NSString *ZLRendererBaseGameVersionIdentifier(NSString *versionID, NSDict
     if (![versionID isKindOfClass:NSString.class] || versionID.length == 0 || versionID.length > 128) return nil;
     NSString *baseDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile ?: @{} error:nil];
     if (baseDirectory.length == 0) return versionID;
-
-    NSCharacterSet *unsafeCharacters = [NSCharacterSet characterSetWithCharactersInString:@"/\\:"];
-    NSString *current = versionID;
-    NSMutableSet<NSString *> *visited = [NSMutableSet set];
-    for (NSUInteger depth = 0; depth < 8 && current.length > 0; depth++) {
-        if ([visited containsObject:current] ||
-            [current rangeOfCharacterFromSet:unsafeCharacters].location != NSNotFound ||
-            [current rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) break;
-        [visited addObject:current];
-
-        NSString *jsonPath = [[baseDirectory stringByAppendingPathComponent:
-            [NSString stringWithFormat:@"versions/%@/%@.json", current, current]] stringByStandardizingPath];
-        if (![ZLauncherGameDataUtils isPath:jsonPath insideDirectory:baseDirectory]) break;
-        struct stat jsonInfo;
-        if (lstat(jsonPath.fileSystemRepresentation, &jsonInfo) != 0 ||
-            !S_ISREG(jsonInfo.st_mode) || S_ISLNK(jsonInfo.st_mode) ||
-            jsonInfo.st_size <= 0 || jsonInfo.st_size > 2 * 1024 * 1024) break;
-
-        NSData *jsonData = [NSData dataWithContentsOfFile:jsonPath];
-        NSDictionary *json = jsonData
-            ? [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil] : nil;
-        NSString *parent = [json[@"inheritsFrom"] isKindOfClass:NSString.class] ? json[@"inheritsFrom"] : nil;
-        if (parent.length == 0 || [parent isEqualToString:current] ||
-            [parent rangeOfCharacterFromSet:unsafeCharacters].location != NSNotFound ||
-            [parent rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) break;
-        current = parent;
-    }
-    return current;
+    return [ZLauncherGameDataUtils baseGameVersionIdentifierForVersion:versionID
+                                                  installationDirectory:baseDirectory] ?: versionID;
 }
 
 static BOOL ZLParseRendererVersionID(NSString *versionID, NSDictionary *profile,

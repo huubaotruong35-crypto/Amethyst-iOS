@@ -383,10 +383,9 @@ static NSDictionary *ZLResolveWindowBackend(NSString *versionID, NSString *gameD
     }
 
     NSInteger major = 0, minor = 0, patch = 0;
-    BOOL knownVersion = ZLParseMinecraftVersion(versionID, &major, &minor, &patch);
-    if (!knownVersion && [versionJSON[@"inheritsFrom"] isKindOfClass:NSString.class]) {
-        knownVersion = ZLParseMinecraftVersion(versionJSON[@"inheritsFrom"], &major, &minor, &patch);
-    }
+    NSString *baseGameVersionID = [ZLauncherGameDataUtils
+        baseGameVersionIdentifierForVersion:versionID installationDirectory:gameDirectory] ?: versionID;
+    BOOL knownVersion = ZLParseMinecraftVersion(baseGameVersionID, &major, &minor, &patch);
     BOOL requiresSDLByVersion = knownVersion &&
         (major > 26 || (major == 26 && minor >= 3));
     NSString *backend = nil;
@@ -554,6 +553,7 @@ static NSString *ZLRendererOverrideForVersion(NSString *minecraftVersion) {
 static NSString *ZLResolveRenderer(NSString *requestedRenderer,
                                    NSString *minecraftVersion,
                                    NSString *gameDirectory,
+                                   NSString *installationDirectory,
                                    NSString **selectionReason) {
     NSString *requested = [requestedRenderer isKindOfClass:NSString.class] ? requestedRenderer : @"auto";
     BOOL automatic = requested.length == 0 || [requested isEqualToString:@"auto"];
@@ -578,7 +578,10 @@ static NSString *ZLResolveRenderer(NSString *requestedRenderer,
     }
 
     NSInteger major = 0, minor = 0, patch = 0;
-    BOOL knownVersion = ZLParseMinecraftVersion(minecraftVersion, &major, &minor, &patch);
+    NSString *baseGameVersionID = [ZLauncherGameDataUtils
+        baseGameVersionIdentifierForVersion:minecraftVersion installationDirectory:installationDirectory]
+        ?: minecraftVersion;
+    BOOL knownVersion = ZLParseMinecraftVersion(baseGameVersionID, &major, &minor, &patch);
 
     if (automatic) {
         NSString *rendererMod = ZLDetectRendererMod(gameDirectory);
@@ -816,7 +819,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             requestedRenderer = getPrefObject(@"video.renderer");
         }
         NSString *rendererReason = nil;
-        NSString *renderer = ZLResolveRenderer(requestedRenderer, versionIdentifier, versionGameDirectory, &rendererReason);
+        NSString *renderer = ZLResolveRenderer(requestedRenderer, versionIdentifier, versionGameDirectory, gameDir, &rendererReason);
         if (renderer.length == 0) {
             UIKit_returnToSplitView();
             showDialog(localize(@"Renderer compatibility", nil), rendererReason.length > 0 ? rendererReason : @"No bundled renderer library is compatible with this Minecraft version.");

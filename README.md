@@ -14,7 +14,7 @@ Z Launcher is an independent, iOS-first Minecraft: Java Edition launcher. It com
 
 | Area | Current capabilities |
 |---|---|
-| **Home & profiles** | Z-branded dashboard, installation/profile selection, launch preflight and isolated installation folders. |
+| **Home & profiles** | Z-branded dashboard, installation/profile selection, launch preflight, and separate per-version user data (saves, mods, configs, resource packs, shaders and options) inside each installation. Shared `versions/`, `libraries/` and `assets/` metadata avoids duplicating large downloads. |
 | **Java & JIT** | Java 8, 17, 21 and 25 runtime management; JIT readiness/status guidance. JIT still depends on the device, signing method and a compatible helper. |
 | **Graphics** | GL4ES, MetalANGLE and MobileGlues configuration, per-version overrides and a compatibility-based Auto policy. |
 | **SDL3 / Vulkan** | Dedicated iOS SDL3 + LWJGL 3.4.3 + MoltenVK build path for newer Minecraft versions. Treat this path as experimental until its IPA passes CI and is tested on a real device. |
@@ -48,7 +48,7 @@ Android GPU drivers and `.so` files are not iOS renderer plug-ins. Z Launcher do
 
 The following areas remain incomplete or need broader device testing:
 
-- Separate `.minecraft` game directories for each Minecraft version inside one installation. Profiles can have separate game-data folders, but Z does not automatically create a distinct folder for every version.
+- Full independent installation roots for every Minecraft version. Z isolates each version's player data, mods and settings under `version-data/<version-id>`, while sharing the installation's `versions/`, `libraries/` and `assets/` download cache; fully separate copies of those large metadata/download folders are not created.
 - Full frame-time and GPU telemetry across all renderers. The current HUD reports successful renderer frame submissions for supported paths; SDL3/Vulkan has no safe generic capture hook and therefore displays `FPS --`.
 - A published, repeatable compatibility matrix covering every Minecraft release, loader, modpack, renderer and iPhone/iPad model.
 - Some Forge/NeoForge and mod combinations may still need manual troubleshooting even though their installer flows are present.
