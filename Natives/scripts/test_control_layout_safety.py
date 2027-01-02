@@ -6,6 +6,7 @@ button_source = Path("Natives/customcontrols/ControlButton.m").read_text(encodin
 layout_source = Path("Natives/customcontrols/CustomControlsUtils.m").read_text(encoding="utf-8")
 control_layout_source = Path("Natives/customcontrols/ControlLayout.m").read_text(encoding="utf-8")
 controller_source = Path("Natives/CustomControlsViewController.m").read_text(encoding="utf-8")
+controller_input_source = Path("Natives/input/ControllerInput.m").read_text(encoding="utf-8")
 
 
 def function_body(source: str, signature: str) -> str:
@@ -135,4 +136,13 @@ assert "if (!drawer) continue;" in load
 assert load.index("if (!drawer) continue;") < load.index("[targetView addSubview:drawer]")
 assert "@try" in load and "@catch" in load
 
-print("control layout import safety checks passed")
+controller_tick = function_body(controller_input_source, "+ (void)tick")
+idle_guard = "if (lastXValue == 0 && lastYValue == 0)"
+assert idle_guard in controller_tick
+assert controller_tick.index(idle_guard) < controller_tick.index("CACurrentMediaTime()")
+assert "lastFrameTime = 0;" in controller_tick
+assert "CGFloat deltaTimeScale = lastFrameTime != 0" in controller_tick
+assert ": 1.0;" in controller_tick
+assert controller_tick.index("CGFloat deltaTimeScale") < controller_tick.index("[vc sendTouchPoint:")
+
+print("control layout and idle-controller performance checks passed")

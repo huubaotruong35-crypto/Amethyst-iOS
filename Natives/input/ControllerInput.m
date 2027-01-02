@@ -196,6 +196,13 @@ BOOL leftShiftHeld;
  * Send the new mouse position, computing the delta
  */
 + (void)tick {
+    // Touch-only sessions have no controller cursor work to perform. Avoid a
+    // clock read on every display tick until a stick actually moves.
+    if (lastXValue == 0 && lastYValue == 0) {
+        lastFrameTime = 0;
+        return;
+    }
+
     // There isn't a convenient way to get ns, use ms at this point
     CGFloat frameTime = CACurrentMediaTime();
     // GameController automatically performs deadzone calculations
@@ -207,7 +214,9 @@ BOOL leftShiftHeld;
         // Compute delta since last tick time
         CGFloat deltaX = lastXValue * acceleration * 18;
         CGFloat deltaY = -lastYValue * acceleration * 18;
-        CGFloat deltaTimeScale = (frameTime - lastFrameTime) / (1.0/60.0); // Scale of 1 = 60Hz
+        CGFloat deltaTimeScale = lastFrameTime != 0
+            ? (frameTime - lastFrameTime) / (1.0/60.0)
+            : 1.0; // First active sample keeps normal 60 Hz movement scaling.
         deltaX *= deltaTimeScale;
         deltaY *= deltaTimeScale;
 
