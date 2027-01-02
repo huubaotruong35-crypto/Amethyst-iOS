@@ -336,11 +336,7 @@ extern NSNotificationName const ZLauncherGameDidExitWithErrorNotification;
 }
 
 - (void)requestJITFromStatusTile {
-    if (isJITEnabled(false)) {
-        [self refreshJITStatus];
-        return;
-    }
-    // Reuse the existing SideStore / AltStore / StikDebug / TrollStore JIT routing.
+    // State is displayed by refreshJITStatus; the existing launch flow owns JIT checks and helper routing.
     [contentNavigationController requestJITFromHome];
 }
 

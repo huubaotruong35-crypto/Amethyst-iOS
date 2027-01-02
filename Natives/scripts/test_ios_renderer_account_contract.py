@@ -69,7 +69,10 @@ assert "does not add GPU features" in renderer_settings
 # Browsing, opening the launcher menu, and changing settings must not require
 # JIT. JIT is checked only after the player starts a game.
 assert 'getEntitlementValue(@"get-task-allow")' not in menu
-assert 'isJITEnabled(' not in menu
+assert menu.count("isJITEnabled(false)") == 1
+assert 'BOOL ready = isJITEnabled(false);' in menu
+assert '- (void)requestJITFromStatusTile {' in menu
+assert '[contentNavigationController requestJITFromHome]' in menu
 assert 'exit(-1);' not in menu
 assert 'if (!isJITEnabled(false)) {' in java_launcher
 assert 'localize(@"jit.required.title", nil)' in java_launcher
