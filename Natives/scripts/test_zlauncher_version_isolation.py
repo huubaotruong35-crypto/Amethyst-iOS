@@ -29,4 +29,8 @@ assert 'DIR_GAME_PROFILE = System.getProperty("user.dir")' in tools
 assert 'varArgMap.put("game_directory", gameDir.getAbsolutePath())' in tools
 assert "versionIdentifier:versionID" in content and "versionIdentifier:versionID" in worlds
 assert "versionIdentifier:self.activeVersionID" in renderer
+assert "ZLParseRendererVersionID" in renderer
+library_method = content[content.index("- (NSString *)gameDirectoryForSelectedProfile"):content.index("- (NSString *)targetFolderName")]
+assert "self.gameVersionFilter" not in library_method
+assert '"version-data", @".zlauncher"' in (root / "LauncherProfilesViewController.m").read_text(encoding="utf-8")
 print("All per-version game-data isolation contracts passed.")

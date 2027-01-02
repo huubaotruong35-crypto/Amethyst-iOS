@@ -1645,9 +1645,8 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (NSString *)gameDirectoryForSelectedProfile {
     NSError *error = nil;
     NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
-    NSString *versionID = self.gameVersionFilter.length > 0
-        ? self.gameVersionFilter
-        : ([profile[@"lastVersionId"] isKindOfClass:NSString.class] ? profile[@"lastVersionId"] : @"latest-release");
+    NSString *versionID = [profile[@"lastVersionId"] isKindOfClass:NSString.class]
+        ? profile[@"lastVersionId"] : @"latest-release";
     NSString *directory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
                                                             versionIdentifier:versionID
                                                                         error:&error];

@@ -981,7 +981,8 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                                                 preferredStyle:UIAlertControllerStyleAlert];
     [self presentViewController:progress animated:YES completion:nil];
     NSArray<NSString *> *items = @[@"saves", @"mods", @"config", @"resourcepacks", @"shaderpacks", @"screenshots",
-                                   @"server-resource-packs", @"options.txt", @"servers.dat", @"servers.dat_old", @"optionsof.txt"];
+                                   @"server-resource-packs", @"options.txt", @"servers.dat", @"servers.dat_old", @"optionsof.txt",
+                                   @"version-data", @".zlauncher"];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSFileManager *manager = NSFileManager.defaultManager;
