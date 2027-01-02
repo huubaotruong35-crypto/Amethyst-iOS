@@ -471,6 +471,29 @@
     [sender endRefreshing];
 }
 
+- (BOOL)isUsableJavaRuntimeAtPath:(NSString *)runtimePath {
+    if (runtimePath.length == 0) return NO;
+
+    BOOL isDirectory = NO;
+    if (![NSFileManager.defaultManager fileExistsAtPath:runtimePath isDirectory:&isDirectory] || !isDirectory) {
+        return NO;
+    }
+
+    for (NSString *relativePath in @[
+        @"release",
+        @"lib/server/libjvm.dylib",
+        @"lib/libawt_xawt.dylib"
+    ]) {
+        BOOL isRequiredDirectory = NO;
+        NSString *requiredPath = [runtimePath stringByAppendingPathComponent:relativePath];
+        if (![NSFileManager.defaultManager fileExistsAtPath:requiredPath isDirectory:&isRequiredDirectory] ||
+            isRequiredDirectory) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
 - (void)refreshDashboard {
     [PLProfiles updateCurrent];
     NSDictionary *profile = [PLProfiles.current selectedProfile];
@@ -488,6 +511,7 @@
     id javaHomesValue = getPrefObject(@"java.java_homes");
     NSDictionary *javaHomes = [javaHomesValue isKindOfClass:NSDictionary.class] ? javaHomesValue : @{};
     NSMutableArray<NSNumber *> *availableJavaMajors = [NSMutableArray new];
+    NSMutableArray<NSNumber *> *incompleteJavaMajors = [NSMutableArray new];
     const char *homePath = getenv("AME_HOME");
     for (id rawKey in javaHomes) {
         if (![rawKey isKindOfClass:NSString.class]) continue;
@@ -504,22 +528,43 @@
                 stringByAppendingPathComponent:runtimeName];
         }
         BOOL isDirectory = NO;
-        if (runtimePath.length > 0 && [NSFileManager.defaultManager fileExistsAtPath:runtimePath isDirectory:&isDirectory] && isDirectory) {
-            [availableJavaMajors addObject:@(majorKey.integerValue)];
+        if (runtimePath.length > 0 &&
+            [NSFileManager.defaultManager fileExistsAtPath:runtimePath isDirectory:&isDirectory] &&
+            isDirectory) {
+            if ([self isUsableJavaRuntimeAtPath:runtimePath]) {
+                [availableJavaMajors addObject:@(majorKey.integerValue)];
+            } else {
+                [incompleteJavaMajors addObject:@(majorKey.integerValue)];
+            }
         }
     }
     [availableJavaMajors sortUsingComparator:^NSComparisonResult(NSNumber *left, NSNumber *right) {
         return [right compare:left];
     }];
+    [incompleteJavaMajors sortUsingComparator:^NSComparisonResult(NSNumber *left, NSNumber *right) {
+        return [right compare:left];
+    }];
+    NSMutableArray<NSString *> *javaStatusLines = [NSMutableArray new];
     if (availableJavaMajors.count > 0) {
         NSMutableArray<NSString *> *javaLabels = [NSMutableArray new];
         for (NSNumber *major in availableJavaMajors) {
             [javaLabels addObject:[NSString stringWithFormat:@"Java %@", major]];
         }
-        self.javaRuntimeStatusLabel.text = [NSString stringWithFormat:@"Installed: %@", [javaLabels componentsJoinedByString:@" · "]];
-    } else {
-        self.javaRuntimeStatusLabel.text = @"No Java runtime detected. Open Runtime Manager to install or import one.";
+        [javaStatusLines addObject:[NSString stringWithFormat:@"Installed: %@", [javaLabels componentsJoinedByString:@" · "]]];
     }
+    if (incompleteJavaMajors.count > 0) {
+        NSMutableArray<NSString *> *incompleteLabels = [NSMutableArray new];
+        for (NSNumber *major in incompleteJavaMajors) {
+            [incompleteLabels addObject:[NSString stringWithFormat:@"Java %@", major]];
+        }
+        [javaStatusLines addObject:[NSString stringWithFormat:@"Needs repair: %@. Open Runtime Manager to replace them.",
+            [incompleteLabels componentsJoinedByString:@" · "]]];
+    }
+    self.javaRuntimeStatusLabel.textColor = incompleteJavaMajors.count > 0
+        ? UIColor.systemOrangeColor : UIColor.secondaryLabelColor;
+    self.javaRuntimeStatusLabel.text = javaStatusLines.count > 0
+        ? [javaStatusLines componentsJoinedByString:@"\n"]
+        : @"No Java runtime detected. Open Runtime Manager to install or import one.";
 
     self.jitStatusLabel.text = isJITEnabled(false)
         ? @"JIT is enabled for this session. Minecraft can use the JIT runtime."

@@ -36,9 +36,27 @@ checks = {
     ),
     "existing Java runtimes skip unpacking and new archives are removed safely": (
         'if [ ! -f "java-$(1)-openjdk/release" ]; then' in jre_unpack
-        and 'tar xvf "$$1" -C java-$(1)-openjdk || exit $$?;' in jre_unpack
-        and 'rm -f "$$1";' in jre_unpack
+        and 'tar xvf "$1" -C java-$(1)-openjdk || exit $?;' in jre_unpack
+        and 'rm -f "$1";' in jre_unpack
         and 'if [ -f "$(ls jre*.tar.xz)"' not in makefile
+    ),
+    "workflow can read the prior successful debug artifact": (
+        "actions: read" in workflow
+        and "GH_TOKEN: ${{ github.token }}" in workflow
+        and "restore_jre_runtimes.py --depends-dir Natives/depends" in workflow
+    ),
+    "workflow restores and saves only the iOS arm64 Java runtime cache": all(token in workflow for token in (
+        "actions/cache/restore@v4",
+        "actions/cache/save@v4",
+        "zlauncher-ios-arm64-jre-runtimes-v1",
+        "steps.jre-cache-ready.outputs.ready == 'true'",
+        "Natives/depends/java-8-openjdk",
+        "Natives/depends/java-17-openjdk",
+        "Natives/depends/java-21-openjdk",
+        "Natives/depends/java-25-openjdk",
+    )),
+    "JRE restore behavior has a runnable CI regression suite": (
+        "python3 Natives/scripts/test_zlauncher_jre_restore.py" in workflow
     ),
 }
 failed = [name for name, passed in checks.items() if not passed]

@@ -40,6 +40,18 @@ checks = {
         "deviceReadinessLabel", "physicalMemory", "NSFileSystemFreeSize",
         "NSByteCountFormatter",
     )),
+    "home only reports complete Java runtimes as installed": all(token in home for token in (
+        "- (BOOL)isUsableJavaRuntimeAtPath:(NSString *)runtimePath",
+        '"release"',
+        '"lib/server/libjvm.dylib"',
+        '"lib/libawt_xawt.dylib"',
+        "[self isUsableJavaRuntimeAtPath:runtimePath]",
+    )),
+    "home distinguishes incomplete Java runtimes and offers repair guidance": all(token in home for token in (
+        "incompleteJavaMajors",
+        '"Needs repair: %@. Open Runtime Manager to replace them."',
+        "UIColor.systemOrangeColor",
+    )),
     "theme pass styles native controls recursively": all(token in theme for token in (
         "ZLApplyThemeToSubviews", "UISearchBar.class", "UISegmentedControl.class",
         "UISwitch.class", "UISlider.class", "UIProgressView.class",

@@ -48,6 +48,24 @@ jobs:
           git submodule status
           git -C Natives/external/MobileGlues submodule status
 
+      - name: Restore cached iOS Java runtimes
+        id: jre-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            Natives/depends/java-8-openjdk
+            Natives/depends/java-17-openjdk
+            Natives/depends/java-21-openjdk
+            Natives/depends/java-25-openjdk
+          key: zlauncher-ios-arm64-jre-runtimes-v1
+
+      - name: Seed missing Java runtimes from a verified successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+        run: python3 Natives/scripts/restore_jre_runtimes.py --depends-dir Natives/depends
+
       - name: Set up JDK 8
         uses: actions/setup-java@v4
         with:
@@ -103,6 +121,7 @@ jobs:
           bash -n Natives/scripts/build_gl4es_ios.sh
           bash -n Natives/scripts/test_renderer_policy.sh
           Natives/scripts/test_renderer_policy.sh
+          python3 Natives/scripts/test_zlauncher_jre_restore.py
           python3 Natives/scripts/test_zlauncher_ci_contract.py
           python3 Natives/scripts/test_zlauncher_bundle_identity.py
           python3 Natives/scripts/test_gl4es_init_order.py
@@ -127,6 +146,23 @@ jobs:
           IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
           JOBS="$(sysctl -n hw.ncpu)"
           gmake -j"$JOBS" dsym package package-trollstore PLATFORM=2 SDKPATH="$IOS_SDK" BOOTJDK="$JAVA_HOME/bin" SLIMMED=1
+
+      - name: Check Java runtime cache readiness
+        id: jre-cache-ready
+        if: always()
+        run: python3 Natives/scripts/restore_jre_runtimes.py --validate-only --depends-dir Natives/depends
+
+      - name: Save validated iOS Java runtimes to Actions cache
+        if: ${{ always() && steps.jre-cache-ready.outputs.ready == 'true' && steps.jre-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            Natives/depends/java-8-openjdk
+            Natives/depends/java-17-openjdk
+            Natives/depends/java-21-openjdk
+            Natives/depends/java-25-openjdk
+          key: zlauncher-ios-arm64-jre-runtimes-v1
 
       - name: Verify build outputs
         run: |
