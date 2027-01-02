@@ -1645,7 +1645,12 @@ static BOOL ZLauncherContentPathContainsSymlink(NSString *path, NSString *root) 
 - (NSString *)gameDirectoryForSelectedProfile {
     NSError *error = nil;
     NSDictionary *profile = [PLProfiles.current selectedProfile] ?: @{};
-    NSString *directory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&error];
+    NSString *versionID = self.gameVersionFilter.length > 0
+        ? self.gameVersionFilter
+        : ([profile[@"lastVersionId"] isKindOfClass:NSString.class] ? profile[@"lastVersionId"] : @"latest-release");
+    NSString *directory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
+                                                            versionIdentifier:versionID
+                                                                        error:&error];
     if (directory.length == 0 && error != nil) {
         NSLog(@"[ZLauncher] Failed to resolve selected installation game-data path: %@", error.localizedDescription);
     }

@@ -202,6 +202,18 @@ class RestoreJreRuntimesTests(unittest.TestCase):
             self.assertEqual(result, 0)
             self.assertIn("ready=false", output.read_text(encoding="utf-8"))
 
+    def test_workflow_stages_valid_cached_runtimes_into_the_makefile_directory(self):
+        repository_root = Path(__file__).resolve().parents[2]
+        makefile = (repository_root / "Makefile").read_text(encoding="utf-8")
+        workflow = (repository_root / ".github" / "workflows" / "development.yml").read_text(encoding="utf-8")
+        for major in MAJORS:
+            self.assertIn(f"$(SOURCEDIR)/depends/java-{major}-openjdk", makefile)
+            self.assertIn(f"Natives/depends/java-{major}-openjdk", workflow)
+            self.assertIn(f'depends/java-{major}-openjdk', workflow)
+        self.assertIn("Stage validated Java runtimes at Makefile paths", workflow)
+        self.assertIn("--depends-dir Natives/depends", workflow)
+        self.assertIn("--depends-dir depends", workflow)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

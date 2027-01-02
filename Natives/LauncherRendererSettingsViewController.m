@@ -212,7 +212,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
         if (major > 26 || (major == 26 && minor >= 3)) {
             windowBackendDetail = [NSString stringWithFormat:@"%@ uses SDL3 with LWJGL 3.4.3 and the bundled MoltenVK 1.4.2 runtime. Auto detects this from the version metadata; do not force the legacy GLFW path.", self.activeVersionID];
         } else if (major == 26 && minor == 2) {
-            windowBackendDetail = [NSString stringWithFormat:@"%@ declares the transitional LWJGL 3.4.1 requirement. This exact iOS native bundle is not installed yet, so launch preflight blocks it rather than mixing versions.", self.activeVersionID];
+            windowBackendDetail = [NSString stringWithFormat:@"%@ declares LWJGL 3.4.1 with GLFW. Z Launcher selects a matched LWJGL 3.4.3 Java/native pair with the iOS GLFW bridge, not mixed 3.3.3 and 3.4.x files.", self.activeVersionID];
         } else {
             windowBackendDetail = [NSString stringWithFormat:@"%@ uses the legacy GLFW/LWJGL 3.3.3 bundle. Auto reads the version JSON and checks the exact LWJGL coordinates before launch.", self.activeVersionID];
         }
@@ -239,7 +239,7 @@ static BOOL ZLIsJSONBooleanValue(id value) {
             @"title": @"Minecraft Graphics API",
             @"footer": supportsGraphicsAPI
                 ? @"Saved in this profile's options.txt, so it applies to versions sharing this game directory; older versions may rewrite options.txt. Default leaves Minecraft's own fallback policy in control. Prefer Vulkan uses MoltenVK on iOS and remains experimental; Minecraft can fall back to OpenGL if Vulkan cannot initialize."
-                : @"Minecraft added this option in 26.2, but this iOS build can configure it only for 26.3+ because the separate 26.2 LWJGL 3.4.1 GLFW runtime is not bundled yet.",
+                : @"Minecraft added this option in 26.2, but Vulkan preference is exposed only for the verified SDL3 26.3+ path. The 26.2 GLFW path uses the matched LWJGL 3.4.3 compatibility runtime.";
             @"rows": @[
                 @{
                     @"key": @"graphicsAPI",
@@ -660,7 +660,9 @@ static BOOL ZLIsJSONBooleanValue(id value) {
 - (NSString *)graphicsAPIOptionsPath {
     NSDictionary *profile = PLProfiles.current.selectedProfile ?: @{};
     NSError *error = nil;
-    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile error:&error];
+    NSString *gameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:profile
+                                                                  versionIdentifier:self.activeVersionID
+                                                                              error:&error];
     if (gameDirectory.length == 0) return nil;
     NSString *optionsPath = [gameDirectory stringByAppendingPathComponent:@"options.txt"];
     if (![ZLauncherGameDataUtils isPath:optionsPath insideDirectory:gameDirectory]) return nil;

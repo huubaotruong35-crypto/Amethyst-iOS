@@ -211,6 +211,7 @@ cat > "$OUTPUT/manifest.json" <<EOF
 {
   "formatVersion": 1,
   "lwjglVersion": "$LWJGL_VERSION",
+  "glfwBridge": "zlauncher-ios",
   "sdlVersion": "$SDL_VERSION",
   "moltenVKVersion": "$MOLTENVK_VERSION",
   "sdlLibrary": "Frameworks341/libSDL3.dylib",
@@ -329,7 +330,7 @@ manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 for relative in manifest["nativeLibraries"]:
     if not (output_root / "Frameworks341" / relative).is_file():
         raise SystemExit(f"Manifest native library is missing: {relative}")
-for key in ("lwjglVersion", "sdlVersion", "moltenVKVersion"):
+for key in ("lwjglVersion", "glfwBridge", "sdlVersion", "moltenVKVersion"):
     if not manifest.get(key):
         raise SystemExit(f"Manifest metadata is missing: {key}")
 if manifest["vulkanLibrary"] != "Frameworks/MoltenVK.framework/MoltenVK":

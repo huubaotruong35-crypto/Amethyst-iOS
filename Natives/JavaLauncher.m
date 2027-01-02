@@ -140,15 +140,18 @@ static ZLRendererKind ZLRendererKindForName(NSString *renderer) {
 }
 
 static BOOL ZLParseMinecraftVersion(NSString *version, NSInteger *majorOut, NSInteger *minorOut, NSInteger *patchOut) {
-    if (![version isKindOfClass:NSString.class]) return NO;
-    NSArray<NSString *> *parts = [version componentsSeparatedByString:@"."];
-    if (parts.count < 2) return NO;
-
-    NSInteger major = [parts[0] integerValue];
-    NSInteger minor = [parts[1] integerValue];
-    NSInteger patch = parts.count > 2 ? [parts[2] integerValue] : 0;
+    if (![version isKindOfClass:NSString.class] || version.length == 0) return NO;
+    NSRegularExpression *expression = [NSRegularExpression
+        regularExpressionWithPattern:@"([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?$"
+        options:0 error:nil];
+    NSTextCheckingResult *match = [expression firstMatchInString:version
+        options:0 range:NSMakeRange(0, version.length)];
+    if (!match || match.numberOfRanges < 3) return NO;
+    NSInteger major = [[version substringWithRange:[match rangeAtIndex:1]] integerValue];
+    NSInteger minor = [[version substringWithRange:[match rangeAtIndex:2]] integerValue];
+    NSInteger patch = match.numberOfRanges > 3 && [match rangeAtIndex:3].location != NSNotFound
+        ? [[version substringWithRange:[match rangeAtIndex:3]] integerValue] : 0;
     if (major <= 0 || minor < 0 || patch < 0) return NO;
-
     if (majorOut) *majorOut = major;
     if (minorOut) *minorOut = minor;
     if (patchOut) *patchOut = patch;
@@ -403,49 +406,48 @@ static NSDictionary *ZLResolveWindowBackend(NSString *versionID, NSString *gameD
     };
 }
 
-static NSString *ZLValidateBundledSDL343Runtime(void) {
-    if (@available(iOS 15.0, *)) {
-        // MoltenVK 1.4.2 requires iOS 15 or newer.
-    } else {
-        return @"Minecraft 26.3+ needs the SDL3/Vulkan runtime, which requires iOS 15 or newer. Older Minecraft versions can still use the GLFW backend.";
+static NSString *ZLValidateBundledLWJGL343Runtime(BOOL requireSDL3) {
+    if (requireSDL3) {
+        if (@available(iOS 15.0, *)) {
+            // MoltenVK 1.4.2 requires iOS 15 or newer.
+        } else {
+            return @"Minecraft 26.3+ needs the SDL3/Vulkan runtime, which requires iOS 15 or newer.";
+        }
     }
-
     NSString *bundlePath = NSBundle.mainBundle.bundlePath;
     NSString *manifestPath = [bundlePath stringByAppendingPathComponent:@"libs341/manifest.json"];
     NSData *manifestData = [NSData dataWithContentsOfFile:manifestPath];
-    NSError *jsonError = nil;
-    id parsedManifest = manifestData
-        ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:&jsonError]
-        : nil;
-    if (![parsedManifest isKindOfClass:NSDictionary.class]) {
-        return @"The SDL3 runtime manifest is missing or invalid. Rebuild the app with the matching LWJGL 3.4.3 and MoltenVK iOS runtime.";
+    id parsed = manifestData ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:nil] : nil;
+    if (![parsed isKindOfClass:NSDictionary.class]) {
+        return @"The versioned LWJGL runtime manifest is missing or invalid. Rebuild with the matching Java and native libraries.";
     }
-
-    NSDictionary *manifest = (NSDictionary *)parsedManifest;
+    NSDictionary *manifest = parsed;
     if (![manifest[@"lwjglVersion"] isEqualToString:@"3.4.3"] ||
-        ![manifest[@"sdlVersion"] isEqualToString:@"3.4.16"] ||
-        ![manifest[@"moltenVKVersion"] isEqualToString:@"1.4.2"] ||
-        ![manifest[@"vulkanLibrary"] isEqualToString:@"Frameworks/MoltenVK.framework/MoltenVK"]) {
-        return @"The bundled SDL3 runtime manifest does not match the required LWJGL 3.4.3, SDL 3.4.16, and MoltenVK 1.4.2 combination.";
+        ![manifest[@"glfwBridge"] isEqualToString:@"zlauncher-ios"]) {
+        return @"The bundled LWJGL 3.4.3 Java runtime is missing its matching iOS GLFW bridge.";
     }
-
-    NSArray<NSString *> *requiredPaths = @[
-        @"libs341/lwjgl.jar",
-        @"Frameworks341/libSDL3.dylib",
-        @"Frameworks341/liblwjgl.dylib",
-        @"Frameworks341/liblwjgl_opengl.dylib",
-        @"Frameworks341/liblwjgl_stb.dylib",
-        @"Frameworks341/liblwjgl_tinyfd.dylib",
-        @"Frameworks341/libshaderc.dylib",
-        @"Frameworks341/libspirv-cross.dylib",
-        @"Frameworks/MoltenVK.framework/MoltenVK"
-    ];
-    NSFileManager *fileManager = NSFileManager.defaultManager;
+    if (requireSDL3 &&
+        (![manifest[@"sdlVersion"] isEqualToString:@"3.4.16"] ||
+         ![manifest[@"moltenVKVersion"] isEqualToString:@"1.4.2"] ||
+         ![manifest[@"vulkanLibrary"] isEqualToString:@"Frameworks/MoltenVK.framework/MoltenVK"])) {
+        return @"The SDL3 runtime manifest does not match LWJGL 3.4.3, SDL 3.4.16 and MoltenVK 1.4.2.";
+    }
+    NSMutableArray<NSString *> *requiredPaths = [NSMutableArray arrayWithArray:@[
+        @"libs341/lwjgl.jar", @"Frameworks341/liblwjgl.dylib",
+        @"Frameworks341/liblwjgl_opengl.dylib", @"Frameworks341/liblwjgl_stb.dylib",
+        @"Frameworks341/liblwjgl_tinyfd.dylib"
+    ]];
+    if (requireSDL3) {
+        [requiredPaths addObjectsFromArray:@[
+            @"Frameworks341/libSDL3.dylib", @"Frameworks341/libshaderc.dylib",
+            @"Frameworks341/libspirv-cross.dylib", @"Frameworks/MoltenVK.framework/MoltenVK"
+        ]];
+    }
     for (NSString *relativePath in requiredPaths) {
         NSString *absolutePath = [bundlePath stringByAppendingPathComponent:relativePath];
         BOOL isDirectory = NO;
-        if (![fileManager fileExistsAtPath:absolutePath isDirectory:&isDirectory] || isDirectory) {
-            return [NSString stringWithFormat:@"The SDL3 runtime is incomplete. Missing required file: %@. The game was not started.", relativePath];
+        if (![NSFileManager.defaultManager fileExistsAtPath:absolutePath isDirectory:&isDirectory] || isDirectory) {
+            return [NSString stringWithFormat:@"The versioned LWJGL runtime is incomplete. Missing %@. The game was not started.", relativePath];
         }
     }
     return nil;
@@ -463,13 +465,16 @@ static NSString *ZLWindowBackendPreflightError(NSDictionary *selection) {
         if (![required isEqualToString:@"3.4.3"]) {
             return [NSString stringWithFormat:@"Minecraft %@ requires SDL3 with a compatible LWJGL version, but this build supports the verified LWJGL 3.4.3 iOS runtime only. The game was not started.", selection[@"versionID"] ?: @"unknown"];
         }
-        return ZLValidateBundledSDL343Runtime();
+        return ZLValidateBundledLWJGL343Runtime(YES);
     }
-
+    if ([required isEqualToString:@"3.4.1"] || [required isEqualToString:@"3.4.3"]) {
+        // MC 26.2 declares 3.4.1; use one matched 3.4.3 Java/native pair and
+        // the iOS GLFW bridge, never a mixed 3.4.1/3.3.3 runtime.
+        return ZLValidateBundledLWJGL343Runtime(NO);
+    }
     if (required.length > 0 && ![required isEqualToString:@"3.3.3"]) {
-        return [NSString stringWithFormat:
-            @"Minecraft %@ requires LWJGL %@ with the %@ window backend, but this iOS build bundles the legacy LWJGL 3.3.3 GLFW runtime. The matching native and Java libraries are required before launch.",
-            selection[@"versionID"] ?: @"unknown", required, backend ?: @"unknown"];
+        return [NSString stringWithFormat:@"Minecraft %@ declares LWJGL %@, but this iOS build only bundles matched LWJGL 3.3.3 GLFW and 3.4.3 GLFW/SDL3 runtimes. This exact runtime is not bundled.",
+            selection[@"versionID"] ?: @"unknown", required];
     }
     return nil;
 }
@@ -660,9 +665,11 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
 
     BOOL launchJar = NO;
     NSString *gameDir;
+    NSString *versionGameDirectory;
     NSString *defaultJRETag;
     NSString *vulkanLibraryPath = nil;
     NSString *sdlLibraryPath = nil;
+    BOOL usesVersionedLWJGL = NO;
     NSCAssert(launchTarget, @"Unexpected nil launchTarget");
     if ([launchTarget isKindOfClass:NSDictionary.class]) {
         // Get preferred Java version from current profile
@@ -697,8 +704,23 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
 
         NSString *versionIdentifier = [launchTarget isKindOfClass:NSDictionary.class]
             ? (launchTarget[@"id"] ?: selectedProfile[@"lastVersionId"]) : selectedProfile[@"lastVersionId"];
-
+        NSError *versionDataError = nil;
+        versionGameDirectory = [ZLauncherGameDataUtils gameDataDirectoryForProfile:selectedProfile
+                                                                  versionIdentifier:versionIdentifier
+                                                                              error:&versionDataError];
+        if (versionGameDirectory.length == 0) {
+            UIKit_returnToSplitView();
+            showDialog(localize(@"Version data unavailable", nil),
+                       versionDataError.localizedDescription ?: @"Could not prepare this Minecraft version's isolated data folder.");
+            return 1;
+        }
+        setenv("GAME_DIR", gameDir.UTF8String, 1);
         NSDictionary *windowBackend = ZLResolveWindowBackend(versionIdentifier, gameDir);
+        NSString *requiredLWJGL = [windowBackend[@"requiredLWJGL"] isKindOfClass:NSString.class]
+            ? windowBackend[@"requiredLWJGL"] : @"";
+        usesVersionedLWJGL = [requiredLWJGL isEqualToString:@"3.4.1"] ||
+            [requiredLWJGL isEqualToString:@"3.4.3"] ||
+            [windowBackend[@"backend"] isEqualToString:@"SDL3"];
         NSString *backendError = ZLWindowBackendPreflightError(windowBackend);
         if ([windowBackend[@"backend"] isEqualToString:@"SDL3"] && backendError.length == 0) {
             vulkanLibraryPath = [NSBundle.mainBundle.bundlePath
@@ -736,7 +758,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
             requestedRenderer = getPrefObject(@"video.renderer");
         }
         NSString *rendererReason = nil;
-        NSString *renderer = ZLResolveRenderer(requestedRenderer, versionIdentifier, gameDir, &rendererReason);
+        NSString *renderer = ZLResolveRenderer(requestedRenderer, versionIdentifier, versionGameDirectory, &rendererReason);
         if (renderer.length == 0) {
             UIKit_returnToSplitView();
             showDialog(localize(@"Renderer compatibility", nil), rendererReason.length > 0 ? rendererReason : @"No bundled renderer library is compatible with this Minecraft version.");
@@ -859,7 +881,8 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
 
     // Setup options.txt
-    [MinecraftOptionUtils setupOptionsAtGameDir:gameDir];
+    NSString *optionsGameDirectory = launchJar ? gameDir : (versionGameDirectory ?: gameDir);
+    [MinecraftOptionUtils setupOptionsAtGameDir:optionsGameDirectory];
     
     int margc = -1;
     const char *margv[1000];
@@ -876,12 +899,13 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     margv[++margc] = [NSString stringWithFormat:@"-Xmx%dM", allocmem].UTF8String;
     NSString *frameworksPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks"];
     NSString *versionedFrameworksPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks341"];
-    NSString *nativeLibrarySearchPath = vulkanLibraryPath.length > 0
+    NSString *nativeLibrarySearchPath = usesVersionedLWJGL
         ? [NSString stringWithFormat:@"%@:%@", versionedFrameworksPath, frameworksPath]
         : frameworksPath;
     margv[++margc] = [NSString stringWithFormat:@"-Djava.library.path=%@", nativeLibrarySearchPath].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.librarypath=%@", nativeLibrarySearchPath].UTF8String;
-    margv[++margc] = [NSString stringWithFormat:@"-Duser.dir=%@", gameDir].UTF8String;
+    NSString *effectiveGameDirectory = launchJar ? gameDir : (versionGameDirectory ?: gameDir);
+    margv[++margc] = [NSString stringWithFormat:@"-Duser.dir=%@", effectiveGameDirectory].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.home=%s", getenv("AME_HOME")].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.timezone=%@", NSTimeZone.localTimeZone.name].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-DUIScreen.maximumFramesPerSecond=%d", (int)UIScreen.mainScreen.maximumFramesPerSecond].UTF8String;
@@ -912,6 +936,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
 
     NSString *librariesPath = [NSString stringWithFormat:@"%@/libs", NSBundle.mainBundle.bundlePath];
+    NSString *versionedLibrariesPath = [NSString stringWithFormat:@"%@/libs341", NSBundle.mainBundle.bundlePath];
     margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/patchjna_agent.jar=", librariesPath].UTF8String;
     if(getPrefBool(@"general.cosmetica")) {
         margv[++margc] = [NSString stringWithFormat:@"-javaagent:%@/arc_dns_injector.jar=23.95.137.176", librariesPath].UTF8String;
@@ -1056,7 +1081,9 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     }
     NSLog(@"[Init] Found JLI lib");
 
-    NSString *classpath = [NSString stringWithFormat:@"%@/*", librariesPath];
+    NSString *classpath = usesVersionedLWJGL
+        ? [NSString stringWithFormat:@"%@/*:%@/*", versionedLibrariesPath, librariesPath]
+        : [NSString stringWithFormat:@"%@/*", librariesPath];
     if (launchJar) {
         classpath = [classpath stringByAppendingFormat:@":%@", launchTarget];
     }

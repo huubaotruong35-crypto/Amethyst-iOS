@@ -1,6 +1,140 @@
 #import "ZLauncherGameDataUtils.h"
 #import "LauncherPreferences.h"
 #include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
+
+
+static BOOL ZLVersionDataError(NSError **error, NSInteger code, NSString *message) {
+    if (error) *error = [NSError errorWithDomain:@"ZLauncherGameData" code:code
+        userInfo:@{NSLocalizedDescriptionKey:message}];
+    return NO;
+}
+
+static BOOL ZLValidateVersionDataTreeAtPath(NSString *path, NSString *root, NSError **error) {
+    NSMutableArray<NSDictionary *> *pending = [NSMutableArray arrayWithObject:@{@"path":path, @"depth":@0}];
+    NSUInteger inspected = 0;
+    while (pending.count > 0) {
+        NSDictionary *item = pending.lastObject;
+        [pending removeLastObject];
+        NSString *current = item[@"path"];
+        NSUInteger depth = [item[@"depth"] unsignedIntegerValue];
+        if (++inspected > 50000 || depth > 64 ||
+            ![ZLauncherGameDataUtils isPath:current insideDirectory:root]) {
+            return ZLVersionDataError(error, 20, @"The legacy game data is too large or contains an unsafe path. The original data was left untouched.");
+        }
+        struct stat info;
+        if (lstat(current.fileSystemRepresentation, &info) != 0) {
+            if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+            return NO;
+        }
+        if (S_ISLNK(info.st_mode)) {
+            return ZLVersionDataError(error, 21, @"A symbolic link was found in the legacy game data. It was not copied into a version folder.");
+        }
+        if (S_ISDIR(info.st_mode)) {
+            NSArray<NSString *> *children = [NSFileManager.defaultManager contentsOfDirectoryAtPath:current error:error];
+            if (![children isKindOfClass:NSArray.class]) return NO;
+            for (NSString *child in children) {
+                [pending addObject:@{@"path":[current stringByAppendingPathComponent:child], @"depth":@(depth + 1)}];
+            }
+        } else if (!S_ISREG(info.st_mode)) {
+            return ZLVersionDataError(error, 22, @"A special file was found in the legacy game data. It was not copied.");
+        }
+    }
+    return YES;
+}
+
+static BOOL ZLCopyLegacyVersionDataItem(NSString *name, NSString *sourceRoot,
+                                        NSString *versionRoot, NSError **error) {
+    NSString *source = [sourceRoot stringByAppendingPathComponent:name];
+    NSString *destination = [versionRoot stringByAppendingPathComponent:name];
+    struct stat sourceInfo;
+    if (lstat(source.fileSystemRepresentation, &sourceInfo) != 0) {
+        return errno == ENOENT ? YES : ZLVersionDataError(error, errno, @"Could not inspect the existing shared game data.");
+    }
+    struct stat destinationInfo;
+    if (lstat(destination.fileSystemRepresentation, &destinationInfo) == 0) {
+        if (S_ISLNK(destinationInfo.st_mode)) {
+            return ZLVersionDataError(error, 23, @"A symbolic link already exists in this version's data folder. It was not overwritten.");
+        }
+        return YES;
+    }
+    if (errno != ENOENT) return ZLVersionDataError(error, errno, @"Could not inspect the target version data folder.");
+    if (![ZLauncherGameDataUtils isPath:source insideDirectory:sourceRoot] ||
+        ![ZLauncherGameDataUtils isPath:destination insideDirectory:versionRoot] ||
+        !ZLValidateVersionDataTreeAtPath(source, sourceRoot, error)) return NO;
+    NSError *copyError = nil;
+    if (![NSFileManager.defaultManager copyItemAtPath:source toPath:destination error:&copyError]) {
+        if (error) *error = copyError;
+        return NO;
+    }
+    return ZLValidateVersionDataTreeAtPath(destination, versionRoot, error);
+}
+
+static NSString *ZLResolvedVersionIdentifier(NSString *raw) {
+    NSString *resolved = [raw isKindOfClass:NSString.class] ? raw : @"";
+    if ([resolved isEqualToString:@"latest-release"]) {
+        NSString *latest = getPrefObject(@"internal.latest_version.release");
+        if (latest.length > 0) resolved = latest;
+    } else if ([resolved isEqualToString:@"latest-snapshot"]) {
+        NSString *latest = getPrefObject(@"internal.latest_version.snapshot");
+        if (latest.length > 0) resolved = latest;
+    }
+    NSMutableCharacterSet *allowed = [NSMutableCharacterSet alphanumericCharacterSet];
+    [allowed addCharactersInString:@"._-"];
+    if (resolved.length == 0 || resolved.length > 128 ||
+        [resolved rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound ||
+        [resolved isEqualToString:@"."] || [resolved isEqualToString:@".."]) return nil;
+    return resolved;
+}
+
+static BOOL ZLMigrateSharedVersionDataIfNeeded(NSDictionary *profile, NSString *base,
+                                                NSString *versionRoot, NSString *versionID,
+                                                NSError **error) {
+    NSString *markerPath = [versionRoot stringByAppendingPathComponent:@".zlauncher-version-data-v1.json"];
+    struct stat markerInfo;
+    if (lstat(markerPath.fileSystemRepresentation, &markerInfo) == 0) {
+        if (S_ISLNK(markerInfo.st_mode) || !S_ISREG(markerInfo.st_mode)) {
+            return ZLVersionDataError(error, 24, @"The version-data migration marker is unsafe.");
+        }
+        NSData *data = [NSData dataWithContentsOfFile:markerPath];
+        NSDictionary *marker = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        if ([marker isKindOfClass:NSDictionary.class] &&
+            [marker[@"formatVersion"] integerValue] == 1 &&
+            [marker[@"versionIdentifier"] isEqualToString:versionID]) return YES;
+        return ZLVersionDataError(error, 25, @"The version-data migration marker is invalid. Existing data was not changed.");
+    }
+    if (errno != ENOENT) return ZLVersionDataError(error, errno, @"Could not inspect the version-data migration marker.");
+
+    NSString *sourceVersion = [profile[@"versionIsolationSourceVersion"] isKindOfClass:NSString.class]
+        ? profile[@"versionIsolationSourceVersion"]
+        : ([profile[@"lastVersionId"] isKindOfClass:NSString.class] ? profile[@"lastVersionId"] : @"");
+    sourceVersion = ZLResolvedVersionIdentifier(sourceVersion) ?: sourceVersion;
+    if ([sourceVersion isEqualToString:versionID]) {
+        // Migrate the old shared data only into the version it belonged to.
+        // New versions start clean instead of inheriting incompatible mods/config.
+        for (NSString *name in @[@"saves", @"mods", @"config", @"resourcepacks", @"shaderpacks",
+                                 @"screenshots", @"options.txt", @"optionsof.txt", @"servers.dat"]) {
+            if (!ZLCopyLegacyVersionDataItem(name, base, versionRoot, error)) return NO;
+        }
+    }
+
+    NSDictionary *marker = @{
+        @"formatVersion":@1,
+        @"versionIdentifier":versionID,
+        @"legacySourceVersion":sourceVersion ?: @"",
+        @"createdAt":[NSDate date].description ?: @""
+    };
+    NSError *serializationError = nil;
+    NSData *markerData = [NSJSONSerialization dataWithJSONObject:marker options:0 error:&serializationError];
+    if (!markerData || ![markerData writeToFile:markerPath options:NSDataWritingAtomic error:&serializationError]) {
+        if (error) *error = serializationError ?: [NSError errorWithDomain:@"ZLauncherGameData" code:26
+            userInfo:@{NSLocalizedDescriptionKey:@"Could not save the version-data migration marker."}];
+        return NO;
+    }
+    NSLog(@"[ZLauncher] Created isolated game data for Minecraft %@. The shared source folder remains intact.", versionID);
+    return YES;
+}
 
 @implementation ZLauncherGameDataUtils
 
@@ -46,6 +180,46 @@
         return nil;
     }
     return target;
+}
+
++ (NSString *)gameDataDirectoryForProfile:(NSDictionary *)profile
+                        versionIdentifier:(NSString *)versionIdentifier
+                                    error:(NSError **)error {
+    NSString *base = [self gameDataDirectoryForProfile:profile error:error];
+    if (base.length == 0) return nil;
+    id isolation = profile[@"versionIsolation"];
+    if ([isolation isKindOfClass:NSNumber.class] && ![isolation boolValue]) return base;
+
+    NSString *resolvedVersion = ZLResolvedVersionIdentifier(versionIdentifier);
+    if (resolvedVersion.length == 0) {
+        ZLVersionDataError(error, 5, @"Select a valid Minecraft version before opening its isolated data folder.");
+        return nil;
+    }
+    NSString *versionDataRoot = [[base stringByAppendingPathComponent:@"version-data"] stringByStandardizingPath];
+    NSString *versionDirectory = [[versionDataRoot stringByAppendingPathComponent:resolvedVersion] stringByStandardizingPath];
+    if (![self isPath:versionDataRoot insideDirectory:base] ||
+        ![self isPath:versionDirectory insideDirectory:base] ||
+        [versionDirectory isEqualToString:base]) {
+        ZLVersionDataError(error, 6, @"The selected Minecraft version data path escaped the installation directory.");
+        return nil;
+    }
+
+    NSError *directoryError = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:versionDirectory
+                                 withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+        if (error) *error = directoryError;
+        return nil;
+    }
+    struct stat rootInfo, versionInfo;
+    if (lstat(versionDataRoot.fileSystemRepresentation, &rootInfo) != 0 ||
+        !S_ISDIR(rootInfo.st_mode) || S_ISLNK(rootInfo.st_mode) ||
+        lstat(versionDirectory.fileSystemRepresentation, &versionInfo) != 0 ||
+        !S_ISDIR(versionInfo.st_mode) || S_ISLNK(versionInfo.st_mode)) {
+        ZLVersionDataError(error, 7, @"The version data folder is not a safe regular directory.");
+        return nil;
+    }
+    if (!ZLMigrateSharedVersionDataIfNeeded(profile ?: @{}, base, versionDirectory, resolvedVersion, error)) return nil;
+    return versionDirectory;
 }
 
 + (NSString *)mobileGluesConfigurationDirectoryForProfile:(NSDictionary *)profile error:(NSError **)error {
